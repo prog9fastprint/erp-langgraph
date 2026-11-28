@@ -1,0 +1,159 @@
+import asyncio
+import json
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
+
+from app.core.config import settings
+from app.core.rate_limit import chat_rate_limiter
+from app.main import app
+from app.schemas.chat import ChatResponse
+
+
+def _call(tool, **args):
+    return AIMessage(content="", tool_calls=[{"name": tool, "id": f"call_{tool}", "args": args}])
+
+
+def _parse_sse(text):
+    events = []
+    for frame in text.split("\n\n"):
+        lines = frame.splitlines()
+        if len(lines) == 2 and lines[0].startswith("event: ") and lines[1].startswith("data: "):
+            events.append((lines[0][7:], json.loads(lines[1][6:])))
+    return events
+
+
+class FastPrintV2Contracts(unittest.TestCase):
+    def setUp(self):
+        chat_rate_limiter.reset()
+        self.addCleanup(chat_rate_limiter.reset)
+        self.enterContext(patch.multiple(
+            settings, ORCHESTRATOR_ENGINE="v2", REQUIRE_SERVICE_KEY=True, INTERNAL_SERVICE_KEY="contract-key",
+            REQUIRE_USER_TOKEN=True, RATE_LIMIT_ENABLED=False, DYNAMIC_TOOL_RETRIEVAL_ENABLED=False,
+        ))
+        self.model = Mock(ainvoke=AsyncMock())
+        self.bound = self.enterContext(patch("app.framework.graph.engine.get_bound_chat_model", return_value=self.model))
+        self.erp = self.enterContext(patch(
+            "app.services.django_client.DjangoCoreClient.execute_tool", new_callable=AsyncMock,
+        ))
+        self.client = self.enterContext(TestClient(app))
+        self.headers = {"X-Internal-Service-Key": "contract-key", "Authorization": "Bearer jwt-user"}
+
+    def chat(self, query, *, stream=False, **kwargs):
+        payload = {"query": query, "user_roles": ["admin"], "authorized_company_ids": [3, 4], "company_id": 3, **kwargs}
+        return self.client.post("/api/v1/chat" + ("/stream" if stream else ""), headers=self.headers, json=payload)
+
+    def test_auth_scope_unknown_agent_and_rate_limit(self):
+        with patch.object(settings, "INTERNAL_SERVICE_KEY", None):
+            self.assertEqual(self.chat("Halo").status_code, 403)
+        self.assertEqual(self.client.post("/api/v1/chat/stream", json={"query": "Halo"},
+                                         headers={"X-Internal-Service-Key": "contract-key"}).status_code, 401)
+        self.assertEqual(self.chat("Cek Mainstore", authorized_company_ids=[3]).status_code, 403)
+        self.assertEqual(self.chat("Halo", agent_id="absent").status_code, 404)
+        self.model.ainvoke.return_value = AIMessage(content="Halo.")
+        with patch.multiple(settings, RATE_LIMIT_ENABLED=True, RATE_LIMIT_MAX_REQUESTS=1):
+            self.assertEqual(self.chat("Halo").status_code, 200)
+            self.assertEqual(self.chat("Halo", stream=True).status_code, 429)
+
+    def test_untrusted_grants_and_roles_are_stripped(self):
+        header = {"Authorization": "Bearer jwt-user"}
+        with patch.object(settings, "REQUIRE_SERVICE_KEY", False):
+            blocked = self.client.post("/api/v1/chat", headers=header, json={
+                "query": "Saldo akun", "company_id": 4, "authorized_company_ids": [4], "user_roles": ["admin"],
+            })
+            self.assertEqual(blocked.status_code, 403)
+            self.model.ainvoke.side_effect = [_call("get_profit_and_loss"), AIMessage(content="Akses dibatasi.")]
+            result = self.client.post("/api/v1/chat", headers=header, json={
+                "query": "Laporan laba rugi", "company_id": 4, "user_roles": ["admin"],
+            })
+            self.assertEqual(result.status_code, 200)
+            bound_names = [tool["function"]["name"] for tool in self.bound.call_args.args[0]]
+            self.assertNotIn("get_profit_and_loss", bound_names)
+        self.erp.assert_not_awaited()
+
+    def test_sse_progress_heartbeat_filters_followups_and_response_parity(self):
+        async def erp_delay(**kwargs):
+            await asyncio.sleep(0.09)
+            return {"entries": [{"id": 27, "number": "BSH/2026/02010"}], "total_count": 5}
+
+        self.erp.side_effect = erp_delay
+        self.model.ainvoke.side_effect = [
+            _call("get_journal_entries", user_token="do-not-leak", limit=1),
+            AIMessage(content='Jurnal `BSH/2026/02010`.\n```json:followups\n'
+                              '[{"label":"Jurnal","query":"get_journal_entries"}]\n```'),
+        ] * 2
+        with patch.object(settings, "SSE_HEARTBEAT_SECONDS", 0.02):
+            stream = self.chat("Tampilkan jurnal", stream=True)
+        self.assertEqual(stream.status_code, 200)
+        self.assertIn(": ping\n\n", stream.text)
+        self.assertNotIn("do-not-leak", stream.text)
+        self.assertNotIn("jwt-user", stream.text)
+        events = _parse_sse(stream.text)
+        grouped = {kind: [payload for name, payload in events if name == kind] for kind, _ in events}
+        self.assertEqual({item["node"] for item in grouped["step"]}, {"prepare_context", "agent", "execute_tools"})
+        self.assertEqual(grouped["tool_start"][0]["tool"], "get_journal_entries")
+        self.assertEqual(grouped["tool_end"][0]["records_found"], 5)
+        self.assertIn("elapsed_ms", grouped["tool_end"][0])
+        self.assertEqual("".join(item["content"] for item in grouped["token"]), "Jurnal `BSH/2026/02010`.")
+        complete = grouped["complete"][0]
+        self.assertEqual(set(complete), set(ChatResponse.model_fields))
+        self.assertEqual(complete["entity_links"][0]["company_id"], 3)
+        self.assertEqual(complete["table_query_meta"]["total_count"], 5)
+        self.assertNotIn("get_journal_entries", complete["suggested_followups"][0]["query"])
+        plain = self.chat("Tampilkan jurnal")
+        self.assertEqual(plain.headers["X-Orchestrator-LLM-Calls"], "2")
+        for key, value in plain.json().items():
+            if key != "execution_time_ms":
+                self.assertEqual(value, complete[key], key)
+        self.assertEqual(self.erp.await_args.kwargs["user_token"], "jwt-user")
+
+    def test_hybrid_financial_reports_and_analysis(self):
+        cases = [
+            ("Tampilkan laporan laba rugi", "get_profit_and_loss", {"summary": {"net_profit": 1100}}, "Rp 1.100,00"),
+            ("Tampilkan neraca", "get_balance_sheet", {"summary": {"total_assets": 2200}}, "Rp 2.200,00"),
+            ("Ringkasan rekonsiliasi bank", "get_bank_reconciliation_summary",
+             {"summary": {"difference": 3300}}, "Rp 3.300,00"),
+        ]
+        for query, tool, payload, evidence in cases:
+            with self.subTest(tool=tool):
+                self.model.ainvoke.side_effect = [_call(tool)]
+                self.erp.return_value = payload
+                response = self.chat(query)
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(evidence, response.json()["final_answer"])
+                self.assertEqual(response.headers["X-Orchestrator-LLM-Calls"], "1")
+        self.model.ainvoke.side_effect = [_call("get_bank_reconciliation_summary")]
+        self.erp.side_effect = [{"summary": {"difference": 3300}}, {"summary": {"difference": 4400}}]
+        response = self.chat("Ringkasan rekonsiliasi bank semua cabang")
+        self.assertIn("Rp 4.400,00", response.json()["final_answer"])
+        self.assertEqual(response.json()["resolved_company_ids"], [3, 4])
+
+        self.erp.side_effect = None
+        self.erp.return_value = {"summary": {"net_profit": 1100}}
+        self.model.ainvoke.side_effect = [
+            _call("get_profit_and_loss"), AIMessage(content="Laba bersih tercatat Rp 1.100,00."),
+        ]
+        answer = self.chat("Kenapa laba bersih turun?")
+        self.assertEqual(answer.headers["X-Orchestrator-LLM-Calls"], "2")
+        self.assertEqual(answer.json()["final_answer"], "Laba bersih tercatat Rp 1.100,00.")
+
+    def test_pdf_attach_inspect_then_reconcile(self):
+        self.erp.side_effect = [
+            {"mode": "inspect", "statement_meta": {"bank_code": "BCA", "saldo_akhir": 4400}},
+            {"mode": "reconcile", "statement_meta": {"bank_code": "BCA"}, "summary": {"bank_total_cr": 5500}},
+        ]
+        attachment = {"filename": "test.pdf", "file_path": "aiassistant_uploads/thread/test.pdf", "attachment_id": "pdf-1"}
+        inspect = self.chat("", attachments=[attachment], thread_id="pdf")
+        self.assertEqual(inspect.status_code, 200)
+        self.assertTrue(inspect.json()["needs_clarification"])
+        self.assertIn("Rp 4.400,00", inspect.json()["final_answer"])
+        self.assertEqual(inspect.headers["X-Orchestrator-LLM-Calls"], "0")
+        self.assertEqual(self.erp.await_args.kwargs["params"]["mode"], "inspect")
+        self.model.ainvoke.side_effect = [_call("reconcile_bank_statement", pdf_path="invented.pdf")]
+        reconcile = self.chat("Rekonsiliasi rekening koran", thread_id="pdf")
+        self.assertIn("Rp 5.500,00", reconcile.json()["final_answer"])
+        params = self.erp.await_args.kwargs["params"]
+        self.assertEqual(params["pdf_path"], attachment["file_path"])
+        self.assertEqual(params["attachment_id"], "pdf-1")
