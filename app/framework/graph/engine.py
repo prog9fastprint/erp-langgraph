@@ -129,11 +129,25 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
         prompt_context = []
         pinned = []
         messages = _window(state["messages"])
+        previous_turn = []
+        for message in reversed(messages[:-1]):
+            previous_turn.append(message)
+            if isinstance(message, HumanMessage):
+                break
+        previous_calls = [
+            call for message in reversed(previous_turn) if isinstance(message, AIMessage)
+            for call in message.tool_calls
+        ]
+        pinned.extend(call["name"] for call in previous_calls)
+        hook_context = {
+            **context, "prior_tool_calls": previous_calls,
+            "prior_user_query": previous_turn[-1].text if previous_turn and isinstance(previous_turn[-1], HumanMessage) else "",
+        }
         update = {}
         if len(messages) != len(state["messages"]):
             update["messages"] = [RemoveMessage(id=REMOVE_ALL_MESSAGES), *messages]
         for hook in spec.pre_run_hooks:
-            result = await hook(query, deepcopy(context), deepcopy(session))
+            result = await hook(query, deepcopy(hook_context), deepcopy(session))
             session.update(result.session_context)
             metadata = _merge_metadata(metadata, result.ui_metadata)
             pinned.extend(result.pinned_tools)

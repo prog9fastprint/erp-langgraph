@@ -7,6 +7,7 @@ from app.connectors.fastprint import FastPrintConnector
 from app.core.branches import COMPANY_NAME_MAP, LOCATION_STOP_WORDS, resolve_all_branch_company_ids
 from app.core.config import settings
 from app.core.context import clean_product_identifier, resolve_tool_record_count
+from app.graph.nodes.extractors.common import resolve_relative_dates
 from app.graph.nodes.tool_node import _match_marketplace_accounts, _resolve_and_execute_gl_category
 from app.schemas.tools import TOOL_DOMAIN_MAP
 from app.services.django_client import DjangoCoreClient, DjangoCoreClientError, DjangoPermissionError
@@ -22,6 +23,7 @@ _PRODUCT_TOOLS = {
     "get_product_info", "get_stock_level", "get_stock_history", "get_price_history",
     "get_product_mapping_status", "get_price_comparison",
 }
+_RELATIVE_PERIOD = re.compile(r"\b(?:bulan (?:lalu|kemarin|ini)|hari ini|kemarin|minggu ini)\b", re.I)
 
 
 def company_ids(values) -> list[int]:
@@ -77,6 +79,21 @@ class FastPrintConnectorV2(FastPrintConnector):
                     args[target] = attachment[source]
 
         query = str(ctx.get("query") or "")
+        prior_filters = (ctx.get("prior_branch_filters") or {}).get(tool_name, {})
+        if prior_filters:
+            args.update(prior_filters)
+        period_query = ctx.get("prior_branch_query") or query
+        if _RELATIVE_PERIOD.search(period_query) or ctx.get("prior_branch_query"):
+            start, end = resolve_relative_dates(period_query)
+            if start and tool_name in {"get_journal_entries", "get_vendor_bills", "get_profit_and_loss",
+                             "get_bank_reconciliation_summary", "get_sales_summary", "get_fee_and_escrow_anomalies"}:
+                args["date_from"] = start
+                if end:
+                    args["date_to"] = end
+            elif start and tool_name == "get_balance_sheet":
+                args["as_of_date"] = end or start
+        if tool_name == "get_journal_entries" and args.get("status") == "posted":
+            args["status"] = "post"
         named_branches, all_branches = resolve_all_branch_company_ids(query)
         auto_probe = len(targets) == 1 and targets[0] in HQ_COMPANIES and not (
             ctx.get("branch_pinned") or named_branches or all_branches
@@ -113,12 +130,26 @@ class FastPrintConnectorV2(FastPrintConnector):
                 return {"error": "Format respons ERP tidak didukung."}
             if exact and not result.get("error"):
                 result = self._exact_journal(result, exact[0])
-            return {**result, "company_id": cid, "company_name": result.get("company_name") or COMPANY_NAME_MAP.get(cid)}
+            return {
+                **result, "company_id": cid, "company_name": result.get("company_name") or COMPANY_NAME_MAP.get(cid),
+                "_query_params": {key: value for key, value in scoped.items() if key not in {
+                    "pdf_path", "attachment_id", "company_id", "company_ids",
+                }},
+            }
 
         if len(targets) == 1:
             first = await run_one(targets[0])
-            if can_probe and tool_name in SALES_PROBE_TOOLS and not first.get("error") and resolve_tool_record_count(first) == 0:
+            empty = not first.get("error") and resolve_tool_record_count(first) == 0
+            account_probe = (
+                tool_name == "get_account_balance" and not (named_branches or all_branches or ctx.get("branch_pinned"))
+                and not (args.get("account_code") or args.get("account_id"))
+                and bool(re.search(r"\b(?:bca|mandiri|bri|bni)\b", str(args.get("search") or ""), re.I))
+                and len(str(args.get("search") or "").split()) > 1
+            )
+            if can_probe and tool_name in SALES_PROBE_TOOLS and empty:
                 targets = [cid for cid in allowed if cid not in HQ_COMPANIES]
+            elif account_probe and empty and (others := [cid for cid in allowed if cid != targets[0]]):
+                targets = others
             else:
                 return {**first, "unauthorized_companies": blocked} if blocked else first
 

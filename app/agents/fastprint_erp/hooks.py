@@ -19,6 +19,8 @@ _CLARIFICATION = {"verification_status": "CLARIFICATION", "needs_clarification":
 _PDF_INTENT = re.compile(r"\b(?:rekonsiliasi|rekening koran|cocokkan|mutasi|selisih|audit|gl)\b", re.IGNORECASE)
 _INVALID_CHIP = re.compile(r"\b\w+_ID\b|\b\w+\s*=\s*[A-Za-z_]+\b", re.IGNORECASE)
 _RAW_TOOL = re.compile(r"\b(?:get|fetch|search|reconcile)_[a-z_]+\b", re.IGNORECASE)
+_BRANCH_SWITCH = re.compile(r"^(?:coba\s+)?(?:cek\s+)?(?:untuk|di|ke)\s+cabang\s+[a-z -]+[?.!]*$", re.I)
+_REUSE_FILTERS = {"date_from", "date_to", "as_of_date", "status", "due_status", "search", "entry_number"}
 _SAMPLES = {
     definition["tool_name"]: definition["sample_queries"][0]
     for definition in CORE_TOOL_DEFINITIONS if definition.get("sample_queries")
@@ -94,13 +96,21 @@ async def fastprint_branch_scope_pre_hook(query, user_context, session_context):
         )
     names = ", ".join(COMPANY_NAME_MAP.get(cid, f"Cabang {cid}") for cid in allowed)
     warnings = " Sebagian cabang yang diminta tidak dapat diakses." if len(allowed) < len(requested) else ""
+    tool_context = {"branch_pinned": pinned}
+    if pinned and _BRANCH_SWITCH.fullmatch(query) and user_context.get("prior_tool_calls"):
+        prior = {}
+        for call in user_context["prior_tool_calls"]:
+            prior.setdefault(call["name"], {k: v for k, v in call["args"].items() if k in _REUSE_FILTERS})
+        tool_context.update(prior_branch_filters=prior, prior_branch_query=user_context.get("prior_user_query"))
+    bank_comparison = re.search(r"\bmutasi\s+cr\b", query, re.I) and re.search(r"\bmutasi\s+db\b", query, re.I)
     return PreRunResult(
         session_context={
             "company_id": allowed[0], "company_ids": allowed,
             "payload_company_id": user_context.get("company_id") or settings.DEFAULT_COMPANY_ID,
-            "tool_context": {"branch_pinned": pinned},
+            "tool_context": tool_context,
         },
         prompt_context=f"Tanggal saat ini (WIB): {get_current_erp_date().isoformat()}. Cabang aktif: {names}.{warnings}",
+        pinned_tools=("get_account_balance", "get_general_ledger") if bank_comparison else (),
         ui_metadata={"company_id": allowed[0], "company_ids": allowed},
     )
 
@@ -193,7 +203,7 @@ async def fastprint_post_tool_hook(
         return PostToolResult({"verification_status": "ERROR", "error_message": result["error"]})
     cid = result.get("company_id") or session_context.get("company_id")
     scope = result.get("company_ids") or ([cid] if cid else None)
-    filters = {key: value for key, value in args.items() if key not in {
+    filters = {key: value for key, value in result.get("_query_params", args).items() if key not in {
         "company_id", "company_ids", "pdf_path", "attachment_id", "confirm",
     }}
     if result.get("entry_number"):
@@ -209,6 +219,7 @@ async def fastprint_post_tool_hook(
     metadata = {
         "company_id": cid, "company_ids": scope,
         "verification_status": "VALID" if count else "EMPTY",
+        "error_message": None,
         "query_mode": "live_erp" if tool.domain != "knowledge" else "vector_rag",
         "entity_links": build_entity_links(state), "table_query_meta": _build_table_query_meta(state),
     }
@@ -216,7 +227,10 @@ async def fastprint_post_tool_hook(
         metadata.update(_CLARIFICATION)
         metadata["suggested_followups"] = _pdf_choices(result, cid, user_context.get("authorized_company_ids"))
     analytical = is_analytical_thinking_query(query)
+    sales_matrix = tool.name == "get_sales_summary" and bool(
+        re.search(r"\bcabang\s*\|\s*(?:jan|feb|mar|apr|mei|jun|jul|agu|sep|okt|nov|des)", query, re.I)
+    )
     unbalanced = tool.name == "get_balance_sheet" and re.search(r"tidak (?:seimbang|balance)|unbalanced", query, re.I)
     pdf = tool.name == "reconcile_bank_statement"
-    answer = format_report(tool.name, result) if not analytical or unbalanced or pdf else None
+    answer = format_report(tool.name, result) if (not analytical and not sales_matrix) or unbalanced or pdf else None
     return PostToolResult(metadata, answer)

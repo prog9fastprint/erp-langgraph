@@ -1,6 +1,6 @@
 # Rencana Implementasi Refactor: `erp-langgraph` → Reusable Multi-Agent Framework (`graph_v2`)
 
-> **Status Dokumen:** Sedang dikerjakan
+> **Status Dokumen:** Menunggu Replay Staging dan Konfirmasi Phase 3
 > **Scope Repository:** `erp-langgraph` (Strangler V2 di belakang `ORCHESTRATOR_ENGINE=v1|v2`)
 > **Sumber Referensi:** `orchestrator_framework_refactor_plan.md`, [docs/ARCHITECTURE_MAP.md](docs/ARCHITECTURE_MAP.md), [docs/archive/ai_chat_audit_2026_11_27.md](docs/archive/ai_chat_audit_2026_11_27.md)
 
@@ -62,7 +62,7 @@ Status yang valid: `Pending` | `In Progress` | `Done` | `Blocked` | `Waiting Sta
 | **Step 7** | 1C | FastPrint Hybrid Financial Formatters & Pre/Post Hooks (Scope, PDF, Links, Meta) | `Done` | 2026-11-28 | 31 lulus, Ruff 0 | Scope sticky, inspeksi PDF, laporan deterministik, chip, tautan dan metadata tabel |
 | **Step 8** | 1C | FastPrint Prompt, 37-Tool Adapter, `AgentSpec` & Gateway Strangler Wiring (`main.py`) | `Done` | 2026-11-28 | 82 lulus, Ruff 0 | Gateway V1/V2, 37 tool ERP, smoke HTTP dan SSE V2 dengan model mock |
 | **Step 9** | 2 | FastPrint V2 Contract/Security/SSE Suite + Full Regression Check (V1 + V2) | `Done` | 2026-11-28 | 904 suite penuh, 36 V2, Ruff 0 | Kontrak API, scope dan auth, SSE dengan heartbeat, laporan hybrid, tautan serta alur PDF |
-| **Step 10** | 2 | 19-Turn Audit Mock Replay Suite & Staging Benchmark Script | `Pending` | — | — | — |
+| **Step 10** | 2 | 19-Turn Audit Mock Replay Suite & Staging Benchmark Script | `Done` | 2026-11-28 | 19/19 replay mock, 906 tes, Ruff 0 | Replay audit dan runner benchmark lulus dry-run, menunggu replay live staging |
 | **Step 11** | 3 | *(Gated)* Flip Default `ORCHESTRATOR_ENGINE="v2"` & Relocate FastPrint Modules | `Waiting Staging Gate` | — | — | Menunggu replay staging >= 18/19 & median <= 10s |
 | **Step 12** | 3 | *(Gated)* Delete V1 7-Node Orchestrator (~19.200 LOC) & V1-Internal Tests | `Waiting Staging Gate` | — | — | Menunggu Step 11 |
 | **Step 13** | 3 | *(Gated)* Final Docs Sync (`ARCHITECTURE_MAP.md`, `README.md`) & Full Verification | `Waiting Staging Gate` | — | — | Menunggu Step 12 |
@@ -357,7 +357,8 @@ flowchart TD
 
 - [ ] Container staging berjalan dengan `ORCHESTRATOR_ENGINE=v2` dan model Tier-1/2 cepat (`V2_AGENT_MODEL=gpt-4.1-mini` atau `V2_AGENT_REASONING_EFFORT=low`).
 - [ ] 4 fix sisi Django ERP sudah aktif di staging.
-- [ ] `.\.venv\Scripts\python.exe scripts\benchmark_v2_audit.py` mencatat **>= 18/19 turn lulus** dan **median latensi <= 10 detik** (target 2–5 detik vs baseline 20,1 detik).
+- [ ] Jalankan `.venv\Scripts\python.exe scripts\benchmark_v2_audit.py --v1-url <url-v1> --v2-url <url-v2> --authorized-company-ids <id-cabang...>` dan konfirmasi **>= 18/19 turn lulus** dengan **median latensi <= 10 detik**.
+- Gunakan `AUDIT_USER_TOKEN` dan `AUDIT_INTERNAL_SERVICE_KEY` dari akun staging dengan scope yang sesuai skenario. Runner membaca jumlah panggilan agent dari header V2. Metrik yang tidak tersedia pada V1 dicatat sebagai `null`.
 - [ ] 0 jawaban kosong `""`, 0 raw tool name pada chip klarifikasi, 0 halusinasi angka/COA/matriks.
 - [ ] Uji manual UI Django Chat lulus: streaming SSE (`step`/`tool_start`/`tool_end`/`token`/`complete`), klik `entity_links`, drawer `table_query_meta`, upload PDF rekonsiliasi bank, dan penolakan HTTP 403 cabang tak berizin.
 
@@ -375,3 +376,4 @@ flowchart TD
 - **2026-11-28 — Step 7:** Scope sticky, inspeksi PDF, laporan deterministik, chip, tautan dan metadata tabel (31 lulus, Ruff 0).
 - **2026-11-28 — Step 8:** Gateway V1/V2, 37 tool ERP, smoke HTTP dan SSE V2 dengan model mock (82 lulus, Ruff 0).
 - **2026-11-28 — Step 9:** Kontrak API, scope dan auth, SSE dengan heartbeat, laporan hybrid, tautan serta alur PDF (904 suite penuh, 36 V2, Ruff 0).
+- **2026-11-28 — Step 10:** Replay audit dan runner benchmark lulus dry-run, menunggu replay live staging (19/19 replay mock, 906 tes, Ruff 0).
