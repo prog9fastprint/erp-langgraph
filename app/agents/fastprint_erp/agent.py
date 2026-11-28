@@ -1,0 +1,31 @@
+"""Composition root for the FastPrint ERP agent."""
+
+from app.agents.fastprint_erp.connector import FastPrintConnectorV2
+from app.agents.fastprint_erp.hooks import (
+    attachment_hook_for,
+    fastprint_branch_scope_pre_hook,
+    fastprint_post_tool_hook,
+    sanitize_fastprint_followups,
+)
+from app.agents.fastprint_erp.prompts import FASTPRINT_SYSTEM_PROMPT
+from app.agents.fastprint_erp.tools import FASTPRINT_TOOLS, rank_fastprint_tools
+from app.framework.spec import AgentSpec
+
+
+def build_fastprint_agent() -> AgentSpec:
+    connector = FastPrintConnectorV2()
+    return AgentSpec(
+        agent_id="fastprint_erp",
+        system_prompt=FASTPRINT_SYSTEM_PROMPT,
+        tools=FASTPRINT_TOOLS,
+        connectors={"fastprint_erp": connector},
+        pre_run_hooks=(fastprint_branch_scope_pre_hook, attachment_hook_for(connector)),
+        post_tool_hooks=(fastprint_post_tool_hook,),
+        enable_rag=True,
+        rag_fallback_connector="fastprint_erp",
+        dynamic_tool_retrieval_threshold=15,
+        tool_retrieval_top_k=10,
+        max_tool_iterations=3,
+        rank_tools=rank_fastprint_tools,
+        sanitize_followups=sanitize_fastprint_followups,
+    )

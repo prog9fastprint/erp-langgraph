@@ -116,7 +116,8 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
     retriever = ScopedToolRetriever(spec)
     connectors = AgentConnectorRegistry(spec)
     knowledge = KnowledgeSearch(connectors, spec.rag_fallback_connector)
-    roles = tuple(context.get("user_roles") or ())
+    raw_roles = context.get("user_roles")
+    roles = tuple(raw_roles) if raw_roles is not None else None
     seen: dict[tuple[str, str], dict] = {}
     model = None
 
@@ -295,7 +296,7 @@ async def _execution(
     thread = str(thread_id or "").strip()
     allowed = context.get("authorized_company_ids")
     identity = [spec.agent_id, context.get("user_id"), context.get("user_token"), thread,
-                sorted(allowed) if allowed is not None else None, sorted(context.get("user_roles") or ())]
+                sorted(allowed) if allowed is not None else None, context.get("user_roles")]
     effective_thread = hashlib.sha256(json.dumps(identity).encode()).hexdigest() if thread else uuid4().hex
     config = {
         "configurable": {"thread_id": effective_thread},

@@ -2,7 +2,7 @@
 Main FastAPI application entry point for ERP AI Orchestrator.
 """
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 import hmac
 import json
 import logging
@@ -13,11 +13,16 @@ import time
 from typing import Annotated, Any, Dict, Optional, Set, Tuple
 import uuid
 
-from fastapi import FastAPI, Header, HTTPException, Request, status
+from fastapi import FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from app.core.config import settings
+from app.agents import register_default_agents
+from app.agents.fastprint_erp.hooks import resolve_requested_scope
+from app.core.config import _is_test_runtime, settings
 from app.core.rate_limit import build_rate_limit_key, chat_rate_limiter
+from app.framework.graph.checkpointer import CheckpointerFactory
+from app.framework.graph.engine import arun_agent, astream_agent_events
+from app.framework.registry import AgentRegistry
 from app.graph.workflow import (
     arun_workflow,
     astream_workflow_events,
@@ -53,13 +58,23 @@ def _on_background_task_done(task: asyncio.Task[Any]) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Manage startup pre-warm tasks and graceful resource cleanup on shutdown."""
+    use_v2 = settings.ORCHESTRATOR_ENGINE == "v2"
+    checkpointer = None
+    if use_v2:
+        app.state.agent_registry = register_default_agents(AgentRegistry())
+        checkpointer = CheckpointerFactory(
+            settings.CHECKPOINT_DB_URL, test_runtime=_is_test_runtime(),
+            max_threads=settings.MAX_CHECKPOINT_THREADS,
+        )
+        await checkpointer.startup()
+        app.state.agent_checkpointer = checkpointer
     try:
         loop = asyncio.get_running_loop()
         if loop.is_running():
             has_openrouter_cfg = bool((settings.OPENROUTER_API_KEY or "").strip()) or (
                 settings.MODEL_PROVIDER.strip().lower() == "openrouter"
             )
-            if has_openrouter_cfg:
+            if has_openrouter_cfg and not use_v2:
                 prewarm_task = loop.create_task(afetch_free_models_catalog())
                 _BACKGROUND_TASKS.add(prewarm_task)
                 prewarm_task.add_done_callback(_on_background_task_done)
@@ -67,8 +82,9 @@ async def lifespan(app: FastAPI):
             is_test_env = "unittest" in sys.modules or os.environ.get("FASTPRINT_TEST_ENV") == "true" or settings.APP_ENV == "test"
             if not is_test_env:
                 try:
-                    get_chat_model()
-                    get_router_chat_model()
+                    if not use_v2:
+                        get_chat_model()
+                        get_router_chat_model()
                 except Exception as llm_warm_err:
                     logger.debug("Startup LLM client pre-warm skipped: %s", llm_warm_err)
 
@@ -94,6 +110,11 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        if checkpointer is not None:
+            await checkpointer.shutdown()
+            for agent_id in app.state.agent_registry.list_agents():
+                for connector in app.state.agent_registry.get(agent_id).connectors.values():
+                    await connector.aclose()
         pending_tasks = [task for task in list(_BACKGROUND_TASKS) if not task.done()]
         for task in pending_tasks:
             task.cancel()
@@ -347,6 +368,31 @@ def _build_chat_response(final_state: Dict[str, Any], started_at: float) -> Chat
     )
 
 
+def _build_agent_kwargs(request: Request, payload: ChatRequest, workflow_kwargs: dict, service_key_verified: bool):
+    registry = request.app.state.agent_registry
+    agent_id = payload.agent_id if payload.agent_id is not None else settings.DEFAULT_AGENT_ID
+    try:
+        spec = registry.get(agent_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Agent tidak tersedia.") from None
+    context = {key: value for key, value in workflow_kwargs.items()
+               if key not in {"user_query", "thread_id", "history", "auth_token", "user_id"}}
+    context["attachments_trusted"] = service_key_verified
+    if service_key_verified and workflow_kwargs.get("user_id"):
+        context["user_id"] = workflow_kwargs["user_id"]
+    if spec.agent_id == "fastprint_erp":
+        requested, _ = resolve_requested_scope(payload.query, context, {})
+        grants = context.get("authorized_company_ids")
+        if not requested or (grants is not None and not set(requested).intersection(grants)):
+            raise HTTPException(status_code=403, detail="Anda tidak memiliki akses ke cabang yang diminta.")
+    return {
+        "spec": spec, "query": payload.query, "user_context": context,
+        "history": workflow_kwargs.get("history"),
+        "thread_id": payload.thread_id if context.get("user_token") or context.get("user_id") else None,
+        "checkpointer": request.app.state.agent_checkpointer,
+    }
+
+
 @app.post(
     "/api/v1/chat",
     response_model=ChatResponse,
@@ -357,6 +403,7 @@ def _build_chat_response(final_state: Dict[str, Any], started_at: float) -> Chat
 async def chat_endpoint(
     request: Request,
     payload: ChatRequest,
+    response: Response,
     authorization: Annotated[Optional[str], Header()] = None,
     x_internal_service_key: Annotated[Optional[str], Header(alias="X-Internal-Service-Key")] = None,
 ) -> ChatResponse:
@@ -381,7 +428,11 @@ async def chat_endpoint(
             effective_token,
             service_key_verified=service_key_verified,
         )
-        final_state: Dict[str, Any] = await arun_workflow(**workflow_kwargs)
+        if settings.ORCHESTRATOR_ENGINE == "v2":
+            final_state = await arun_agent(**_build_agent_kwargs(request, payload, workflow_kwargs, service_key_verified))
+            response.headers["X-Orchestrator-LLM-Calls"] = str(final_state.get("llm_calls", 0))
+        else:
+            final_state = await arun_workflow(**workflow_kwargs)
         return _build_chat_response(final_state, started_at)
     except HTTPException:
         raise
@@ -436,6 +487,10 @@ async def chat_stream_endpoint(
         effective_token,
         service_key_verified=service_key_verified,
     )
+    agent_kwargs = (
+        _build_agent_kwargs(request, payload, workflow_kwargs, service_key_verified)
+        if settings.ORCHESTRATOR_ENGINE == "v2" else None
+    )
     started_at = time.perf_counter()
 
     is_test_env = (
@@ -447,35 +502,30 @@ async def chat_stream_endpoint(
 
     async def _event_generator():
         q: asyncio.Queue[Optional[str]] = asyncio.Queue(maxsize=256)
-        accumulated_state: Dict[str, Any] = {}
 
         async def _producer():
             try:
-                nonlocal accumulated_state
-                async for event_type, payload_data in astream_workflow_events(
-                    **workflow_kwargs,
-                    token_delay_sec=token_delay_sec,
-                    steps_generator=astream_workflow_steps,
-                ):
-                    if event_type == "step":
-                        await q.put(f"event: step\ndata: {json.dumps(payload_data, ensure_ascii=False)}\n\n")
-                    elif event_type == "tool_start":
-                        await q.put(f"event: tool_start\ndata: {json.dumps(payload_data, ensure_ascii=False)}\n\n")
-                    elif event_type == "tool_end":
-                        await q.put(f"event: tool_end\ndata: {json.dumps(payload_data, ensure_ascii=False)}\n\n")
-                    elif event_type == "token":
-                        await q.put(f"event: token\ndata: {json.dumps(payload_data, ensure_ascii=False)}\n\n")
-                    elif event_type == "complete":
-                        accumulated_state = payload_data
-                        chat_resp = _build_chat_response(accumulated_state, started_at)
-                        await q.put(f"event: complete\ndata: {chat_resp.model_dump_json()}\n\n")
-                    elif event_type == "error":
-                        detail = (
-                            "Chat workflow failed due to an internal server error."
-                            if settings.APP_ENV.strip().lower() == "production"
-                            else f"Chat workflow failed: {payload_data.get('detail', 'Unknown error')}"
-                        )
-                        await q.put(f"event: error\ndata: {json.dumps({'detail': detail}, ensure_ascii=False)}\n\n")
+                events = (
+                    astream_agent_events(**agent_kwargs) if agent_kwargs is not None else astream_workflow_events(
+                        **workflow_kwargs, token_delay_sec=token_delay_sec, steps_generator=astream_workflow_steps,
+                    )
+                )
+                async with aclosing(events):
+                    async for event_type, payload_data in events:
+                        if event_type in {"step", "tool_start", "tool_end", "token"}:
+                            data = json.dumps(payload_data, ensure_ascii=False)
+                        elif event_type == "complete":
+                            data = _build_chat_response(payload_data, started_at).model_dump_json()
+                        elif event_type == "error":
+                            detail = (
+                                "Chat workflow failed due to an internal server error."
+                                if settings.APP_ENV.strip().lower() == "production"
+                                else f"Chat workflow failed: {payload_data.get('detail', 'Unknown error')}"
+                            )
+                            data = json.dumps({"detail": detail}, ensure_ascii=False)
+                        else:
+                            continue
+                        await q.put(f"event: {event_type}\ndata: {data}\n\n")
             except Exception as exc:
                 logger.exception("Unhandled error during chat SSE stream producer: %s", exc)
                 detail = (
@@ -485,7 +535,8 @@ async def chat_stream_endpoint(
                 )
                 await q.put(f"event: error\ndata: {json.dumps({'detail': detail}, ensure_ascii=False)}\n\n")
             finally:
-                await q.put(None)
+                if not asyncio.current_task().cancelling():
+                    await q.put(None)
 
         producer_task = asyncio.create_task(_producer())
         heartbeat_sec = float(getattr(settings, "SSE_HEARTBEAT_SECONDS", 15.0))

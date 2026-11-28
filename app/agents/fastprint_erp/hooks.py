@@ -77,6 +77,8 @@ def resolve_requested_scope(query, user_context, session_context):
         else:
             sticky = (session_context.get("company_id")
                       or resolve_sticky_branch_from_history(_history(user_context.get("history"))))
+            if not sticky and not user_context.get("company_id_explicit") and allowed and payload_id not in allowed:
+                payload_id = allowed[0]
             requested = [sticky or payload_id]
     return company_ids(requested), bool(named or all_branches or payload_ids)
 
@@ -139,6 +141,12 @@ async def fastprint_attachment_pre_hook(query, user_context, session_context, *,
     updates = {"thread_attachments": pdfs}
     current = [item for item in attachments if _pdf(item)]
     inspect = bool(current and (not query.strip() or query.startswith("[Berkas Dilampirkan:")))
+    roles = user_context.get("user_roles")
+    if roles is not None and not {"accounting.view_bank", "admin"}.intersection(roles):
+        if inspect:
+            return PreRunResult(short_circuit_answer="Anda tidak memiliki izin untuk memeriksa rekening koran.",
+                                ui_metadata={"verification_status": "ERROR"})
+        return PreRunResult()
     if not inspect and not (pdfs and _PDF_INTENT.search(query)):
         return PreRunResult(session_context=updates)
     attachment = (current or pdfs)[-1]

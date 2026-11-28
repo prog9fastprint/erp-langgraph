@@ -60,7 +60,7 @@ Status yang valid: `Pending` | `In Progress` | `Done` | `Blocked` | `Waiting Sta
 | **Step 5** | 1B | Framework Litmus Test (Reference Agent 0-LOC Core Change) | `Done` | 2026-11-28 | 17 lulus, Ruff 0 | Plugin referensi helpdesk berjalan tanpa perubahan framework |
 | **Step 6** | 1C | `FastPrintConnectorV2` (Strict Token, Multi-Company, HQ Probe, Pre-Resolutions) | `Done` | 2026-11-28 | 7 lulus, Ruff 0 | Konektor FastPrint menjaga scope token dan cabang, termasuk fallback 403 dan probe jurnal |
 | **Step 7** | 1C | FastPrint Hybrid Financial Formatters & Pre/Post Hooks (Scope, PDF, Links, Meta) | `Done` | 2026-11-28 | 31 lulus, Ruff 0 | Scope sticky, inspeksi PDF, laporan deterministik, chip, tautan dan metadata tabel |
-| **Step 8** | 1C | FastPrint Prompt, 37-Tool Adapter, `AgentSpec` & Gateway Strangler Wiring (`main.py`) | `Pending` | — | — | — |
+| **Step 8** | 1C | FastPrint Prompt, 37-Tool Adapter, `AgentSpec` & Gateway Strangler Wiring (`main.py`) | `Done` | 2026-11-28 | 82 lulus, Ruff 0 | Gateway V1/V2, 37 tool ERP, smoke HTTP dan SSE V2 dengan model mock |
 | **Step 9** | 2 | FastPrint V2 Contract/Security/SSE Suite + Full Regression Check (V1 + V2) | `Pending` | — | — | — |
 | **Step 10** | 2 | 19-Turn Audit Mock Replay Suite & Staging Benchmark Script | `Pending` | — | — | — |
 | **Step 11** | 3 | *(Gated)* Flip Default `ORCHESTRATOR_ENGINE="v2"` & Relocate FastPrint Modules | `Waiting Staging Gate` | — | — | Menunggu replay staging >= 18/19 & median <= 10s |
@@ -373,3 +373,4 @@ flowchart TD
 - **2026-11-28 — Step 5:** Plugin referensi helpdesk berjalan tanpa perubahan framework (17 lulus, Ruff 0).
 - **2026-11-28 — Step 6:** Konektor FastPrint menjaga scope token dan cabang, termasuk fallback 403 dan probe jurnal (7 lulus, Ruff 0).
 - **2026-11-28 — Step 7:** Scope sticky, inspeksi PDF, laporan deterministik, chip, tautan dan metadata tabel (31 lulus, Ruff 0).
+- **2026-11-28 — Step 8:** Gateway V1/V2, 37 tool ERP, smoke HTTP dan SSE V2 dengan model mock (82 lulus, Ruff 0).

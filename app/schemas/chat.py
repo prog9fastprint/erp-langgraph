@@ -47,6 +47,7 @@ class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     query: str = Field(default="", max_length=MAX_QUERY_LENGTH, description="Natural language query from user")
+    agent_id: Optional[str] = Field(default=None, max_length=64)
     company_id: Optional[int] = Field(default=1, description="Target ERP company ID (defaults to 1)")
     company_ids: Optional[List[int]] = Field(
         default=None,
