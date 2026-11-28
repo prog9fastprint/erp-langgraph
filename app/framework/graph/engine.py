@@ -53,7 +53,7 @@ def _merge_metadata(current: dict, update: dict) -> dict:
     return merged
 
 
-def _finalize(message: AIMessage, metadata: dict) -> dict:
+def _finalize(message: AIMessage, metadata: dict, spec: AgentSpec) -> dict:
     text = message.text
     match = _FOLLOWUPS.search(text)
     followups = []
@@ -69,9 +69,15 @@ def _finalize(message: AIMessage, metadata: dict) -> dict:
                     followups.append({"label": item["label"][:100], "query": item["query"][:500]})
     answer = _FOLLOWUPS.sub("", text).strip() or _EMPTY_ANSWER
     ui = dict(metadata)
+    marker = "[[CLARIFICATION]]"
+    if answer.startswith(marker):
+        answer = answer.removeprefix(marker).strip() or _EMPTY_ANSWER
+        ui.update(needs_clarification=True, query_mode="clarification", verification_status="CLARIFICATION")
     ui.update(final_answer=answer, llm_calls=ui.get("llm_calls", 0))
     if followups and not ui.get("suggested_followups"):
         ui["suggested_followups"] = followups
+    if spec.sanitize_followups and ui.get("suggested_followups"):
+        ui["suggested_followups"] = spec.sanitize_followups(ui["suggested_followups"])
     return {"messages": [AIMessage(content=answer)], "ui_metadata": ui}
 
 
@@ -117,6 +123,7 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
     async def prepare_context(state: CoreAgentState) -> dict:
         session = deepcopy(state["session_context"])
         session.pop("prompt_context", None)
+        session.pop("tool_context", None)
         metadata: dict = {}
         prompt_context = []
         pinned = []
@@ -132,7 +139,7 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
             if result.prompt_context:
                 prompt_context.append(result.prompt_context)
             if result.short_circuit_answer:
-                answer = _finalize(AIMessage(content=result.short_circuit_answer), metadata)
+                answer = _finalize(AIMessage(content=result.short_circuit_answer), metadata, spec)
                 answer["messages"] = [*update.get("messages", []), *answer["messages"]]
                 return {**answer, "session_context": session}
         session["prompt_context"] = "\n".join(prompt_context)
@@ -165,11 +172,13 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
                 for call in response.tool_calls
             ]
             return {"messages": [AIMessage(content="", tool_calls=calls)], "ui_metadata": metadata}
-        return _finalize(response, metadata)
+        return _finalize(response, metadata, spec)
 
     async def execute_tools(state: CoreAgentState, config: RunnableConfig) -> dict:
         session = state["session_context"]
-        effective = {**context, **{
+        request_context = {key: value for key, value in context.items()
+                           if key not in {"history", "attachments", "thread_attachments"}}
+        effective = {**session.get("tool_context", {}), **request_context, "query": query, **{
             key: session[key] for key in ("company_id", "company_ids") if key in session
         }}
 
@@ -251,7 +260,7 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
             else:
                 unresolved = True
         if answers and (not unresolved or metadata.get("needs_clarification")):
-            finished = _finalize(AIMessage(content="\n\n".join(answers)), metadata)
+            finished = _finalize(AIMessage(content="\n\n".join(answers)), metadata, spec)
             messages.extend(finished["messages"])
             metadata = finished["ui_metadata"]
         return {"messages": messages, "ui_metadata": metadata, "tool_iterations": state["tool_iterations"] + 1}
@@ -282,6 +291,7 @@ async def _execution(
     thread_id: str | None = None, history=None, checkpointer: CheckpointerFactory = _default_checkpointer,
 ):
     context = deepcopy(user_context or {})
+    context["history"] = history or []
     thread = str(thread_id or "").strip()
     allowed = context.get("authorized_company_ids")
     identity = [spec.agent_id, context.get("user_id"), context.get("user_token"), thread,

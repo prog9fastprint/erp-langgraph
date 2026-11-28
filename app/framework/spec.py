@@ -78,6 +78,7 @@ class AgentSpec:
     tool_retrieval_top_k: int = 10
     max_tool_iterations: int = 3
     rank_tools: Callable[[str, tuple[str, ...]], Awaitable[Sequence[str]]] | None = None
+    sanitize_followups: Callable[[list[dict[str, str]]], list[dict[str, str]]] | None = None
 
     def __post_init__(self):
         if not self.agent_id.strip() or len(self.agent_id) > 64:

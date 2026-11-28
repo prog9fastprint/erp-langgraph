@@ -1,0 +1,214 @@
+"""FastPrint scope, uploaded bank statements, and tool presentation hooks."""
+
+import re
+from functools import partial
+
+from langchain_core.messages import AIMessage, HumanMessage
+
+from app.agents.fastprint_erp.connector import DOCUMENT_NUMBER, HQ_COMPANIES, FastPrintConnectorV2, company_ids
+from app.agents.fastprint_erp.formatters import format_report
+from app.core.branches import COMPANY_NAME_MAP, resolve_all_branch_company_ids, resolve_sticky_branch_from_history
+from app.core.config import settings
+from app.core.context import get_current_erp_date, is_analytical_thinking_query, resolve_tool_record_count
+from app.framework.spec import PostToolResult, PreRunResult, ToolDefinition
+from app.graph.nodes.formatters.entity_links import build_entity_links
+from app.graph.nodes.synthesizer import _build_table_query_meta
+from app.services.tool_registry_service import CORE_TOOL_DEFINITIONS
+
+_CLARIFICATION = {"verification_status": "CLARIFICATION", "needs_clarification": True, "query_mode": "clarification"}
+_PDF_INTENT = re.compile(r"\b(?:rekonsiliasi|rekening koran|cocokkan|mutasi|selisih|audit|gl)\b", re.IGNORECASE)
+_INVALID_CHIP = re.compile(r"\b\w+_ID\b|\b\w+\s*=\s*[A-Za-z_]+\b", re.IGNORECASE)
+_RAW_TOOL = re.compile(r"\b(?:get|fetch|search|reconcile)_[a-z_]+\b", re.IGNORECASE)
+_SAMPLES = {
+    definition["tool_name"]: definition["sample_queries"][0]
+    for definition in CORE_TOOL_DEFINITIONS if definition.get("sample_queries")
+}
+
+
+def sanitize_fastprint_followups(items):
+    """Replace tool identifiers with natural-language examples and drop placeholder filters."""
+    clean = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        label, query = (str(item.get(key) or "").strip() for key in ("label", "query"))
+        if not label or not query or _INVALID_CHIP.search(f"{label} {query}"):
+            continue
+        hits = _RAW_TOOL.findall(query)
+        if hits:
+            query = _SAMPLES.get(hits[0].lower(), "") if len(hits) == 1 else ""
+        if _RAW_TOOL.search(label):
+            label = query[:60]
+        if query and all(existing["query"].casefold() != query.casefold() for existing in clean):
+            clean.append({"label": label[:100], "query": query[:500], "icon": item.get("icon") or "fa-arrow-right"})
+    return clean[:4]
+
+
+def _history(messages):
+    result = []
+    for item in messages or []:
+        role = item.get("role") if isinstance(item, dict) else item.role
+        content = item.get("content") if isinstance(item, dict) else item.content
+        if role in {"user", "assistant"} and isinstance(content, str):
+            result.append((HumanMessage if role == "user" else AIMessage)(content=content))
+    return result
+
+
+def resolve_requested_scope(query, user_context, session_context):
+    named, all_branches = resolve_all_branch_company_ids(query)
+    payload_id = user_context.get("company_id") or settings.DEFAULT_COMPANY_ID
+    payload_ids = company_ids(user_context.get("company_ids"))
+    allowed = user_context.get("authorized_company_ids")
+    requested = named or payload_ids
+    if all_branches:
+        requested = company_ids(allowed) if allowed is not None else [payload_id]
+    elif not requested:
+        if DOCUMENT_NUMBER.search(query):
+            hq = payload_id if payload_id in HQ_COMPANIES else settings.DEFAULT_COMPANY_ID
+            choices = [hq, *(cid for cid in sorted(HQ_COMPANIES) if cid != hq)]
+            if allowed is not None:
+                choices = [cid for cid in choices if cid in allowed]
+            requested = choices[:1] or [payload_id]
+        elif (
+            user_context.get("company_id_explicit") and session_context.get("payload_company_id") is not None
+            and payload_id != session_context["payload_company_id"]
+        ):
+            requested = [payload_id]
+        else:
+            sticky = (session_context.get("company_id")
+                      or resolve_sticky_branch_from_history(_history(user_context.get("history"))))
+            requested = [sticky or payload_id]
+    return company_ids(requested), bool(named or all_branches or payload_ids)
+
+
+async def fastprint_branch_scope_pre_hook(query, user_context, session_context):
+    requested, pinned = resolve_requested_scope(query, user_context, session_context)
+    grants = user_context.get("authorized_company_ids")
+    allowed = [cid for cid in requested if grants is None or cid in grants]
+    if not allowed:
+        return PreRunResult(
+            ui_metadata={"verification_status": "ERROR"},
+            short_circuit_answer="Anda tidak memiliki akses ke cabang yang diminta.",
+        )
+    names = ", ".join(COMPANY_NAME_MAP.get(cid, f"Cabang {cid}") for cid in allowed)
+    warnings = " Sebagian cabang yang diminta tidak dapat diakses." if len(allowed) < len(requested) else ""
+    return PreRunResult(
+        session_context={
+            "company_id": allowed[0], "company_ids": allowed,
+            "payload_company_id": user_context.get("company_id") or settings.DEFAULT_COMPANY_ID,
+            "tool_context": {"branch_pinned": pinned},
+        },
+        prompt_context=f"Tanggal saat ini (WIB): {get_current_erp_date().isoformat()}. Cabang aktif: {names}.{warnings}",
+        ui_metadata={"company_id": allowed[0], "company_ids": allowed},
+    )
+
+
+def _pdf(item):
+    if not isinstance(item, dict):
+        return False
+    return any(str(item.get(key) or "").casefold().endswith(".pdf") for key in ("filename", "ext"))
+
+
+def _pdf_choices(payload, scope, grants):
+    chips = sanitize_fastprint_followups(payload.get("suggested_clarifications") or [])
+    if chips:
+        return chips
+    label = COMPANY_NAME_MAP.get(scope, f"cabang {scope}")
+    suggestions = [{"label": f"Rekonsiliasi {label}", "query": f"Rekonsiliasi rekening koran untuk cabang {label}"}]
+    if len(grants or ()) > 1:
+        suggestions.append({"label": "Semua cabang", "query": "Rekonsiliasi rekening koran untuk semua cabang"})
+    return sanitize_fastprint_followups(suggestions)
+
+
+async def fastprint_attachment_pre_hook(query, user_context, session_context, *, connector: FastPrintConnectorV2):
+    attachments = user_context.get("attachments") or []
+    if user_context.get("attachments_trusted") is False:
+        if attachments and (not query or query.startswith("[Berkas Dilampirkan:")):
+            return PreRunResult(short_circuit_answer="Unggah rekening koran melalui chat ERP untuk memeriksanya.")
+        return PreRunResult()
+    files = {}
+    for item in (
+        *(session_context.get("thread_attachments") or []),
+        *(user_context.get("thread_attachments") or []), *attachments,
+    ):
+        if _pdf(item):
+            identifier = item.get("attachment_id") or item.get("file_path")
+            if identifier:
+                files[identifier] = item
+    pdfs = list(files.values())[-50:]
+    updates = {"thread_attachments": pdfs}
+    current = [item for item in attachments if _pdf(item)]
+    inspect = bool(current and (not query.strip() or query.startswith("[Berkas Dilampirkan:")))
+    if not inspect and not (pdfs and _PDF_INTENT.search(query)):
+        return PreRunResult(session_context=updates)
+    attachment = (current or pdfs)[-1]
+    tool_context = {**session_context.get("tool_context", {}), "bank_statement_attachment": attachment}
+    updates["tool_context"] = tool_context
+    if not inspect:
+        return PreRunResult(
+            session_context=updates, pinned_tools=("reconcile_bank_statement",),
+            prompt_context="Ada PDF rekening koran dari percakapan ini. Gunakan alat rekonsiliasi saat diminta.",
+        )
+
+    company_id = session_context["company_id"]
+    result = await connector.execute_tool("reconcile_bank_statement", {"mode": "inspect"}, {
+        **user_context, **tool_context, "company_id": company_id, "company_ids": [company_id], "query": query,
+    })
+    if result.get("error"):
+        return PreRunResult(
+            session_context=updates, short_circuit_answer=result["error"], ui_metadata={"verification_status": "ERROR"},
+        )
+    return PreRunResult(
+        session_context=updates,
+        short_circuit_answer=format_report("reconcile_bank_statement", {**result, "mode": "inspect"}),
+        ui_metadata={**_CLARIFICATION, "detected_domain": "accounting",
+                     "suggested_followups": _pdf_choices(result, company_id, user_context.get("authorized_company_ids"))},
+    )
+
+
+def attachment_hook_for(connector):
+    return partial(fastprint_attachment_pre_hook, connector=connector)
+
+
+async def fastprint_post_tool_hook(
+    query: str, tool: ToolDefinition, args: dict, result: dict, user_context: dict, session_context: dict,
+) -> PostToolResult:
+    if result.get("error") == "DUPLICATE_DOCUMENT_BRANCHES":
+        number = result["entry_number"]
+        branches = [COMPANY_NAME_MAP.get(cid, f"Cabang {cid}") for cid in result["matching_company_ids"]]
+        chips = [{"label": branch, "query": f"Cek jurnal {number} di cabang {branch}"} for branch in branches]
+        return PostToolResult(
+            {**_CLARIFICATION, "suggested_followups": chips},
+            f"Jurnal `{number}` ditemukan di {', '.join(branches)}. Pilih cabang untuk melihat detailnya.",
+        )
+    if result.get("error"):
+        return PostToolResult({"verification_status": "ERROR", "error_message": result["error"]})
+    cid = result.get("company_id") or session_context.get("company_id")
+    scope = result.get("company_ids") or ([cid] if cid else None)
+    filters = {key: value for key, value in args.items() if key not in {
+        "company_id", "company_ids", "pdf_path", "attachment_id", "confirm",
+    }}
+    if result.get("entry_number"):
+        filters.update(entry_number=result["entry_number"], search=result["entry_number"])
+    state = {
+        "detected_tool": tool.name, "detected_domain": tool.domain, "tool_result": result,
+        "extracted_params": filters, "company_id": cid, "company_ids": scope,
+        "is_multi_company": bool(result.get("is_multi_company")), "verification_status": "VALID",
+        "multi_company_results": result.get("multi_company_results"),
+    }
+    payloads = (result.get("multi_company_results") or {}).values()
+    count = resolve_tool_record_count(result) or sum(resolve_tool_record_count(row) for row in payloads)
+    metadata = {
+        "company_id": cid, "company_ids": scope,
+        "verification_status": "VALID" if count else "EMPTY",
+        "query_mode": "live_erp" if tool.domain != "knowledge" else "vector_rag",
+        "entity_links": build_entity_links(state), "table_query_meta": _build_table_query_meta(state),
+    }
+    if tool.name == "reconcile_bank_statement" and result.get("mode") == "inspect":
+        metadata.update(_CLARIFICATION)
+        metadata["suggested_followups"] = _pdf_choices(result, cid, user_context.get("authorized_company_ids"))
+    analytical = is_analytical_thinking_query(query)
+    unbalanced = tool.name == "get_balance_sheet" and re.search(r"tidak (?:seimbang|balance)|unbalanced", query, re.I)
+    pdf = tool.name == "reconcile_bank_statement"
+    answer = format_report(tool.name, result) if not analytical or unbalanced or pdf else None
+    return PostToolResult(metadata, answer)

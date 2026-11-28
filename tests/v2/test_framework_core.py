@@ -37,7 +37,7 @@ class FrameworkCoreTests(unittest.IsolatedAsyncioTestCase):
             AIMessage(content="Done!\n```json:followups\n[{\"label\":\"More\",\"query\":\"More details\"}]\n```"),
         ]
         events = [item async for item in astream_agent_events(self.spec(max_tool_iterations=1), "Read")]
-        self.connector.execute_tool.assert_awaited_once_with("lookup", {"value": 1}, {})
+        self.connector.execute_tool.assert_awaited_once_with("lookup", {"value": 1}, {"query": "Read"})
         self.assertEqual(self.factory.call_args.args[0], [])
         names = [name for name, _ in events]
         self.assertEqual(names.count("tool_start"), 1)

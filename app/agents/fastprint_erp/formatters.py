@@ -1,0 +1,232 @@
+"""Deterministic reports based on FastPrint ERP payloads."""
+
+from decimal import Decimal, InvalidOperation
+
+from app.core.branches import COMPANY_NAME_MAP
+
+P_AND_L = (
+    ("total_revenue", "Pendapatan Usaha"), ("cogs", "Beban Pokok Penjualan"),
+    ("gross_profit", "Laba Kotor"), ("gross_margin_percent", "Margin Kotor"),
+    ("operating_expenses", "Beban Operasional"), ("operating_profit", "Laba Operasional"),
+    ("other_net", "Pendapatan / Beban Lain-Lain Bersih"), ("net_profit", "Laba Bersih"),
+)
+BALANCE_SHEET = (
+    ("total_assets", "Total Aset"), ("total_liabilities", "Total Kewajiban"),
+    ("total_equity", "Total Ekuitas"), ("total_liabilities_and_equity", "Total Kewajiban & Ekuitas"),
+)
+BANK = (
+    ("bank_statement_balance", "Saldo Rekening Koran Bank"), ("erp_book_balance", "Saldo Buku Besar ERP"),
+    ("difference", "Selisih Rekonsiliasi"), ("unreconciled_statement_lines_count", "Mutasi bank belum cocok"),
+    ("unreconciled_gl_lines_count", "Jurnal ERP belum cocok"),
+)
+REPORTS = {
+    "get_profit_and_loss": ("Laporan Laba Rugi (Profit & Loss)", P_AND_L),
+    "get_balance_sheet": ("Laporan Neraca Keuangan (Balance Sheet)", BALANCE_SHEET),
+    "get_bank_reconciliation_summary": ("Ringkasan Rekonsiliasi Bank", BANK),
+    "get_sales_summary": ("Ringkasan Penjualan", (
+        ("orders_count", "Pesanan"), ("realized_revenue", "Omzet Terealisasi"),
+    )),
+    "get_account_balance": ("Saldo Akun", (("ending_balance", "Saldo Akhir"), ("net_balance", "Saldo Bersih"))),
+}
+CRITICAL = {"get_profit_and_loss", "get_balance_sheet", "get_bank_reconciliation_summary", "reconcile_bank_statement"}
+
+
+def _number(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = Decimal(str(value))
+    except InvalidOperation:
+        return None
+    return number if number.is_finite() else None
+
+
+def _value(value, key="amount") -> str:
+    number = _number(value)
+    if number is None:
+        return "—"
+    if key.endswith("_percent"):
+        return f"{number:.1f}%"
+    if key.endswith("_count"):
+        return f"{number:,}".replace(",", ".")
+    return "Rp " + f"{number:,.2f}".translate(str.maketrans(",.", ".,"))
+
+
+def _cell(value) -> str:
+    return "—" if value is None or value == "" else str(value).replace("|", "\\|").replace("\n", " ")
+
+
+def _table(lines, columns, rows):
+    lines.extend(("", "| " + " | ".join(columns) + " |", "|" + "---|" * len(columns)))
+    lines.extend("| " + " | ".join(_cell(item) for item in row) + " |" for row in rows)
+
+
+def _list(data, key):
+    value = data.get(key)
+    return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+
+def _company(data, fallback=None):
+    cid = data.get("company_id", fallback)
+    return data.get("company_name") or COMPANY_NAME_MAP.get(cid) or ("Cabang " + str(cid) if cid else "Cabang")
+
+
+def _summary(data):
+    summary = dict(data)
+    for key in ("summary", "confirmed_metrics"):
+        if isinstance(data.get(key), dict):
+            summary.update(data[key])
+    return summary
+
+
+def _report(name, data, title=None):
+    label, metrics = REPORTS[name]
+    lines = [f"### {label} ({_cell(title or _company(data))})"]
+    period = data.get("period")
+    if isinstance(period, dict):
+        data = {**period, **data}
+    if data.get("as_of_date"):
+        lines.append(f"Posisi per {_cell(data['as_of_date'])}")
+    elif data.get("date_from") or data.get("date_to"):
+        lines.append(f"Periode {_cell(data.get('date_from'))} s/d {_cell(data.get('date_to'))}")
+    values = _summary(data)
+    _table(lines, ("Metrik", "Nilai"), [(metric, _value(values.get(key), key)) for key, metric in metrics])
+    if name == "get_sales_summary":
+        for key, column, identify in (
+            ("by_branch", "Cabang", _company),
+            ("monthly_breakdown", "Bulan", lambda row: row.get("month")),
+        ):
+            entries = _list(data, key)
+            if entries:
+                _table(lines, (column, "Pesanan", "Omzet"), [
+                    (identify(row), _value(row.get("order_count"), "orders_count"), _value(row.get("total_revenue")))
+                    for row in entries
+                ])
+
+    breakdown = []
+    for group in _list(data, "breakdown"):
+        for account_type in _list(group, "types"):
+            kind = account_type.get("type_name") or account_type.get("name")
+            for account in _list(account_type, "accounts"):
+                category = group.get("group_name") or group.get("name")
+                if name == "get_profit_and_loss" and str(category).casefold() in {"other", "lain-lain"}:
+                    account_kind = str(account.get("account_type") or kind or "").casefold()
+                    if any(word in account_kind for word in ("expense", "cost", "beban")):
+                        category = "Beban Lain-Lain"
+                    elif any(word in account_kind for word in ("income", "revenue", "pendapatan")):
+                        category = "Pendapatan Lain-Lain"
+                breakdown.append((category, kind, account.get("account_code"), account.get("account_name"),
+                                  _value(account.get("balance"))))
+    if breakdown:
+        _table(lines, ("Grup", "Tipe", "Kode Akun", "Nama Akun", "Saldo"), breakdown)
+
+    accounts = _list(data, "accounts")
+    if name == "get_account_balance" and accounts:
+        _table(lines, ("Kode Akun", "Nama Akun", "Saldo Akhir"), [
+            (row.get("account_code"), row.get("account_name"), _value(row.get("ending_balance", row.get("net_balance"))))
+            for row in accounts
+        ])
+    check = values.get("net_balance_check")
+    if isinstance(check, dict):
+        flag = check.get("is_balanced")
+        balance = "Seimbang" if flag is True else "Tidak seimbang" if flag is False else "Status belum tersedia"
+        lines.append(f"\n**{balance}** · Selisih {_value(check.get('difference'))}")
+    unbalanced = _list(data, "unbalanced_entries") or _list(values, "unbalanced_entries")
+    if unbalanced:
+        lines.append("\n#### Jurnal tidak seimbang")
+        _table(lines, ("Nomor Jurnal", "Tanggal", "Debit", "Kredit", "Selisih"), [
+            (row.get("entry_number") or row.get("number"), row.get("date") or row.get("entry_date"),
+             _value(row.get("total_debit")), _value(row.get("total_credit")), _value(row.get("difference")))
+            for row in unbalanced
+        ])
+    return "\n".join(lines)
+
+
+def _multi_report(name, data, branches):
+    label, metrics = REPORTS[name]
+    targets = data.get("company_ids") or list(branches)
+    scope = "Semua Cabang" if len(targets) > 3 else ", ".join(_company({}, cid) for cid in targets)
+    lines = [f"### {label} ({scope})"]
+    for key in ("as_of_date", "date_from", "date_to"):
+        matches = {row.get(key) for row in branches.values() if row.get(key)}
+        if len(matches) == 1:
+            lines.append(f"{ {'as_of_date': 'Posisi per', 'date_from': 'Dari', 'date_to': 'Sampai'}[key] } {_cell(next(iter(matches)))}")
+    rows = [(_company(branches.get(cid, {}), cid), *(
+        _value(_summary(branches.get(cid, {})).get(key), key) for key, _ in metrics
+    )) for cid in targets]
+    if name != "get_bank_reconciliation_summary" and all(cid in branches for cid in targets):
+        totals = []
+        for key, _ in metrics:
+            amounts = [_number(_summary(branches[cid]).get(key)) for cid in targets]
+            totals.append(_value(sum(amounts), key) if all(amount is not None for amount in amounts)
+                          and not key.endswith("_percent") else "—")
+        rows.append(("Total", *totals))
+    _table(lines, ("Cabang", *(metric for _, metric in metrics)), rows)
+    if name in {"get_profit_and_loss", "get_balance_sheet", "get_account_balance"}:
+        for cid, result in branches.items():
+            if any(result.get(key) for key in ("breakdown", "unbalanced_entries", "accounts")):
+                lines.extend(("", _report(name, result, _company(result, cid))))
+    if data.get("company_errors") or data.get("unauthorized_companies"):
+        lines.append("\nData sebagian cabang tidak tersedia.")
+    return "\n".join(lines)
+
+
+def _format_mc_get_bank_reconciliation_summary(data, branches):
+    return _multi_report("get_bank_reconciliation_summary", data, branches)
+
+
+def format_pdf(data):
+    meta = data.get("statement_meta") or {}
+    balance = f"Saldo awal {_value(meta.get('saldo_awal'))} · Saldo akhir {_value(meta.get('saldo_akhir'))}"
+    account = f"{_cell(meta.get('bank_code'))} `{_cell(meta.get('account_number'))}`"
+    lines = [f"### Rekening Koran {account}", f"Periode {_cell(meta.get('statement_period'))}", balance]
+    gate = (data.get("checksum_gate") or {}).get("passed")
+    if gate is not None:
+        lines.append(f"Validasi pembacaan PDF: {'Lulus' if gate is True else 'Perlu diperiksa'}")
+    if data.get("mode") == "inspect":
+        lines.append("\nPilih cakupan cabang untuk mencocokkan mutasi dengan buku besar ERP.")
+        return "\n".join(lines)
+    state = data.get("status")
+    if state:
+        lines.append(f"Status rekonsiliasi: {'KLOP 100%' if state == 'KLOP_100' else _cell(state)}")
+    s = _summary(data)
+    _table(lines, ("Mutasi", "Rekening Koran", "Buku Besar ERP", "Selisih"), [
+        ("Uang masuk", _value(s.get("bank_total_cr")), _value(s.get("erp_total_debit")), _value(s.get("difference_inflow"))),
+        ("Uang keluar", _value(s.get("bank_total_db")), _value(s.get("erp_total_credit")), _value(s.get("difference_outflow"))),
+    ])
+    for key, title in (
+        ("unmatched_bank_inflows", "Uang masuk tanpa jurnal cocok"),
+        ("unmatched_bank_outflows", "Uang keluar tanpa jurnal cocok"),
+        ("unmatched_erp_entries", "Jurnal ERP tanpa mutasi cocok"),
+        ("cross_account_suspects", "Dugaan tercatat di rekening lain"),
+    ):
+        rows = _list(data, key)
+        if rows:
+            lines.append(f"\n#### {title}")
+            _table(lines, ("Tanggal", "Referensi", "Nominal", "Keterangan"), [
+                (row.get("date") or row.get("bank_date"), row.get("number") or row.get("erp_number"),
+                 _value(row.get("amount")), row.get("description") or row.get("diagnosis") or row.get("rule"))
+                for row in rows
+            ])
+    return "\n".join(lines)
+
+
+def format_report(tool, data) -> str | None:
+    branches = data.get("multi_company_results") or {}
+    if tool == "reconcile_bank_statement":
+        if branches:
+            return "\n\n".join(
+                f"#### {_company(result, cid)}\n{format_pdf(result)}" for cid, result in branches.items()
+            )
+        return format_pdf(data)
+    if tool not in CRITICAL and not (tool in REPORTS and data.get("is_multi_company")):
+        return None
+    if branches:
+        if tool == "get_bank_reconciliation_summary":
+            return _format_mc_get_bank_reconciliation_summary(data, branches)
+        return _multi_report(tool, data, branches)
+    if data.get("is_multi_company"):
+        targets = data.get("company_ids") or []
+        scope = "Semua Cabang" if len(targets) > 3 else ", ".join(_company({}, cid) for cid in targets)
+        return _report(tool, data, scope)
+    return _report(tool, data)
