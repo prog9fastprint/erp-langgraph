@@ -55,7 +55,7 @@ Status yang valid: `Pending` | `In Progress` | `Done` | `Blocked` | `Waiting Sta
 | :---: | :---: | :--- | :---: | :---: | :--- | :--- |
 | **Step 1** | 1A | Config Strangler Flag & Tier-1/2 Tool-Calling LLM Factory | `Done` | 2026-11-28 | 34 lulus, Ruff 0 | Flag V2 dan binding OpenAI/Gemini |
 | **Step 2** | 1B | Framework Contracts (`spec.py`), `CoreAgentState`, `CheckpointerFactory`, `AgentRegistry` | `Done` | 2026-11-28 | 3 lulus, Ruff 0 | Kontrak, registry, dan lifecycle checkpointer. PostgreSQL belum diuji live |
-| **Step 3** | 1B | Agnostic `AgentConnectorRegistry`, `ScopedToolRetriever`, & Framework RAG Tool | `Pending` | — | — | — |
+| **Step 3** | 1B | Agnostic `AgentConnectorRegistry`, `ScopedToolRetriever`, & Framework RAG Tool | `Done` | 2026-11-28 | 3 lulus, Ruff 0 | Dispatch agnostik, retriever dengan ranking terinjeksi dan RAG scoped |
 | **Step 4** | 1B | Thin 3-Node `engine.py` + SSE Adapter + Core & AST Import Tests | `Pending` | — | — | — |
 | **Step 5** | 1B | Framework Litmus Test (Reference Agent 0-LOC Core Change) | `Pending` | — | — | — |
 | **Step 6** | 1C | `FastPrintConnectorV2` (Strict Token, Multi-Company, HQ Probe, Pre-Resolutions) | `Pending` | — | — | — |
@@ -368,3 +368,4 @@ flowchart TD
 > Tambahkan 1 entri setiap kali satu step selesai dikerjakan dan diverifikasi.
 - **2026-11-28 — Step 1:** Flag V2 dan binding OpenAI/Gemini (34 lulus, Ruff 0).
 - **2026-11-28 — Step 2:** Kontrak, registry, dan lifecycle checkpointer. PostgreSQL belum diuji live (3 lulus, Ruff 0).
+- **2026-11-28 — Step 3:** Dispatch agnostik, retriever dengan ranking terinjeksi dan RAG scoped (3 lulus, Ruff 0).
