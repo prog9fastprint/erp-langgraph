@@ -1,6 +1,6 @@
 # Rencana Implementasi Refactor: `erp-langgraph` → Reusable Multi-Agent Framework (`graph_v2`)
 
-> **Status Dokumen:** Phase 3 Berjalan (Step 12 Done)
+> **Status Dokumen:** Selesai (Step 1–13 Done)
 > **Scope Repository:** `erp-langgraph` (Strangler V2 di belakang `ORCHESTRATOR_ENGINE=v1|v2`)
 > **Sumber Referensi:** `orchestrator_framework_refactor_plan.md`, [docs/ARCHITECTURE_MAP.md](docs/ARCHITECTURE_MAP.md), [docs/archive/ai_chat_audit_2026_11_27.md](docs/archive/ai_chat_audit_2026_11_27.md)
 
@@ -65,7 +65,7 @@ Status yang valid: `Pending` | `In Progress` | `Done` | `Blocked` | `Waiting Sta
 | **Step 10** | 2 | 19-Turn Audit Mock Replay Suite & Staging Benchmark Script | `Done` | 2026-11-28 | 19/19 replay mock, 906 tes, Ruff 0 | Replay audit dan runner benchmark lulus dry-run, menunggu replay live staging |
 | **Step 11** | 3 | *(Gated)* Flip Default `ORCHESTRATOR_ENGINE="v2"` & Relocate FastPrint Modules | `Done` | 2026-11-29 | 914 tes lulus, Ruff 0 | Default `ORCHESTRATOR_ENGINE="v2"`, relokasi modul FastPrint ke `app/agents/fastprint_erp/` + shim kompatibilitas, AST guard 0 import `app.graph` |
 | **Step 12** | 3 | *(Gated)* Delete V1 7-Node Orchestrator (~19.200 LOC) & V1-Internal Tests | `Done` | 2026-11-29 | 258 tes lulus, Ruff 0 | Hapus `app/graph/` (~19.200 LOC), `eval_nlu_router.py`, & 35 test internal V1 (-35.201 baris); `app/main.py` & `cli.py` V2-only |
-| **Step 13** | 3 | *(Gated)* Final Docs Sync (`ARCHITECTURE_MAP.md`, `README.md`) & Full Verification | `Pending` | — | — | Siap eksekusi |
+| **Step 13** | 3 | *(Gated)* Final Docs Sync (`ARCHITECTURE_MAP.md`, `README.md`) & Full Verification | `Done` | 2026-11-29 | 258 tes lulus, Ruff 0 | Sinkronisasi `ARCHITECTURE_MAP.md`, `README.md`, `.env.example` & verifikasi penuh AST guard |
 
 ---
 
@@ -379,3 +379,4 @@ flowchart TD
 - **2026-11-28 — Step 10:** Replay audit dan runner benchmark lulus dry-run, menunggu replay live staging (19/19 replay mock, 906 tes, Ruff 0).
 - **2026-11-29 — Step 11:** Flip default `ORCHESTRATOR_ENGINE="v2"`, relokasi `branches`/`schemas`/`django_client`/`entity_links`/`helpers` ke `app/agents/fastprint_erp/` dengan shim kompatibilitas sementara dan AST guard 0 import `app.graph` (914 tes lulus, Ruff 0).
 - **2026-11-29 — Step 12:** Hapus pipeline 7-node V1 (`app/graph/`), `scripts/eval_nlu_router.py`, dan 35 file test internal V1 (-35.201 baris); migrasi `app/main.py`, `cli.py`, dan 11 suite test infrastruktur/API/keamanan ke V2-only (258 tes lulus, Ruff 0).
+- **2026-11-29 — Step 13:** Sinkronisasi final `docs/ARCHITECTURE_MAP.md`, `README.md`, dan `.env.example` serta verifikasi penuh seluruh suite + AST import guard (258 tes lulus, Ruff 0).
