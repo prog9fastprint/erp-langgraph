@@ -11,6 +11,8 @@ import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 import httpx
 from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.runnables import Runnable
+from langchain_core.utils.function_calling import convert_to_openai_tool
 from langchain_openai import ChatOpenAI
 import free_llm_models as flm
 
@@ -465,6 +467,13 @@ def _build_gemini_model(
     Construct ChatOpenAI instance targeting Google Gemini's OpenAI-compatible endpoint.
     Configures multi-key failover across GOOGLE_AI_API_KEY, GOOGLE_AI_API_KEY_2, and GOOGLE_AI_API_KEY_3.
     """
+    primary, *fallbacks = _gemini_clients(
+        model_name, temperature, enable_key_fallback, reasoning_effort
+    )
+    return primary.with_fallbacks(fallbacks) if fallbacks else primary
+
+
+def _gemini_clients(model_name, temperature, enable_key_fallback, reasoning_effort=None):
     keys = settings.get_gemini_api_keys()
     if not keys:
         raise ValueError(
@@ -481,33 +490,18 @@ def _build_gemini_model(
     if reasoning_effort and str(reasoning_effort).strip():
         extra_kwargs["reasoning_effort"] = str(reasoning_effort).strip()
 
-    primary_key = effective_keys[0]
-    primary_model = CircuitBreakerChatOpenAI(
-        model=target_model,
-        api_key=primary_key,
-        base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
-        temperature=temperature,
-        request_timeout=settings.REQUEST_TIMEOUT_SEC,
-        provider_name=f"gemini:{primary_key[-6:]}",
-        **extra_kwargs,
-    )
-
-    if enable_key_fallback and len(effective_keys) > 1:
-        fallbacks: List[BaseChatModel] = [
-            CircuitBreakerChatOpenAI(
-                model=target_model,
-                api_key=k,
-                base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
-                temperature=temperature,
-                request_timeout=settings.REQUEST_TIMEOUT_SEC,
-                provider_name=f"gemini:{k[-6:]}",
-                **extra_kwargs,
-            )
-            for k in effective_keys[1:]
-        ]
-        return primary_model.with_fallbacks(fallbacks)
-
-    return primary_model
+    return [
+        CircuitBreakerChatOpenAI(
+            model=target_model,
+            api_key=key,
+            base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+            temperature=temperature,
+            request_timeout=settings.REQUEST_TIMEOUT_SEC,
+            provider_name=f"gemini:{key[-6:]}",
+            **extra_kwargs,
+        )
+        for key in (effective_keys if enable_key_fallback else effective_keys[:1])
+    ]
 
 
 # OpenAI model families that enforce default sampling and reject temperature=0.0
@@ -786,6 +780,97 @@ def _build_chat_model_uncached(
         raise ValueError(
             f"Unsupported MODEL_PROVIDER '{selected_provider}'. Supported values: 'openai', 'gemini', 'openrouter'."
         )
+
+
+def sanitize_json_schema_for_tool_calling(schema: dict) -> dict:
+    """Inline local schema references and simplify nullable Gemini parameters."""
+    def visit(node, references=frozenset()):
+        if isinstance(node, list):
+            return [visit(item, references) for item in node]
+        if not isinstance(node, dict):
+            return node
+        result = {}
+        ref = node.get("$ref")
+        if ref:
+            if not ref.startswith("#/") or ref in references:
+                raise ValueError(f"Unsupported tool schema reference: {ref}")
+            target = schema
+            for part in ref[2:].split("/"):
+                target = target[part.replace("~1", "/").replace("~0", "~")]
+            result.update(visit(target, references | {ref}))
+        result.update({
+            key: (
+                {name: visit(value, references) for name, value in item.items()}
+                if key in {"properties", "patternProperties"}
+                else visit(item, references)
+            )
+            for key, item in node.items()
+            if key not in {"$ref", "$defs", "definitions"}
+        })
+        alternatives = result.get("anyOf", [])
+        if len(alternatives) == 2 and {"type": "null"} in alternatives:
+            result.pop("anyOf")
+            result = {**next(item for item in alternatives if item != {"type": "null"}), **result}
+            if "default" in result and result["default"] is None:
+                result.pop("default")
+        return result
+
+    return visit(schema)
+
+
+def get_bound_chat_model(
+    tools,
+    provider=None,
+    model_name=None,
+    temperature=0.0,
+    reasoning_effort=None,
+    enable_fallback=True,
+    allow_openrouter=False,
+) -> Runnable:
+    """Bind tools separately on each eligible provider before composing failover."""
+    selected = (provider or settings.V2_AGENT_PROVIDER).strip().lower()
+    if selected not in {"openai", "gemini"} and not (selected == "openrouter" and allow_openrouter):
+        raise ValueError(f"Unsupported tool-calling provider: {selected}")
+    configured_model = settings.V2_AGENT_MODEL if selected == settings.V2_AGENT_PROVIDER else None
+    target = model_name or configured_model
+    candidates = []
+    if selected == "openai" and settings.OPENAI_API_KEY:
+        candidates.append(("openai", get_chat_model(
+            provider="openai", model_name=target, temperature=temperature,
+            reasoning_effort=reasoning_effort or settings.V2_AGENT_REASONING_EFFORT,
+            enable_fallback=False,
+        )))
+    if (selected == "gemini" or (selected == "openai" and enable_fallback)) and settings.get_gemini_api_keys():
+        gemini_target = target if selected == "gemini" else None
+        candidates.extend(
+            ("gemini", model)
+            for model in _gemini_clients(gemini_target, temperature, enable_fallback)
+        )
+    if allow_openrouter and settings.OPENROUTER_API_KEY and (enable_fallback or selected == "openrouter"):
+        candidates.append(("openrouter", get_chat_model(
+            provider="openrouter", model_name=target if selected == "openrouter" else None,
+            temperature=temperature, enable_fallback=False,
+        )))
+    if not candidates:
+        raise ValueError(f"No credentials configured for tool-calling provider: {selected}")
+    healthy = [(tier, model) for tier, model in candidates if not is_provider_unhealthy(model.provider_name)]
+    schemas = [convert_to_openai_tool(tool) for tool in tools]
+    gemini_schemas = []
+    if any(tier == "gemini" for tier, _ in healthy or candidates):
+        for schema in schemas:
+            function = schema["function"]
+            gemini_schemas.append({
+                **schema,
+                "function": {
+                    **function,
+                    "parameters": sanitize_json_schema_for_tool_calling(function.get("parameters", {})),
+                },
+            })
+    primary, *fallbacks = [
+        model.bind_tools(gemini_schemas if tier == "gemini" else schemas) if schemas else model
+        for tier, model in healthy or candidates
+    ]
+    return primary.with_fallbacks(fallbacks) if fallbacks else primary
 
 
 def get_default_model_name() -> str:

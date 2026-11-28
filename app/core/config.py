@@ -75,6 +75,15 @@ class Settings(BaseSettings):
     # OpenAI Configuration (Priority 1)
     OPENAI_API_KEY: Optional[str] = None
     OPENAI_MODEL: str = "gpt-4o-mini"
+    ORCHESTRATOR_ENGINE: Literal["v1", "v2"] = "v1"
+    DEFAULT_AGENT_ID: str = "fastprint_erp"
+    V2_AGENT_PROVIDER: Literal["openai", "gemini"] = "openai"
+    V2_AGENT_MODEL: Optional[str] = None
+    V2_AGENT_REASONING_EFFORT: str = "low"
+    CHECKPOINT_DB_URL: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("CHECKPOINT_DB_URL", "POSTGRES_CHECKPOINT_URL"),
+    )
     OPENAI_TEMPERATURE: Optional[float] = Field(
         default=None,
         validation_alias="OPENAI_TEMPERATURE",
