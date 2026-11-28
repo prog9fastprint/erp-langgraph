@@ -1,0 +1,1 @@
+"""FastPrint ERP framework plugin."""

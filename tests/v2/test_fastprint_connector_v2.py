@@ -1,0 +1,90 @@
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+from app.agents.fastprint_erp.connector import FastPrintConnectorV2
+from app.services.django_client import DjangoPermissionError
+
+
+class FastPrintConnectorTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.client = Mock(execute_tool=AsyncMock(return_value={"count": 1}), fetch_knowledge=AsyncMock())
+        self.connector = FastPrintConnectorV2(self.client)
+
+    async def test_strict_token_and_empty_grants_are_fail_closed(self):
+        with patch("app.agents.fastprint_erp.connector.settings.REQUIRE_USER_TOKEN", True):
+            result = await self.connector.execute_tool("get_contacts", {}, {"company_id": 4})
+        self.assertEqual(result["status_code"], 401)
+        result = await self.connector.execute_tool(
+            "get_contacts", {}, {"company_id": 4, "authorized_company_ids": [], "user_token": "user"},
+        )
+        self.assertEqual(result["status_code"], 403)
+        self.client.execute_tool.assert_not_awaited()
+
+    async def test_native_scope_and_403_isolation(self):
+        self.client.execute_tool.side_effect = [DjangoPermissionError(), {"count": 2}, DjangoPermissionError()]
+        result = await self.connector.execute_tool(
+            "get_sales_summary", {"company_id": 99, "company_ids": [99], "confirm": True},
+            {"company_ids": [4, 5, 9], "authorized_company_ids": [4, 5], "user_token": "user"},
+        )
+        calls = [call.kwargs for call in self.client.execute_tool.await_args_list]
+        self.assertEqual(calls[0]["params"]["company_ids"], [4, 5])
+        self.assertEqual([call["company_id"] for call in calls], [4, 4, 5])
+        self.assertTrue(all(call["user_token"] == "user" and "confirm" not in call["params"] for call in calls))
+        self.assertEqual(result["unauthorized_companies"], [9, 5])
+        self.assertEqual(list(result["multi_company_results"]), [4])
+
+    async def test_reject_synthetic_coa_and_map_cutoff(self):
+        ctx = {"company_id": 4, "user_token": "user"}
+        result = await self.connector.execute_tool("get_general_ledger", {"account_code": "MAINSTORE_CASH"}, ctx)
+        self.assertIn("COA", result["error"])
+        self.client.execute_tool.assert_not_awaited()
+        await self.connector.execute_tool("get_balance_sheet", {"date_to": "2026-11-27"}, ctx)
+        self.assertEqual(self.client.execute_tool.await_args.kwargs["params"]["as_of_date"], "2026-11-27")
+
+    async def test_stock_location_then_warehouse(self):
+        self.client.execute_tool.side_effect = [{}, {"warehouses": [{"id": 11}]}, {"count": 1}]
+        await self.connector.execute_tool(
+            "get_stock_level", {"location_name": "Rak Utama", "sku": "SKU: AA-11"},
+            {"company_id": 4, "user_token": "user"},
+        )
+        calls = [call.kwargs for call in self.client.execute_tool.await_args_list]
+        self.assertEqual([call["tool_name"] for call in calls], ["get_locations", "get_warehouses", "get_stock_level"])
+        self.assertEqual(calls[2]["params"]["warehouse_id"], 11)
+        self.assertTrue(all(call["company_id"] == 4 for call in calls))
+
+    async def test_sales_and_marketplace_probe_only_granted_branches(self):
+        ctx = {"company_id": 1, "authorized_company_ids": [1, 4, 5], "user_token": "user"}
+        self.client.execute_tool.side_effect = [{"count": 0}, {"count": 4}]
+        sales = await self.connector.execute_tool("get_contacts", {}, ctx)
+        self.assertEqual(sales["company_ids"], [4, 5])
+        self.client.execute_tool.side_effect = None
+        marketplace = await self.connector.execute_tool("get_account_health", {}, ctx)
+        self.assertEqual(marketplace["company_ids"], [1, 4, 5])
+        self.assertEqual(self.client.execute_tool.await_args.kwargs["params"]["company_ids"], [1, 4, 5])
+
+    async def test_exact_journal_probe_detects_collision(self):
+        self.client.execute_tool.side_effect = [
+            {"entries": [{"number": "OTHER/2026/02010"}]},
+            {"entries": [{"number": "BSH/2026/02010", "id": 4}]},
+            {"entries": [{"entry_number": "BSH/2026/02010", "id": 5}]},
+        ]
+        result = await self.connector.execute_tool("get_journal_entries", {}, {
+            "company_id": 1, "authorized_company_ids": [1, 4, 5], "query": "Cek BSH/2026/02010",
+            "user_token": "user",
+        })
+        self.assertEqual(result["error"], "DUPLICATE_DOCUMENT_BRANCHES")
+        self.assertEqual(result["matching_company_ids"], [4, 5])
+
+    async def test_pdf_path_from_attachment_context_only(self):
+        result = await self.connector.execute_tool(
+            "reconcile_bank_statement", {"pdf_path": "invented.pdf"}, {"company_id": 4, "user_token": "user"},
+        )
+        self.assertIn("PDF", result["error"])
+        self.client.execute_tool.assert_not_awaited()
+        await self.connector.execute_tool("reconcile_bank_statement", {"mode": "inspect"}, {
+            "company_id": 4, "user_token": "user",
+            "bank_statement_attachment": {"file_path": "uploads/statement.pdf", "attachment_id": "file-1"},
+        })
+        args = self.client.execute_tool.await_args.kwargs["params"]
+        self.assertEqual(args["pdf_path"], "uploads/statement.pdf")
+        self.assertFalse(args["consolidate_branches"])

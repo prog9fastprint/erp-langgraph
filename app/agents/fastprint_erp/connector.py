@@ -1,0 +1,237 @@
+"""Request-scoped FastPrint ERP tool dispatch for the V2 agent."""
+
+import asyncio
+import re
+
+from app.connectors.fastprint import FastPrintConnector
+from app.core.branches import COMPANY_NAME_MAP, LOCATION_STOP_WORDS, resolve_all_branch_company_ids
+from app.core.config import settings
+from app.core.context import clean_product_identifier, resolve_tool_record_count
+from app.graph.nodes.tool_node import _match_marketplace_accounts, _resolve_and_execute_gl_category
+from app.schemas.tools import TOOL_DOMAIN_MAP
+from app.services.django_client import DjangoCoreClient, DjangoCoreClientError, DjangoPermissionError
+
+HQ_COMPANIES = {1, 3}
+DOCUMENT_NUMBER = re.compile(r"\b(?:[A-Za-z0-9_-]+/)+\d{4}/\d+\b")
+SALES_PROBE_TOOLS = {"get_contacts", "get_sales_orders", "get_top_selling_products"}
+NATIVE_MULTI_TOOLS = {
+    "get_contacts", "get_sales_orders", "get_sales_summary",
+    "get_inventory_velocity_forecast", "get_price_history", "reconcile_bank_statement",
+}
+_PRODUCT_TOOLS = {
+    "get_product_info", "get_stock_level", "get_stock_history", "get_price_history",
+    "get_product_mapping_status", "get_price_comparison",
+}
+
+
+def company_ids(values) -> list[int]:
+    return list(dict.fromkeys(value for value in (values or []) if type(value) is int and value > 0))
+
+
+def _denied() -> dict:
+    return {"error": "Anda tidak memiliki akses ke cabang yang diminta.", "status_code": 403}
+
+
+class FastPrintConnectorV2(FastPrintConnector):
+    def __init__(self, client: DjangoCoreClient | None = None):
+        super().__init__(
+            name="fastprint_erp",
+            client=client if client is not None else DjangoCoreClient(
+                require_user_token=settings.is_strict_user_token_required(),
+            ),
+        )
+        self._owned_client = client is None
+
+    def get_supported_tools(self) -> list[str]:
+        return [*TOOL_DOMAIN_MAP, "search_knowledge_base"]
+
+    async def execute_tool(self, tool_name: str, params: dict, context: dict | None = None) -> dict:
+        ctx = context or {}
+        token = ctx.get("user_token")
+        if settings.is_strict_user_token_required() and (not isinstance(token, str) or not token.strip()):
+            return {"error": "Token pengguna diperlukan.", "status_code": 401}
+        grants = ctx.get("authorized_company_ids")
+        allowed = company_ids(grants)
+        primary = ctx.get("company_id", settings.DEFAULT_COMPANY_ID)
+        requested = company_ids(ctx.get("company_ids") or [primary])
+        targets = [cid for cid in requested if grants is None or cid in allowed]
+        if not targets:
+            return _denied()
+        blocked = [cid for cid in requested if cid not in targets]
+
+        if tool_name not in TOOL_DOMAIN_MAP and tool_name != "search_knowledge_base":
+            return {"error": "Tool FastPrint tidak tersedia."}
+        args = {key: value for key, value in params.items() if value is not None and key not in {
+            "company_id", "company_ids", "confirm", "user_token", "auth_token", "pdf_path", "attachment_id",
+        }}
+        codes = [args.get("account_code"), *(args.get("account_codes") or [])]
+        if any(code and not re.search(r"\d", str(code)) for code in codes):
+            return {"error": "Kode COA tidak valid. Cari nama akun untuk mendapatkan kode ERP yang sebenarnya."}
+
+        if tool_name == "reconcile_bank_statement":
+            attachment = ctx.get("bank_statement_attachment") or {}
+            if not (attachment.get("file_path") or attachment.get("attachment_id")):
+                return {"error": "Lampirkan PDF rekening koran terlebih dahulu."}
+            for source, target in (("file_path", "pdf_path"), ("attachment_id", "attachment_id")):
+                if attachment.get(source):
+                    args[target] = attachment[source]
+
+        query = str(ctx.get("query") or "")
+        named_branches, all_branches = resolve_all_branch_company_ids(query)
+        auto_probe = len(targets) == 1 and targets[0] in HQ_COMPANIES and not (
+            ctx.get("branch_pinned") or named_branches or all_branches
+        )
+        can_probe = auto_probe and any(cid not in HQ_COMPANIES for cid in allowed)
+        marketplace = TOOL_DOMAIN_MAP.get(tool_name) == "marketplace"
+
+        exact = DOCUMENT_NUMBER.search(query) if tool_name == "get_journal_entries" else None
+        if exact:
+            args.update(entry_number=exact[0], search=exact[0], offset=0)
+            if can_probe:
+                targets = list(dict.fromkeys([*targets, *allowed]))
+
+        if can_probe and marketplace:
+            targets = list(dict.fromkeys([*targets, *allowed]))
+
+        async def run_one(cid, scoped_ids=()):
+            scoped = {**args, "company_id": cid}
+            if scoped_ids:
+                scoped["company_ids"] = list(scoped_ids)
+            elif tool_name in {"get_bank_reconciliation_summary", "reconcile_bank_statement"}:
+                scoped["consolidate_branches"] = False
+            try:
+                result = await self._execute_one(tool_name, scoped, token, cid, query)
+            except DjangoPermissionError:
+                return _denied()
+            except DjangoCoreClientError as exc:
+                return _denied() if exc.status_code == 403 else {
+                    "error": "ERP tidak dapat mengambil data untuk cabang ini.", "status_code": exc.status_code,
+                }
+            if isinstance(result, list):
+                result = {"results": result}
+            if not isinstance(result, dict):
+                return {"error": "Format respons ERP tidak didukung."}
+            if exact and not result.get("error"):
+                result = self._exact_journal(result, exact[0])
+            return {**result, "company_id": cid, "company_name": result.get("company_name") or COMPANY_NAME_MAP.get(cid)}
+
+        if len(targets) == 1:
+            first = await run_one(targets[0])
+            if can_probe and tool_name in SALES_PROBE_TOOLS and not first.get("error") and resolve_tool_record_count(first) == 0:
+                targets = [cid for cid in allowed if cid not in HQ_COMPANIES]
+            else:
+                return {**first, "unauthorized_companies": blocked} if blocked else first
+
+        native = marketplace or tool_name in NATIVE_MULTI_TOOLS or (
+            tool_name == "get_bank_reconciliation_summary" and args.get("consolidate_branches")
+        )
+        if native and len(targets) > 1:
+            result = await run_one(targets[0], targets)
+            if result.get("status_code") != 403:
+                return {
+                    **result, "company_ids": targets, "is_multi_company": True,
+                    "multi_company_results": {}, "unauthorized_companies": blocked,
+                }
+
+        semaphore = asyncio.Semaphore(max(1, settings.ERP_MULTI_COMPANY_CONCURRENCY))
+
+        async def limited(cid):
+            async with semaphore:
+                return await run_one(cid)
+
+        results = dict(zip(targets, await asyncio.gather(*(limited(cid) for cid in targets)), strict=True))
+        if exact:
+            matches = [cid for cid, row in results.items() if row.get("entries")]
+            if len(matches) > 1:
+                return {"error": "DUPLICATE_DOCUMENT_BRANCHES", "entry_number": exact[0], "matching_company_ids": matches}
+            if matches:
+                return {**results[matches[0]], "unauthorized_companies": [
+                    *blocked, *(cid for cid, row in results.items() if row.get("status_code") == 403),
+                ]}
+
+        errors = {cid: row for cid, row in results.items() if row.get("error")}
+        unauthorized = [*blocked, *(cid for cid, row in errors.items() if row.get("status_code") == 403)]
+        successes = {cid: row for cid, row in results.items() if cid not in errors}
+        return {
+            "company_id": next(iter(successes), targets[0]), "company_ids": targets, "is_multi_company": True,
+            "multi_company_results": successes, "unauthorized_companies": unauthorized,
+            "company_errors": {cid: row["error"] for cid, row in errors.items()},
+            **({"error": "Data ERP tidak tersedia untuk cabang yang diminta."} if not successes else {}),
+        }
+
+    @staticmethod
+    def _exact_journal(payload, number):
+        raw = payload.get("entries") or payload.get("journal_entries") or payload.get("results") or []
+        entries = [row for row in raw if isinstance(row, dict) and
+                   str(row.get("number") or row.get("entry_number") or "").casefold() == number.casefold()]
+        return {"entries": entries, "count": len(entries), "entry_number": number}
+
+    async def _execute_one(self, name, args, token, cid, query):
+        async def fetch(tool, parameters, company=cid):
+            return await self.client.execute_tool(
+                domain=TOOL_DOMAIN_MAP[tool], tool_name=tool, params=parameters,
+                company_id=company, user_token=token,
+            )
+
+        if name == "search_knowledge_base":
+            return await self.client.fetch_knowledge(params=args, user_token=token, company_id=cid)
+        if name == "get_balance_sheet" and not args.get("as_of_date") and args.get("date_to"):
+            args["as_of_date"] = args["date_to"]
+        if name == "get_stock_level" and not args.get("code"):
+            code = args.get("sku") or args.get("product_code") or args.get("search")
+            if code:
+                args["code"] = code
+        for key in ("code", "sku", "product_code", *(("search",) if name in _PRODUCT_TOOLS else ())):
+            if isinstance(args.get(key), str):
+                args[key] = clean_product_identifier(args[key])
+        if isinstance(args.get("codes"), list):
+            args["codes"] = [clean_product_identifier(code) for code in args["codes"] if isinstance(code, str)]
+
+        if name == "get_stock_level" and args.get("location_name") and not (args.get("location_id") or args.get("warehouse_id")):
+            label = args["location_name"].strip()
+            if label.casefold() not in LOCATION_STOP_WORDS:
+                for tool, collection, field in (
+                    ("get_locations", "locations", "location_id"), ("get_warehouses", "warehouses", "warehouse_id"),
+                ):
+                    candidates = (await fetch(tool, {"search": label})).get(collection, [])
+                    if candidates and candidates[0].get("id") is not None:
+                        args[field] = candidates[0]["id"]
+                        break
+                else:
+                    return {"error": "Lokasi atau gudang yang diminta tidak ditemukan."}
+
+        if name == "get_general_ledger" and not (args.get("account_id") or args.get("account_code")):
+            async def ledger(params, user_token, company_id):
+                return await fetch(name, params, company_id)
+
+            resolved = await _resolve_and_execute_gl_category(
+                clean_params=args, erp_client=self.client, user_token=token,
+                target_company_id=cid, user_query=query, gl_handler=ledger,
+            )
+            if resolved is not None:
+                data, error = resolved
+                return {"error": "ERP tidak dapat mengambil buku besar."} if error else data
+
+        auto_price = name == "get_price_comparison" and not args.get("pricelist_id")
+        named_store = re.search(r"\b(?:toko|akun)\s+[\w-]+", query, re.IGNORECASE)
+        if not args.get("account_id") and (auto_price or (
+            TOOL_DOMAIN_MAP[name] == "marketplace" and name != "get_account_health" and named_store
+        )):
+            filters = {key: args[key] for key in ("company_ids", "marketplace") if args.get(key)}
+            health = await fetch("get_account_health", filters)
+            accounts = _match_marketplace_accounts(
+                health.get("accounts", []), query, args.get("marketplace"), require_order_config=auto_price,
+            )
+            allowed = set(args.get("company_ids") or [cid])
+            matches = [a for a in accounts if (a.get("company_id") or cid) in allowed]
+            if auto_price:
+                if not matches:
+                    return {"error": "Pilih akun marketplace dengan konfigurasi pricelist yang aktif."}
+                results = await asyncio.gather(*(fetch(
+                    name, {**args, "account_id": account["account_id"]}, account.get("company_id") or cid,
+                ) for account in matches[:5]))
+                return results[0] if len(results) == 1 else {"by_account": results}
+            explicit = [a for a in matches if a.get("account_name") and a["account_name"].casefold() in query.casefold()]
+            if len(explicit) == 1:
+                args["account_id"] = explicit[0]["account_id"]
+        return await fetch(name, args)
