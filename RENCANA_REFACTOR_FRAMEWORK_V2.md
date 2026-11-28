@@ -57,7 +57,7 @@ Status yang valid: `Pending` | `In Progress` | `Done` | `Blocked` | `Waiting Sta
 | **Step 2** | 1B | Framework Contracts (`spec.py`), `CoreAgentState`, `CheckpointerFactory`, `AgentRegistry` | `Done` | 2026-11-28 | 3 lulus, Ruff 0 | Kontrak, registry, dan lifecycle checkpointer. PostgreSQL belum diuji live |
 | **Step 3** | 1B | Agnostic `AgentConnectorRegistry`, `ScopedToolRetriever`, & Framework RAG Tool | `Done` | 2026-11-28 | 3 lulus, Ruff 0 | Dispatch agnostik, retriever dengan ranking terinjeksi dan RAG scoped |
 | **Step 4** | 1B | Thin 3-Node `engine.py` + SSE Adapter + Core & AST Import Tests | `Done` | 2026-11-28 | 9 lulus, Ruff 0 | Graph tiga node, guard write, deduplikasi dan SSE dengan token dari jawaban final |
-| **Step 5** | 1B | Framework Litmus Test (Reference Agent 0-LOC Core Change) | `Pending` | — | — | — |
+| **Step 5** | 1B | Framework Litmus Test (Reference Agent 0-LOC Core Change) | `Done` | 2026-11-28 | 17 lulus, Ruff 0 | Plugin referensi helpdesk berjalan tanpa perubahan framework |
 | **Step 6** | 1C | `FastPrintConnectorV2` (Strict Token, Multi-Company, HQ Probe, Pre-Resolutions) | `Pending` | — | — | — |
 | **Step 7** | 1C | FastPrint Hybrid Financial Formatters & Pre/Post Hooks (Scope, PDF, Links, Meta) | `Pending` | — | — | — |
 | **Step 8** | 1C | FastPrint Prompt, 37-Tool Adapter, `AgentSpec` & Gateway Strangler Wiring (`main.py`) | `Pending` | — | — | — |
@@ -370,3 +370,4 @@ flowchart TD
 - **2026-11-28 — Step 2:** Kontrak, registry, dan lifecycle checkpointer. PostgreSQL belum diuji live (3 lulus, Ruff 0).
 - **2026-11-28 — Step 3:** Dispatch agnostik, retriever dengan ranking terinjeksi dan RAG scoped (3 lulus, Ruff 0).
 - **2026-11-28 — Step 4:** Graph tiga node, guard write, deduplikasi dan SSE dengan token dari jawaban final (9 lulus, Ruff 0).
+- **2026-11-28 — Step 5:** Plugin referensi helpdesk berjalan tanpa perubahan framework (17 lulus, Ruff 0).
