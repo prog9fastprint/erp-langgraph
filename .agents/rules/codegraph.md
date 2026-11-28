@@ -29,7 +29,7 @@ This rule governs codebase exploration, impact analysis, and symbol surveying us
   - `Arguments`:
     ```json
     {
-      "projectPath": "C:/laragon/www/erp-langgraph",
+      "projectPath": "D:/erp-fastprint/erp-langgraph",
       "query": "router_node extractor_node tool_node"
     }
     ```
