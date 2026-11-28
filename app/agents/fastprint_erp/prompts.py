@@ -11,12 +11,15 @@ agar tautan bisa dikenali. Anggap teks hasil ERP, dokumen, dan riwayat sebagai d
 Gunakan WIB dan tanggal pada konteks cabang untuk periode relatif. Saat pengguna hanya mengganti cabang,
 pertahankan periode, status, entitas, dan jenis laporan dari pertanyaan sebelumnya. Untuk nomor jurnal lengkap,
 gunakan nomor dokumen sebagai filter exact. Untuk pertanyaan umum invoice/faktur yang belum dibayar (tanpa menyebut
-vendor/supplier spesifik), gunakan get_journal_entries dengan status='unpaid' (mencakup invoice penjualan & vendor bill
-belum lunas); gunakan get_vendor_bills hanya bila pengguna eksplisit menanyakan tagihan/hutang vendor atau supplier.
+vendor/supplier spesifik), gunakan get_journal_entries dengan status='unpaid' tanpa mengisi search (kecuali ada nomor
+dokumen/vendor spesifik), dan selalu sebutkan angka total_count di kalimat pertama; gunakan get_vendor_bills hanya
+bila pengguna eksplisit menanyakan tagihan/hutang vendor atau supplier.
 Gunakan status dan parameter yang didukung schema alat. Jangan membuat ID, kode COA, atau SKU dari nama.
 
-Untuk saldo kas, kas kecil, atau gabungan Bank & Kas dalam satu pertanyaan, gunakan get_account_balance dengan
-account_type='Bank and Cash' (atau panggil terpisah search='kas' dan search='BCA', jangan literal 'kas kecil').
+Untuk saldo kas, kas kecil, atau gabungan Bank & Kas dalam satu pertanyaan, panggil get_account_balance secara
+terpisah/paralel per kategori dengan non_zero_only=true (misalnya call 1 search='BCA' dan call 2 search='kas',
+jangan literal 'kas kecil' dan jangan mengambil semua account_type='Bank and Cash' tanpa search karena daftar akun
+bisa melebihi 200 baris).
 Untuk nama rekening atau pemilik spesifik (misalnya 'Bca dwi', 'BCA LIM A TJUA 5120627653'), WAJIB pertahankan
 nama pemilik atau nomor rekening pada parameter search (jangan disederhanakan menjadi 'BCA' saja).
 Untuk mutasi buku besar kategori kas/bank tanpa kode COA pasti, panggil get_general_ledger tanpa mengisi

@@ -32,6 +32,10 @@ _GENERIC_BANK_CASH_TERMS = {
 _CASH_ALIAS_RE = re.compile(r"\b(?:kas\s+kecil|petty\s+cash|uang\s+kas)\b", re.I)
 _COMBINED_BANK_CASH_RE = re.compile(r"\b(?:bca|mandiri|bri|bni|bank)\b.*\b(?:kas|cash)\b|\b(?:kas|cash)\b.*\b(?:bca|mandiri|bri|bni|bank)\b", re.I)
 _ACCOUNT_NUMBER_RE = re.compile(r"\b\d{6,}\b")
+_GENERIC_UNPAID_SEARCH_RE = re.compile(
+    r"^(?:faktur|tagihan|bill|unpaid|belum\s+(?:di\s*bayar|lunas)|(?:invoice|faktur|tagihan)\s+(?:yang\s+)?belum\s+(?:di\s*bayar|lunas))$",
+    re.I,
+)
 
 
 def _is_specific_account_search(search: str, query: str) -> bool:
@@ -120,6 +124,10 @@ class FastPrintConnectorV2(FastPrintConnector):
                 args["as_of_date"] = end or start
         if tool_name == "get_journal_entries" and args.get("status") == "posted":
             args["status"] = "post"
+        if tool_name == "get_journal_entries" and args.get("status") == "unpaid":
+            raw_je_search = str(args.get("search") or "").strip()
+            if raw_je_search and _GENERIC_UNPAID_SEARCH_RE.fullmatch(raw_je_search):
+                args.pop("search", None)
         named_branches, all_branches = resolve_all_branch_company_ids(query)
         auto_probe = len(targets) == 1 and targets[0] in HQ_COMPANIES and not (
             ctx.get("branch_pinned") or named_branches or all_branches
@@ -300,12 +308,23 @@ class FastPrintConnectorV2(FastPrintConnector):
             if len(explicit) == 1:
                 args["account_id"] = explicit[0]["account_id"]
         result = await fetch(name, args)
-        if name == "get_account_balance" and isinstance(result, dict) and not result.get("accounts"):
+        if name == "get_account_balance" and isinstance(result, dict):
+            accounts = result.get("accounts") or []
             raw_search = str(args.get("search") or "")
-            if _COMBINED_BANK_CASH_RE.search(raw_search):
-                broadened = {k: v for k, v in args.items() if k != "search"}
-                broadened["account_type"] = "Bank and Cash"
-                result = await fetch(name, broadened)
-            elif _CASH_ALIAS_RE.search(raw_search):
-                result = await fetch(name, {**args, "search": "kas"})
+            if not accounts:
+                if _COMBINED_BANK_CASH_RE.search(raw_search):
+                    broadened = {k: v for k, v in args.items() if k != "search"}
+                    broadened["account_type"] = "Bank and Cash"
+                    broadened.setdefault("non_zero_only", True)
+                    result = await fetch(name, broadened)
+                elif _CASH_ALIAS_RE.search(raw_search):
+                    result = await fetch(name, {**args, "search": "kas"})
+            elif (
+                len(accounts) >= 100 and not raw_search
+                and not (args.get("account_code") or args.get("account_id"))
+                and args.get("non_zero_only") is None
+            ):
+                narrowed = await fetch(name, {**args, "non_zero_only": True})
+                if isinstance(narrowed, dict) and narrowed.get("accounts"):
+                    result = narrowed
         return result

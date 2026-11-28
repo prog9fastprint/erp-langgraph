@@ -121,3 +121,16 @@ class FastPrintConnectorTests(unittest.IsolatedAsyncioTestCase):
         gl = await self.connector.execute_tool("get_general_ledger", {"account_code": "11250HO"}, ctx)
         self.assertEqual(gl["company_id"], 3)
         self.assertEqual(gl["total_count"], 12)
+
+    async def test_unpaid_journal_strips_generic_search_and_large_balance_narrows(self):
+        ctx = {"company_id": 3, "authorized_company_ids": [3], "user_token": "user"}
+        self.client.execute_tool.return_value = {"total_count": 15, "entries": []}
+        await self.connector.execute_tool("get_journal_entries", {"status": "unpaid", "search": "belum dibayar"}, ctx)
+        self.assertNotIn("search", self.client.execute_tool.await_args.kwargs["params"])
+        self.client.execute_tool.side_effect = [
+            {"accounts": [{"account_code": f"00{i}"} for i in range(120)]},
+            {"accounts": [{"account_code": "11200MS-A"}, {"account_code": "11217MS"}]},
+        ]
+        bal = await self.connector.execute_tool("get_account_balance", {"account_type": "Bank and Cash"}, ctx)
+        self.assertEqual(len(bal["accounts"]), 2)
+        self.assertTrue(self.client.execute_tool.await_args.kwargs["params"]["non_zero_only"])
