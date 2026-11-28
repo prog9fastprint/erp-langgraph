@@ -6,14 +6,13 @@ of clean Markdown, and FastAPI /api/v1/chat + /api/v1/chat/stream contracts.
 """
 import json
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
-from app.graph.nodes.formatters.entity_links import (
+from app.agents.fastprint_erp.entity_links import (
     build_entity_links,
     build_entity_links_for_tool,
     is_safe_erp_path,
 )
-from app.graph.state import create_initial_state
 from app.schemas.chat import ChatResponse
 
 
@@ -302,16 +301,20 @@ class TestInventorySalesAndMarketplaceEntityLinks(unittest.TestCase):
 
 
 class TestStateOrchestrationAndApiEntityLinks(unittest.IsolatedAsyncioTestCase):
-    """Verify multi-tool/multi-company state collection, clean Markdown, and FastAPI responses."""
+    """Verify multi-tool/multi-company state collection and FastAPI V2 responses."""
 
     def test_build_entity_links_unwraps_envelope_and_skips_non_data_modes(self):
-        st = create_initial_state(user_query="cek jurnal", company_id=1)
-        st["detected_domain"] = "accounting"
-        st["detected_tool"] = "get_journal_entries"
-        st["verification_status"] = "VALID"
-        st["tool_raw_result"] = {
-            "status": "success",
-            "data": {"entries": [{"id": 100, "number": "JE/2026/100"}]},
+        st = {
+            "user_query": "cek jurnal",
+            "company_id": 1,
+            "query_mode": "live_erp",
+            "detected_domain": "accounting",
+            "detected_tool": "get_journal_entries",
+            "verification_status": "VALID",
+            "tool_raw_result": {
+                "status": "success",
+                "data": {"entries": [{"id": 100, "number": "JE/2026/100"}]},
+            },
         }
         links = build_entity_links(st)
         self.assertEqual(len(links), 1)
@@ -329,19 +332,23 @@ class TestStateOrchestrationAndApiEntityLinks(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(build_entity_links(bad_state), [])
 
     def test_multi_company_and_multi_tool_aggregation_deduplicates(self):
-        st = create_initial_state(user_query="cek stok semua cabang", company_id=1)
-        st["detected_domain"] = "inventory"
-        st["detected_tool"] = "get_product_info"
-        st["verification_status"] = "VALID"
-        st["multi_company_results"] = {
-            1: {"products": [{"id": 10, "code": "SKU-10"}]},
-            2: {"products": [{"id": 11, "code": "SKU-11"}, {"id": 10, "code": "SKU-10"}]},
+        st = {
+            "user_query": "cek stok semua cabang",
+            "company_id": 1,
+            "query_mode": "live_erp",
+            "detected_domain": "inventory",
+            "detected_tool": "get_product_info",
+            "verification_status": "VALID",
+            "multi_company_results": {
+                1: {"products": [{"id": 10, "code": "SKU-10"}]},
+                2: {"products": [{"id": 11, "code": "SKU-11"}, {"id": 10, "code": "SKU-10"}]},
+            },
+            "multi_tool_results": {
+                "get_account_balance_0": {"accounts": [{"account_id": 5, "account_code": "1101.001"}]},
+                "fetch_vendor_invoices": {"entries": [{"id": 77, "number": "BILL/77", "type_vendor_bill": "Purchase Order"}]},
+            },
+            "tool_result": {"products": [{"id": 12, "code": "SKU-12"}]},
         }
-        st["multi_tool_results"] = {
-            "get_account_balance_0": {"accounts": [{"account_id": 5, "account_code": "1101.001"}]},
-            "fetch_vendor_invoices": {"entries": [{"id": 77, "number": "BILL/77", "type_vendor_bill": "Purchase Order"}]},
-        }
-        st["tool_result"] = {"products": [{"id": 12, "code": "SKU-12"}]}
         links = build_entity_links(st)
         urls = {item["url"] for item in links}
         self.assertEqual(
@@ -354,69 +361,6 @@ class TestStateOrchestrationAndApiEntityLinks(unittest.IsolatedAsyncioTestCase):
                 "/accounting/vendors/bill/edit/77",
             },
         )
-
-    async def test_synthesizer_emits_entity_links_with_clean_markdown(self):
-        from app.core.config import settings
-        from app.graph.nodes.synthesizer import asynthesizer_node
-
-        mock_llm = MagicMock()
-        mock_resp = MagicMock()
-        mock_resp.content = "Ringkasan 2 jurnal."
-        mock_resp.response_metadata = {}
-        mock_llm.ainvoke = AsyncMock(return_value=mock_resp)
-        state = create_initial_state(user_query="Tampilkan 2 jurnal terbaru", company_id=1)
-        state["detected_domain"] = "accounting"
-        state["detected_tool"] = "get_journal_entries"
-        state["query_mode"] = "live_erp"
-        state["verification_status"] = "VALID"
-        raw_payload = {
-            "total_count": 2,
-            "entries": [
-                {
-                    "id": 201,
-                    "number": "JE/2026/0201",
-                    "date": "2026-11-26",
-                    "journal_name": "General Journal",
-                    "partner_name": "PT Abadi",
-                    "desc": "Penyesuaian",
-                    "status": "post",
-                    "total_debit": 100000.0,
-                    "total_credit": 100000.0,
-                    "is_balanced": True,
-                    "type_vendor_bill": None,
-                },
-                {
-                    "id": 202,
-                    "number": "BILL/2026/0202",
-                    "date": "2026-11-26",
-                    "journal_name": "Vendor Bill",
-                    "partner_name": "PT Abadi",
-                    "desc": "Pembelian",
-                    "status": "post",
-                    "total_debit": 250000.0,
-                    "total_credit": 250000.0,
-                    "is_balanced": True,
-                    "type_vendor_bill": "Purchase Order",
-                },
-            ],
-        }
-        state["tool_raw_result"] = {"status": "success", "data": raw_payload}
-        state["tool_result"] = raw_payload
-
-        with patch.object(settings, "SYNTHESIZER_FAST_DETERMINISTIC", True), \
-             patch("app.graph.nodes.synthesizer.adispatch_custom_event", new_callable=AsyncMock):
-            out = await asynthesizer_node(state, llm=mock_llm)
-
-        final_md = out["final_answer"]
-        self.assertIn("JE/2026/0201", final_md)
-        self.assertIn("BILL/2026/0202", final_md)
-        # Markdown stays pure text with no injected URL links
-        self.assertNotIn("/accounting/journal_entries_edit/", final_md)
-        self.assertNotIn("/accounting/vendors/bill/edit/", final_md)
-
-        links_map = {item["label"]: item["url"] for item in out["entity_links"]}
-        self.assertEqual(links_map["JE/2026/0201"], "/accounting/journal_entries_edit/201/")
-        self.assertEqual(links_map["BILL/2026/0202"], "/accounting/vendors/bill/edit/202")
 
     def test_chat_response_and_endpoints_include_entity_links(self):
         from fastapi.testclient import TestClient
@@ -433,10 +377,8 @@ class TestStateOrchestrationAndApiEntityLinks(unittest.IsolatedAsyncioTestCase):
                 "url": "/accounting/journal_entries_edit/99/",
             }
         ]
-        from app.core.config import settings
         client = TestClient(app)
-        with patch.object(settings, "ORCHESTRATOR_ENGINE", "v1"), \
-             patch("app.main.arun_workflow", new_callable=AsyncMock) as mock_run:
+        with patch("app.main.arun_agent", new_callable=AsyncMock) as mock_run:
             mock_run.return_value = {
                 "final_answer": "| Nomor |\n|---|\n| JE/2026/001 |",
                 "detected_domain": "accounting",
@@ -449,41 +391,30 @@ class TestStateOrchestrationAndApiEntityLinks(unittest.IsolatedAsyncioTestCase):
 
     async def test_stream_endpoint_complete_event_includes_entity_links(self):
         import httpx
-        from langgraph.checkpoint.memory import MemorySaver
-        from app.graph.workflow import create_workflow_graph
         from app.main import app
-        from app.services.django_client import DjangoCoreClient
 
-        isolated_graph = create_workflow_graph(checkpointer=MemorySaver())
-        mock_client = MagicMock(spec=DjangoCoreClient)
-        mock_client.aclose = AsyncMock()
-        mock_client.fetch_journal_entries = AsyncMock(
-            return_value={
-                "total_count": 1,
-                "entries": [
-                    {
-                        "id": 512,
-                        "number": "JE/2026/0512",
-                        "date": "2026-11-26",
-                        "journal_name": "General Journal",
-                        "partner_name": "CV Jaya",
-                        "desc": "Koreksi",
-                        "status": "post",
-                        "total_debit": 15000.0,
-                        "total_credit": 15000.0,
-                        "is_balanced": True,
-                        "type_vendor_bill": None,
-                    }
-                ],
+        expected_links = [
+            {
+                "label": "JE/2026/0512",
+                "type": "journal_entry",
+                "id": 512,
+                "url": "/accounting/journal_entries_edit/512/",
             }
-        )
+        ]
 
-        from app.core.config import settings
+        async def _fake_stream(**kwargs):
+            yield ("token", {"content": "Jurnal JE/2026/0512 ditemukan."})
+            yield ("complete", {
+                "final_answer": "Jurnal JE/2026/0512 ditemukan.",
+                "detected_domain": "accounting",
+                "verification_status": "VALID",
+                "company_id": 1,
+                "entity_links": expected_links,
+            })
+
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as http_client:
-            with patch.object(settings, "ORCHESTRATOR_ENGINE", "v1"), \
-                 patch("app.graph.workflow.default_workflow_graph", isolated_graph), \
-                 patch("app.graph.nodes.tool_node.DjangoCoreClient", return_value=mock_client):
+            with patch("app.main.astream_agent_events", side_effect=_fake_stream):
                 resp = await http_client.post(
                     "/api/v1/chat/stream",
                     json={"query": "Tampilkan daftar transaksi jurnal terakhir", "company_id": 1, "thread_id": "test_entity_links_stream"},

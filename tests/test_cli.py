@@ -32,16 +32,15 @@ class TestCLIRunner(unittest.TestCase):
         self.assertIn("Sesi percakapan di-reset", output)
         self.assertIn("Sampai jumpa!", output)
 
-    @patch("cli.run_workflow_sync")
+    @patch("cli.run_agent_sync")
     @patch("builtins.input", side_effect=["Berapa tagihan vendor PT Sumber?", "q"])
     @patch("sys.stdout", new_callable=io.StringIO)
     def test_cli_workflow_invocation(self, mock_stdout, mock_input, mock_run):
         mock_run.return_value = {
             "detected_domain": "accounting",
             "detected_tool": "fetch_vendor_invoices",
-            "extracted_params": {"vendor_name": "PT Sumber"},
             "verification_status": "VALID",
-            "retry_count": 0,
+            "llm_calls": 2,
             "final_answer": "Ditemukan 1 tagihan sebesar Rp 5.000.000.",
         }
 
@@ -51,17 +50,15 @@ class TestCLIRunner(unittest.TestCase):
         self.assertIn("Ditemukan 1 tagihan sebesar Rp 5.000.000.", output)
         mock_run.assert_called_once()
 
-    @patch("cli.run_workflow_sync")
+    @patch("cli.run_agent_sync")
     @patch("builtins.input", side_effect=["verbose", "Cek saldo kas", "exit"])
     @patch("sys.stdout", new_callable=io.StringIO)
     def test_cli_verbose_mode(self, mock_stdout, mock_input, mock_run):
         mock_run.return_value = {
             "detected_domain": "accounting",
             "detected_tool": "get_account_balance",
-            "extracted_params": {},
             "verification_status": "VALID",
-            "retry_count": 0,
-            "tool_result": {"total_count": 1, "entries": []},
+            "llm_calls": 2,
             "final_answer": "Saldo kas Rp 10.000.000.",
         }
 

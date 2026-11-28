@@ -24,19 +24,8 @@ from app.core.rate_limit import build_rate_limit_key, chat_rate_limiter
 from app.framework.graph.checkpointer import CheckpointerFactory
 from app.framework.graph.engine import arun_agent, astream_agent_events
 from app.framework.registry import AgentRegistry
-from app.graph.workflow import (
-    arun_workflow,
-    astream_workflow_events,
-    astream_workflow_steps,
-    shutdown_workflow_executor,
-)
 from app.schemas.chat import ChatRequest, ChatResponse
-from app.services.llm import (
-    afetch_free_models_catalog,
-    get_chat_model,
-    get_default_model_name,
-    get_router_chat_model,
-)
+from app.services.llm import get_default_model_name
 from app.services.vector_service import vector_service
 
 _LOG_LEVEL_NAME = (settings.LOG_LEVEL or "info").strip().upper()
@@ -57,37 +46,19 @@ def _on_background_task_done(task: asyncio.Task[Any]) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Manage startup pre-warm tasks and graceful resource cleanup on shutdown."""
-    use_v2 = settings.ORCHESTRATOR_ENGINE == "v2"
-    checkpointer = None
-    if use_v2:
-        app.state.agent_registry = register_default_agents(AgentRegistry())
-        checkpointer = CheckpointerFactory(
-            settings.CHECKPOINT_DB_URL, test_runtime=_is_test_runtime(),
-            max_threads=settings.MAX_CHECKPOINT_THREADS,
-        )
-        await checkpointer.startup()
-        app.state.agent_checkpointer = checkpointer
+    """Manage startup agent registry/checkpointer initialization and graceful resource cleanup on shutdown."""
+    app.state.agent_registry = register_default_agents(AgentRegistry())
+    checkpointer = CheckpointerFactory(
+        settings.CHECKPOINT_DB_URL, test_runtime=_is_test_runtime(),
+        max_threads=settings.MAX_CHECKPOINT_THREADS,
+    )
+    await checkpointer.startup()
+    app.state.agent_checkpointer = checkpointer
     try:
         loop = asyncio.get_running_loop()
         if loop.is_running():
-            has_openrouter_cfg = bool((settings.OPENROUTER_API_KEY or "").strip()) or (
-                settings.MODEL_PROVIDER.strip().lower() == "openrouter"
-            )
-            if has_openrouter_cfg and not use_v2:
-                prewarm_task = loop.create_task(afetch_free_models_catalog())
-                _BACKGROUND_TASKS.add(prewarm_task)
-                prewarm_task.add_done_callback(_on_background_task_done)
-
             is_test_env = "unittest" in sys.modules or os.environ.get("FASTPRINT_TEST_ENV") == "true" or settings.APP_ENV == "test"
             if not is_test_env:
-                try:
-                    if not use_v2:
-                        get_chat_model()
-                        get_router_chat_model()
-                except Exception as llm_warm_err:
-                    logger.debug("Startup LLM client pre-warm skipped: %s", llm_warm_err)
-
                 try:
                     vector_service._get_genai_client()
                 except Exception as emb_warm_err:
@@ -110,11 +81,10 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        if checkpointer is not None:
-            await checkpointer.shutdown()
-            for agent_id in app.state.agent_registry.list_agents():
-                for connector in app.state.agent_registry.get(agent_id).connectors.values():
-                    await connector.aclose()
+        await checkpointer.shutdown()
+        for agent_id in app.state.agent_registry.list_agents():
+            for connector in app.state.agent_registry.get(agent_id).connectors.values():
+                await connector.aclose()
         pending_tasks = [task for task in list(_BACKGROUND_TASKS) if not task.done()]
         for task in pending_tasks:
             task.cancel()
@@ -131,11 +101,6 @@ async def lifespan(app: FastAPI):
             await aclose_shared_django_client()
         except Exception as exc:
             logger.warning("Failed to close shared Django httpx client during shutdown: %s", exc)
-
-        try:
-            shutdown_workflow_executor(wait=False)
-        except Exception as exc:
-            logger.warning("Failed to shutdown workflow executor during shutdown: %s", exc)
 
 
 _is_prod_env = settings.APP_ENV.strip().lower() == "production"
@@ -179,10 +144,7 @@ async def readiness_check():
     Report boolean readiness status for LLM provider, ERP connection config, and Vector DB
     without exposing URLs, credentials, or internal environment details.
     """
-    provider = (
-        (settings.V2_AGENT_PROVIDER if settings.ORCHESTRATOR_ENGINE == "v2" else settings.MODEL_PROVIDER)
-        or "openai"
-    ).strip().lower()
+    provider = (settings.V2_AGENT_PROVIDER or "openai").strip().lower()
     if provider == "openai":
         llm_configured = bool((settings.OPENAI_API_KEY or "").strip())
     elif provider == "gemini":
@@ -441,11 +403,8 @@ async def chat_endpoint(
             effective_token,
             service_key_verified=service_key_verified,
         )
-        if settings.ORCHESTRATOR_ENGINE == "v2":
-            final_state = await arun_agent(**_build_agent_kwargs(request, payload, workflow_kwargs, service_key_verified))
-            response.headers["X-Orchestrator-LLM-Calls"] = str(final_state.get("llm_calls", 0))
-        else:
-            final_state = await arun_workflow(**workflow_kwargs)
+        final_state = await arun_agent(**_build_agent_kwargs(request, payload, workflow_kwargs, service_key_verified))
+        response.headers["X-Orchestrator-LLM-Calls"] = str(final_state.get("llm_calls", 0))
         return _build_chat_response(final_state, started_at)
     except HTTPException:
         raise
@@ -500,29 +459,15 @@ async def chat_stream_endpoint(
         effective_token,
         service_key_verified=service_key_verified,
     )
-    agent_kwargs = (
-        _build_agent_kwargs(request, payload, workflow_kwargs, service_key_verified)
-        if settings.ORCHESTRATOR_ENGINE == "v2" else None
-    )
+    agent_kwargs = _build_agent_kwargs(request, payload, workflow_kwargs, service_key_verified)
     started_at = time.perf_counter()
-
-    is_test_env = (
-        "unittest" in sys.modules
-        or os.environ.get("FASTPRINT_TEST_ENV") == "true"
-        or settings.APP_ENV.strip().lower() == "test"
-    )
-    token_delay_sec = 0.0 if is_test_env else 0.01
 
     async def _event_generator():
         q: asyncio.Queue[Optional[str]] = asyncio.Queue(maxsize=256)
 
         async def _producer():
             try:
-                events = (
-                    astream_agent_events(**agent_kwargs) if agent_kwargs is not None else astream_workflow_events(
-                        **workflow_kwargs, token_delay_sec=token_delay_sec, steps_generator=astream_workflow_steps,
-                    )
-                )
+                events = astream_agent_events(**agent_kwargs)
                 async with aclosing(events):
                     async for event_type, payload_data in events:
                         if event_type in {"step", "tool_start", "tool_end", "token"}:

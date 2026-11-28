@@ -7,7 +7,6 @@ import unittest
 from unittest.mock import patch
 
 from app.core.config import settings
-from app.graph.state import create_initial_state
 from app.schemas.chat import ChatResponse
 from app.services.llm import clean_model_display_name, get_default_model_name
 from app.main import _build_chat_response
@@ -55,19 +54,6 @@ class TestModelIndicator(unittest.TestCase):
         self.assertEqual(clean_model_display_name(None), "Unknown")
         self.assertEqual(clean_model_display_name(""), "Unknown")
         self.assertEqual(clean_model_display_name("   "), "Unknown")
-
-    def test_create_initial_state_contains_active_model(self):
-        """Verify create_initial_state populates active_model."""
-        state = create_initial_state("Cek stok kertas foto")
-        self.assertIn("active_model", state)
-        self.assertTrue(bool(state["active_model"]))
-
-        # Explicit model override
-        custom_state = create_initial_state(
-            "Cek saldo kas",
-            active_model="custom/test-model:free",
-        )
-        self.assertEqual(custom_state["active_model"], "custom/test-model:free")
 
     def test_chat_response_schema_serialization(self):
         """Verify ChatResponse model_used field serializes and deserializes properly."""

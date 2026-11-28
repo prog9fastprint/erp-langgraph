@@ -1,19 +1,22 @@
 """
-Interactive CLI Runner for FastPrint ERP LangGraph Agent.
-Uses the 5-node StateGraph pipeline (router -> extractor -> tool_node -> verifier -> synthesizer).
-Provides real-time interactive animated spinner and node execution status feedback.
+Interactive CLI Runner for FastPrint ERP LangGraph Agent (Framework V2).
+Uses the 3-node StateGraph pipeline (prepare_context -> agent -> execute_tools).
+Provides real-time interactive animated spinner and step/tool execution feedback.
 Run with: python cli.py
 """
+import asyncio
 import sys
 import threading
 import time
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
-from app.core.config import settings
-from app.core.context import resolve_tool_record_count
-from app.graph.workflow import run_workflow_sync, undo_workflow_thread
-from app.services.llm import clean_model_display_name, get_default_model_name
+from app.agents import register_default_agents
+from app.core.config import _is_test_runtime, settings
+from app.framework.graph.checkpointer import CheckpointerFactory
+from app.framework.graph.engine import astream_agent_events
+from app.framework.registry import AgentRegistry
+from app.services.llm import clean_model_display_name
 
 
 class LiveStepSpinner:
@@ -24,18 +27,14 @@ class LiveStepSpinner:
     FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 
     NODE_METADATA = {
-        "summarizer": ("Summarizer", "Meringkas konteks percakapan"),
-        "router": ("Router", "Mengidentifikasi domain & modul target"),
-        "extractor": ("Extractor", "Mengekstrak parameter filter & entitas"),
-        "tool_node": ("Tool", "Menghubungi backend ERP Django"),
-        "rag_node": ("Knowledge", "Pencarian dokumen SOP & spesifikasi"),
-        "verifier": ("Verifier", "Memvalidasi kelayakan data & kuantitas"),
-        "synthesizer": ("Synthesizer", "Menyusun jawaban terstruktur"),
+        "prepare_context": ("Context", "Menyiapkan konteks & kandidat tool"),
+        "agent": ("Agent", "Menganalisis query & memilih tool ERP"),
+        "execute_tools": ("Tools", "Menghubungi backend ERP Django"),
     }
 
     def __init__(
         self,
-        initial_msg: str = "Memulai pipeline StateGraph...",
+        initial_msg: str = "Memulai pipeline Agent V2...",
         model_name: Optional[str] = None,
     ):
         self.msg = initial_msg
@@ -45,7 +44,7 @@ class LiveStepSpinner:
         self.node_start_time = time.time()
         self.lock = threading.Lock()
         self.thread: Optional[threading.Thread] = None
-        self.model_name = model_name or get_default_model_name()
+        self.model_name = model_name or settings.V2_AGENT_MODEL
         self.clean_model = clean_model_display_name(self.model_name)
 
     def set_model(self, model_name: Optional[str]) -> None:
@@ -77,63 +76,32 @@ class LiveStepSpinner:
             time.sleep(0.08)
             idx += 1
 
-    def step_completed(self, node_name: str, update: Dict[str, Any], acc_state: Dict[str, Any]):
-        new_model = update.get("active_model") or acc_state.get("active_model")
-        if new_model:
-            self.set_model(new_model)
-        elapsed = time.time() - self.node_start_time
-        meta = self.NODE_METADATA.get(node_name, (node_name.capitalize(), node_name))
-        node_title = meta[0]
-
-        detail = ""
-        icon = "\033[32m✔\033[0m"
-
-        if node_name == "router":
-            d = acc_state.get("detected_domain") or update.get("detected_domain")
-            t = acc_state.get("detected_tool") or update.get("detected_tool")
-            detail = f": {d} -> {t or 'guardrail'}"
-        elif node_name == "extractor":
-            p = acc_state.get("extracted_params") or update.get("extracted_params") or {}
-            clean_p = {k: v for k, v in p.items() if v is not None and k != "company_id"}
-            if clean_p:
-                items_str = ", ".join(f"{k}='{v}'" for k, v in clean_p.items())
-                detail = f": {items_str}"
-            else:
-                detail = " (parameter terekstrak)"
-        elif node_name == "tool_node":
-            tr = acc_state.get("tool_result") or update.get("tool_result")
-            err = acc_state.get("error_message") or update.get("error_message")
-            if err:
-                icon = "\033[31m✖\033[0m"
-                detail = f": {str(err)[:40]}..."
-            elif tr:
-                count = resolve_tool_record_count(tr)
-                detail = f": {count} data ditemukan"
-            else:
-                detail = " (eksekusi selesai)"
-        elif node_name == "verifier":
-            status = acc_state.get("verification_status") or update.get("verification_status")
-            retries = acc_state.get("retry_count", 0)
-            if status == "RETRY":
-                icon = "\033[33m↻\033[0m"
-                detail = f": Data kosong, mengulang retry {retries}/2..."
-            elif status == "EMPTY":
-                icon = "\033[33m!\033[0m"
-                detail = ": Data kosong (batas retry tercapai)"
-            elif status == "ERROR":
-                icon = "\033[31m✖\033[0m"
-                detail = ": Error verifikasi"
-            else:
-                detail = f": Status {status or 'VALID'}"
-        elif node_name == "synthesizer":
-            detail = " (selesai)"
-
-        with self.lock:
-            if self.is_tty:
-                sys.stdout.write(f"\r\033[K{icon} \033[1m[{node_title}]\033[0m Selesai{detail} \033[90m({elapsed:.1f}s)\033[0m\n")
-                sys.stdout.flush()
-            self.node_start_time = time.time()
-            self.msg = "Melanjutkan langkah berikutnya..."
+    def on_event(self, event_type: str, payload: Dict[str, Any]) -> None:
+        if event_type == "step":
+            node_name = payload.get("node") or "step"
+            if payload.get("model"):
+                self.set_model(payload["model"])
+            elapsed = time.time() - self.node_start_time
+            node_title = self.NODE_METADATA.get(node_name, (node_name.capitalize(), node_name))[0]
+            with self.lock:
+                if self.is_tty:
+                    sys.stdout.write(
+                        f"\r\033[K\033[32m✔\033[0m \033[1m[{node_title}]\033[0m Selesai \033[90m({elapsed:.1f}s)\033[0m\n"
+                    )
+                    sys.stdout.flush()
+                self.node_start_time = time.time()
+                self.msg = "Melanjutkan langkah berikutnya..."
+        elif event_type == "tool_end":
+            tool_name = payload.get("tool") or "tool"
+            status_val = payload.get("status") or "success"
+            count = payload.get("records_found", 0)
+            icon = "\033[32m✔\033[0m" if status_val == "success" else "\033[31m✖\033[0m"
+            with self.lock:
+                if self.is_tty:
+                    sys.stdout.write(
+                        f"\r\033[K{icon} \033[1m[Tool:{tool_name}]\033[0m {status_val} ({count} data)\n"
+                    )
+                    sys.stdout.flush()
 
     def stop(self) -> float:
         self.running = False
@@ -146,14 +114,75 @@ class LiveStepSpinner:
         return total_time
 
 
+_CLI_REGISTRY: Optional[AgentRegistry] = None
+_CLI_CHECKPOINTER: Optional[CheckpointerFactory] = None
+
+
+def _get_cli_runtime():
+    global _CLI_REGISTRY, _CLI_CHECKPOINTER
+    if _CLI_REGISTRY is None:
+        _CLI_REGISTRY = register_default_agents(AgentRegistry())
+    if _CLI_CHECKPOINTER is None:
+        _CLI_CHECKPOINTER = CheckpointerFactory(
+            settings.CHECKPOINT_DB_URL,
+            test_runtime=_is_test_runtime(),
+            max_threads=settings.MAX_CHECKPOINT_THREADS,
+        )
+    return _CLI_REGISTRY, _CLI_CHECKPOINTER
+
+
+def run_agent_sync(
+    *,
+    user_query: str,
+    user_token: Optional[str] = None,
+    company_id: int = 1,
+    thread_id: Optional[str] = None,
+    company_id_explicit: bool = False,
+    history: Optional[List[Dict[str, str]]] = None,
+    on_event: Optional[Callable[[str, Dict[str, Any]], None]] = None,
+) -> Dict[str, Any]:
+    """Run the V2 FastPrint agent synchronously for interactive CLI sessions."""
+    registry, checkpointer = _get_cli_runtime()
+    spec = registry.get(settings.DEFAULT_AGENT_ID)
+    user_context: Dict[str, Any] = {
+        "user_token": user_token,
+        "company_id": company_id,
+        "company_id_explicit": company_id_explicit,
+    }
+
+    async def _execute() -> Dict[str, Any]:
+        final_state: Dict[str, Any] = {}
+        async for event_type, payload in astream_agent_events(
+            spec=spec,
+            query=user_query,
+            user_context=user_context,
+            history=history,
+            thread_id=thread_id,
+            checkpointer=checkpointer,
+        ):
+            if on_event is not None:
+                on_event(event_type, payload)
+            if event_type == "complete":
+                final_state = payload
+            elif event_type == "error":
+                final_state = {
+                    "final_answer": None,
+                    "verification_status": "ERROR",
+                    "error_message": payload.get("detail", "Unknown error"),
+                }
+        return final_state
+
+    return asyncio.run(_execute())
+
+
 def main():
     print("=" * 68)
     print("🤖 FastPrint ERP — LangGraph StateGraph Assistant CLI")
     print("=" * 68)
 
-    provider = settings.MODEL_PROVIDER
-    model_name = get_default_model_name()
-    print("• Pipeline     : StateGraph 5-Node (Router -> Extractor -> Tool -> Verifier -> Synthesizer)")
+    provider = settings.V2_AGENT_PROVIDER
+    model_name = settings.V2_AGENT_MODEL
+    print("• Pipeline     : Agent Framework V2 (PrepareContext -> Agent -> ExecuteTools)")
     print(f"• LLM Provider : {provider.upper()} ({model_name})")
     print(f"• ERP Base URL : {settings.ERP_BASE_URL}")
     print(f"• Default Co.  : ID {settings.DEFAULT_COMPANY_ID}")
@@ -168,6 +197,7 @@ def main():
     current_company_id = settings.DEFAULT_COMPANY_ID
     current_token: Optional[str] = settings.ERP_API_TOKEN
     session_id = f"cli_{uuid.uuid4().hex[:8]}"
+    history: List[Dict[str, str]] = []
     verbose = False
     company_explicit_pending = False
 
@@ -185,14 +215,21 @@ def main():
 
             if cmd_lower in ("new", "reset"):
                 session_id = f"cli_{uuid.uuid4().hex[:8]}"
+                history.clear()
                 print(f"\n✨ Sesi percakapan di-reset. Thread ID baru: {session_id}")
                 continue
 
             if cmd_lower in ("undo", "/undo"):
-                success, undone_prompt, remaining_count = undo_workflow_thread(session_id)
-                if success:
-                    snippet = f' ("{undone_prompt[:35]}...")' if undone_prompt and len(undone_prompt) > 35 else (f' ("{undone_prompt}")' if undone_prompt else '')
-                    print(f"\n↩️ Pesan terakhir{snippet} berhasil dibatalkan. (Sisa pesan dalam memori: {remaining_count})")
+                if len(history) >= 2:
+                    history.pop()
+                    undone_prompt = history.pop().get("content", "")
+                    session_id = f"cli_{uuid.uuid4().hex[:8]}"
+                    snippet = (
+                        f' ("{undone_prompt[:35]}...")'
+                        if len(undone_prompt) > 35
+                        else (f' ("{undone_prompt}")' if undone_prompt else "")
+                    )
+                    print(f"\n↩️ Pesan terakhir{snippet} berhasil dibatalkan. (Sisa pesan dalam memori: {len(history)})")
                 else:
                     print("\n⚠️ Tidak ada percakapan untuk dibatalkan dalam sesi ini.")
                 continue
@@ -222,20 +259,17 @@ def main():
                     print(f"\n🔑 User token diset ({current_token[:15]}...).")
                 continue
 
-            print("\nMemproses alur StateGraph...", flush=True)
+            print("\nMemproses alur Agent V2...", flush=True)
+            spinner = LiveStepSpinner("Menginisialisasi Agent V2...", model_name=model_name).start()
 
-            spinner = LiveStepSpinner("Menginisialisasi pipeline StateGraph...", model_name=model_name).start()
-
-            def on_finish(node_name: str, update: Dict[str, Any], acc_state: Dict[str, Any]):
-                spinner.step_completed(node_name, update, acc_state)
-
-            final_state = run_workflow_sync(
+            final_state = run_agent_sync(
                 user_query=user_input,
                 user_token=current_token,
                 company_id=current_company_id,
                 thread_id=session_id,
-                on_node_finish=on_finish,
                 company_id_explicit=company_explicit_pending,
+                history=list(history) if history else None,
+                on_event=spinner.on_event,
             )
             company_explicit_pending = False
 
@@ -243,7 +277,6 @@ def main():
             if spinner.is_tty:
                 print(f"⏱️  Total waktu eksekusi: {total_elapsed:.2f}s\n")
 
-            # Session-sticky company resolution update
             resolved_co = final_state.get("company_id")
             if resolved_co and resolved_co != current_company_id:
                 current_company_id = resolved_co
@@ -253,28 +286,25 @@ def main():
             domain = final_state.get("detected_domain")
             tool = final_state.get("detected_tool")
             status = final_state.get("verification_status")
-            retries = final_state.get("retry_count", 0)
-            params = final_state.get("extracted_params") or {}
+            llm_calls = final_state.get("llm_calls", 0)
             answer = (
                 final_state.get("final_answer")
                 or final_state.get("error_message")
                 or "Tidak ada respons yang dihasilkan."
             )
 
+            history.append({"role": "user", "content": user_input})
+            history.append({"role": "assistant", "content": str(answer)})
+
             if verbose:
                 print("\n--- [Rincian Eksekusi Pipeline StateGraph] ---")
                 print(f"• Model AI      : {active_model} ({clean_model})")
                 print(f"• Domain        : {domain}")
-                print(f"• Target Tool   : {tool or '(None / Guardrail)'}")
-                print(f"• Filter Params : {params}")
-                print(f"• Status Verif  : {status} (Retries: {retries})")
-                if final_state.get("tool_result"):
-                    tr = final_state["tool_result"]
-                    records = resolve_tool_record_count(tr)
-                    print(f"• Jumlah Data   : {records}")
+                print(f"• Target Tool   : {tool or '(None / Direct)'}")
+                print(f"• Status Verif  : {status} (LLM Calls: {llm_calls})")
                 print("----------------------------------------------\n")
             else:
-                badge = f"[Model: {clean_model}] [Route: {domain} -> {tool or 'guardrail'} | Status: {status or 'DONE'}]"
+                badge = f"[Model: {clean_model}] [Route: {domain} -> {tool or 'direct'} | Status: {status or 'DONE'}]"
                 print(f"  {badge}")
 
             print(f"\nAssistant:\n{answer}\n")

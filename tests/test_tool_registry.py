@@ -7,8 +7,6 @@ import json
 import unittest
 from unittest.mock import AsyncMock, MagicMock
 
-from app.graph.nodes.router import router_node, PlannedToolCall
-from app.graph.state import create_initial_state
 from app.schemas.chat import ChatRequest
 from app.schemas.tools import TOOL_DOMAIN_MAP
 from app.services.tool_registry_service import (
@@ -520,29 +518,8 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(merged[0]["distance"], 0.25)
 
 
-class TestRouterDynamicToolRetrieval(unittest.TestCase):
-    """Test suite verifying router node integration with dynamic tool retrieval."""
-
-    def test_router_populates_available_tools_for_matched_rule(self):
-        """Router node attaches available_tools metadata for regex-matched tools."""
-        state = create_initial_state("cek stok barang kertas A4")
-        result = router_node(state)
-
-        self.assertEqual(result["detected_domain"], "inventory")
-        self.assertEqual(result["detected_tool"], "get_stock_level")
-        self.assertIn("available_tools", result)
-        self.assertTrue(len(result["available_tools"]) > 0)
-        self.assertEqual(result["available_tools"][0]["tool_name"], "get_stock_level")
-
-    def test_planned_tool_call_supports_dynamic_registered_tools(self):
-        """PlannedToolCall accepts dynamically registered tools without literal validation failure."""
-        pt = PlannedToolCall(tool="get_stock_level", domain="inventory")
-        self.assertEqual(pt.tool, "get_stock_level")
-        self.assertEqual(pt.domain, "inventory")
-
-        # Wrong domain gets automatically corrected
-        pt_wrong = PlannedToolCall(tool="fetch_vendor_invoices", domain="inventory")
-        self.assertEqual(pt_wrong.domain, "accounting")
+class TestToolRegistryChatRequestContract(unittest.TestCase):
+    """Test suite verifying ChatRequest RBAC fields for dynamic tool retrieval."""
 
     def test_chat_request_accepts_user_roles_and_auth_token(self):
         """ChatRequest accepts user_id, user_roles, and auth_token."""
@@ -555,20 +532,6 @@ class TestRouterDynamicToolRetrieval(unittest.TestCase):
         self.assertEqual(req.user_id, "usr_12345")
         self.assertEqual(req.user_roles, ["accounting.view_financial_reports", "viewer"])
         self.assertEqual(req.auth_token, "jwt_token_abc")
-
-    def test_create_initial_state_propagates_rbac_context(self):
-        """create_initial_state stores user_id, user_roles, and auth_token in AgentState."""
-        state = create_initial_state(
-            user_query="cek neraca",
-            user_id="usr_12345",
-            user_roles=["accounting.viewer"],
-            auth_token="jwt_xyz",
-        )
-        self.assertEqual(state.get("user_id"), "usr_12345")
-        self.assertEqual(state.get("user_roles"), ["accounting.viewer"])
-        self.assertEqual(state.get("auth_token"), "jwt_xyz")
-        self.assertEqual(state.get("user_token"), "jwt_xyz")
-        self.assertEqual(state.get("available_tools"), [])
 
 
 if __name__ == "__main__":
