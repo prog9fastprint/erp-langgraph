@@ -12,7 +12,6 @@ from app.graph.nodes.extractors.accounting import (
     _fallback_extract_reconcile_bank_statement,
 )
 from app.graph.nodes.formatters.accounting import (
-    format_get_bank_reconciliation_summary,
     format_reconcile_bank_statement,
 )
 from app.graph.nodes.router import classify_query_rule_based

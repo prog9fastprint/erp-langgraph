@@ -3,16 +3,12 @@ Unit Tests for Multi-System Connectors and Dynamic Configuration Architecture.
 Verifies BaseSystemConnector, FastPrintConnector, OdooConnector, TalentaConnector,
 GenericRestConnector, BranchRegistry, and dynamic tool execution via tool_node.
 """
-import asyncio
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 from app.core.branches import (
-    BRANCH_COMPANY_MAP,
-    COMPANY_NAME_MAP,
     BranchRegistry,
     branch_registry,
-    resolve_all_branch_company_ids,
     resolve_branch_company_id,
 )
 from app.connectors.base import BaseSystemConnector
@@ -20,7 +16,7 @@ from app.connectors.fastprint import FastPrintConnector
 from app.connectors.odoo import OdooConnector
 from app.connectors.talenta import TalentaConnector
 from app.connectors.generic_rest import GenericRestConnector
-from app.connectors.registry import ConnectorRegistry, get_connector_registry
+from app.connectors.registry import ConnectorRegistry
 from app.schemas.tools import (
     TOOL_DOMAIN_MAP,
     OdooStockFilterSchema,
