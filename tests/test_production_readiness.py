@@ -179,6 +179,9 @@ class TestD2ApiAuthenticationPolicy(unittest.TestCase):
     """Verify D2: strict user JWT enforcement, Bearer header extraction, and service key guard."""
 
     def setUp(self):
+        engine_patch = patch.object(settings, "ORCHESTRATOR_ENGINE", "v1")
+        engine_patch.start()
+        self.addCleanup(engine_patch.stop)
         self.client = TestClient(app)
 
     def test_auth_policy_config_defaults(self):
@@ -382,7 +385,8 @@ class TestD3CompanyIdPriority(unittest.IsolatedAsyncioTestCase):
 
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as http_client:
-            with patch("app.graph.workflow.default_workflow_graph", isolated_graph), \
+            with patch.object(settings, "ORCHESTRATOR_ENGINE", "v1"), \
+                 patch("app.graph.workflow.default_workflow_graph", isolated_graph), \
                  patch("app.graph.nodes.tool_node.DjangoCoreClient", return_value=mock_client):
                 r1 = await http_client.post(
                     "/api/v1/chat",
@@ -468,6 +472,11 @@ class TestD3CompanyIdPriority(unittest.IsolatedAsyncioTestCase):
 
 class TestD4ApiContractAndSseStreaming(unittest.IsolatedAsyncioTestCase):
     """Verify D4: ChatResponse fields (resolved_company_id, execution_time_ms) & POST /api/v1/chat/stream SSE."""
+
+    def setUp(self):
+        engine_patch = patch.object(settings, "ORCHESTRATOR_ENGINE", "v1")
+        engine_patch.start()
+        self.addCleanup(engine_patch.stop)
 
     @staticmethod
     def _parse_sse_events(raw_body: str):
@@ -987,7 +996,8 @@ class TestLifespanCleanupAndSharedHttpPool(unittest.IsolatedAsyncioTestCase):
             except asyncio.CancelledError:
                 raise
 
-        with patch.object(settings, "OPENROUTER_API_KEY", "test-openrouter-key"), \
+        with patch.object(settings, "ORCHESTRATOR_ENGINE", "v1"), \
+             patch.object(settings, "OPENROUTER_API_KEY", "test-openrouter-key"), \
              patch("app.main.afetch_free_models_catalog", side_effect=_slow_prewarm), \
              patch("app.main.vector_service.close_pool", new_callable=AsyncMock) as mock_close_pool, \
              patch("app.main.shutdown_workflow_executor") as mock_shutdown_exec:
@@ -1005,7 +1015,8 @@ class TestLifespanCleanupAndSharedHttpPool(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(created_shared_clients[0].is_closed)
 
         # Shutdown resilience: failure in close_pool still closes django client & workflow executor
-        with patch.object(settings, "OPENROUTER_API_KEY", "test-openrouter-key"), \
+        with patch.object(settings, "ORCHESTRATOR_ENGINE", "v1"), \
+             patch.object(settings, "OPENROUTER_API_KEY", "test-openrouter-key"), \
              patch("app.main.afetch_free_models_catalog", new_callable=AsyncMock, return_value=["openrouter/free"]), \
              patch("app.main.vector_service.close_pool", new_callable=AsyncMock, side_effect=RuntimeError("pg shutdown boom")), \
              patch("app.main.aclose_shared_django_client", new_callable=AsyncMock) as mock_aclose_http, \
@@ -1035,7 +1046,8 @@ class TestLifespanCleanupAndSharedHttpPool(unittest.IsolatedAsyncioTestCase):
             initialized.set()
             return ["openrouter/free"]
 
-        with patch.object(settings, "OPENROUTER_API_KEY", "test-openrouter-key"), \
+        with patch.object(settings, "ORCHESTRATOR_ENGINE", "v1"), \
+             patch.object(settings, "OPENROUTER_API_KEY", "test-openrouter-key"), \
              patch("app.main.afetch_free_models_catalog", side_effect=_prewarm_with_resources), \
              patch.object(main_module.vector_service, "db_url", "postgresql://user:pass@localhost:5432/vec"), \
              patch("asyncpg.create_pool", new_callable=AsyncMock, return_value=mock_pg_pool):
@@ -1172,6 +1184,9 @@ class TestDedicatedInternalServiceKeyAndObservability(unittest.TestCase):
     """Verify INTERNAL_SERVICE_KEY precedence, X-Request-ID/X-Process-Time-Ms headers, and /health/ready."""
 
     def setUp(self):
+        engine_patch = patch.object(settings, "ORCHESTRATOR_ENGINE", "v1")
+        engine_patch.start()
+        self.addCleanup(engine_patch.stop)
         self.client = TestClient(app)
 
     @patch("app.main.arun_workflow", new_callable=AsyncMock)

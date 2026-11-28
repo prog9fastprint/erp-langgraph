@@ -55,6 +55,9 @@ class TestP0InboundAuthAndCompanyGating(unittest.TestCase):
     """Verify inbound INTERNAL_SERVICE_KEY isolation and authorized_company_ids gating."""
 
     def setUp(self):
+        engine_patch = patch.object(settings, "ORCHESTRATOR_ENGINE", "v1")
+        engine_patch.start()
+        self.addCleanup(engine_patch.stop)
         self.client = TestClient(app)
         chat_rate_limiter.reset()
 
@@ -255,6 +258,9 @@ class TestP0PayloadBoundsAndHistoryTruncation(unittest.TestCase):
     """Verify ChatRequest hard 422 caps and safe 30-message hydration truncation."""
 
     def setUp(self):
+        engine_patch = patch.object(settings, "ORCHESTRATOR_ENGINE", "v1")
+        engine_patch.start()
+        self.addCleanup(engine_patch.stop)
         self.client = TestClient(app)
 
     def test_query_over_max_length_rejected_422(self):
@@ -313,6 +319,9 @@ class TestP0RateLimiter(unittest.TestCase):
     """Verify sliding-window rate limiter behavior, user isolation, anti-bypass, and LRU eviction."""
 
     def setUp(self):
+        engine_patch = patch.object(settings, "ORCHESTRATOR_ENGINE", "v1")
+        engine_patch.start()
+        self.addCleanup(engine_patch.stop)
         self.client = TestClient(app)
         chat_rate_limiter.reset()
 

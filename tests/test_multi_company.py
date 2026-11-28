@@ -250,11 +250,13 @@ class TestMultiCompanyApiChat(unittest.TestCase):
             "company_ids": [6, 7],
         }
 
+        from app.core.config import settings
         client = TestClient(app)
-        resp = client.post("/api/v1/chat", json={
-            "query": "Bandingkan laba rugi Bandung dan Surabaya",
-            "company_ids": [6, 7],
-        })
+        with patch.object(settings, "ORCHESTRATOR_ENGINE", "v1"):
+            resp = client.post("/api/v1/chat", json={
+                "query": "Bandingkan laba rugi Bandung dan Surabaya",
+                "company_ids": [6, 7],
+            })
 
         self.assertEqual(resp.status_code, 200)
         data = resp.json()

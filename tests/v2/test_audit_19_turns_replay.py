@@ -38,12 +38,12 @@ class NovemberAuditReplay(unittest.TestCase):
         ))
         self.enterContext(patch("app.agents.fastprint_erp.hooks.get_current_erp_date", return_value=date(2026, 11, 27)))
         self.enterContext(patch(
-            "app.graph.nodes.extractors.common.get_current_erp_date", return_value=date(2026, 11, 27),
+            "app.agents.fastprint_erp.helpers.get_current_erp_date", return_value=date(2026, 11, 27),
         ))
         self.model = Mock(ainvoke=AsyncMock(side_effect=self.respond))
         self.bound = self.enterContext(patch("app.framework.graph.engine.get_bound_chat_model", return_value=self.model))
         self.dispatch = self.enterContext(patch(
-            "app.services.django_client.DjangoCoreClient.execute_tool", new_callable=AsyncMock, side_effect=self.erp,
+            "app.agents.fastprint_erp.django_client.DjangoCoreClient.execute_tool", new_callable=AsyncMock, side_effect=self.erp,
         ))
         self.client = self.enterContext(TestClient(app))
 

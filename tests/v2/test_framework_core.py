@@ -118,3 +118,17 @@ class FrameworkCoreTests(unittest.IsolatedAsyncioTestCase):
                 for name in imports:
                     self.assertFalse(any(name == item or name.startswith(f"{item}.") for item in forbidden),
                                      f"{path}:{node.lineno}: {name}")
+
+    def test_fastprint_plugin_does_not_import_legacy_graph(self):
+        root = Path(__file__).resolve().parents[2] / "app" / "agents" / "fastprint_erp"
+        for path in root.rglob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Import):
+                    imports = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    imports = [node.module, *(f"{node.module}.{alias.name}" for alias in node.names)]
+                else:
+                    continue
+                for name in imports:
+                    self.assertFalse(name == "app.graph" or name.startswith("app.graph."),
+                                     f"{path}:{node.lineno}: {name}")

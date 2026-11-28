@@ -302,7 +302,8 @@ class TestSecurityAndLLMFixes(unittest.IsolatedAsyncioTestCase):
         """#3: Client user_roles requires verified X-Internal-Service-Key; staging enforces bearer token."""
         transport = httpx.ASGITransport(app=main_module.app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-            with patch.object(settings, "INTERNAL_SERVICE_KEY", "srv-secret"), \
+            with patch.object(settings, "ORCHESTRATOR_ENGINE", "v1"), \
+                 patch.object(settings, "INTERNAL_SERVICE_KEY", "srv-secret"), \
                  patch.object(settings, "APP_ENV", "development"), \
                  patch("app.main.arun_workflow", new_callable=AsyncMock) as mock_run:
                 mock_run.return_value = create_initial_state("Halo")

@@ -447,9 +447,11 @@ class TestAnalyticalFollowupWorkflow(unittest.IsolatedAsyncioTestCase):
             {"role": "assistant", "content": pnl_md},
         ]
 
+        from app.core.config import settings
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as http_client:
-            with patch("app.graph.workflow.default_workflow_graph", isolated_graph):
+            with patch.object(settings, "ORCHESTRATOR_ENGINE", "v1"), \
+                 patch("app.graph.workflow.default_workflow_graph", isolated_graph):
                 resp = await http_client.post(
                     "/api/v1/chat/stream",
                     json={

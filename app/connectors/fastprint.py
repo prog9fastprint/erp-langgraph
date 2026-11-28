@@ -5,9 +5,9 @@ Adapts the legacy/existing DjangoCoreClient to the unified BaseSystemConnector i
 from typing import Any, Dict, List, Optional
 import logging
 
+from app.agents.fastprint_erp.django_client import DjangoCoreClient
+from app.agents.fastprint_erp.schemas import TOOL_DOMAIN_MAP
 from app.connectors.base import BaseSystemConnector
-from app.schemas.tools import TOOL_DOMAIN_MAP
-from app.services.django_client import DjangoCoreClient
 
 logger = logging.getLogger("fastprint_connector")
 

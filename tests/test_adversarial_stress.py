@@ -45,11 +45,14 @@ class TestApiChatAdversarial(unittest.IsolatedAsyncioTestCase):
     """Adversarial stress testing for POST /api/v1/chat endpoint."""
 
     async def asyncSetUp(self):
+        self._engine_patch = patch.object(settings, "ORCHESTRATOR_ENGINE", "v1")
+        self._engine_patch.start()
         self.transport = httpx.ASGITransport(app=app)
         self.client = httpx.AsyncClient(transport=self.transport, base_url="http://testserver")
 
     async def asyncTearDown(self):
         await self.client.aclose()
+        self._engine_patch.stop()
 
     @patch("app.main.arun_workflow", new_callable=AsyncMock)
     async def test_concurrent_chat_flood_50_requests_thread_isolation(self, mock_workflow):

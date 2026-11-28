@@ -3,19 +3,22 @@
 import asyncio
 import re
 
-from app.connectors.fastprint import FastPrintConnector
-from app.core.branches import (
+from app.agents.fastprint_erp.branches import (
     COMPANY_NAME_MAP,
     LOCATION_STOP_WORDS,
     resolve_all_branch_company_ids,
     strip_company_scope_keywords,
 )
+from app.agents.fastprint_erp.django_client import DjangoCoreClient, DjangoCoreClientError, DjangoPermissionError
+from app.agents.fastprint_erp.helpers import (
+    match_marketplace_accounts,
+    resolve_and_execute_gl_category,
+    resolve_relative_dates,
+)
+from app.agents.fastprint_erp.schemas import TOOL_DOMAIN_MAP
+from app.connectors.fastprint import FastPrintConnector
 from app.core.config import settings
 from app.core.context import clean_product_identifier, resolve_tool_record_count
-from app.graph.nodes.extractors.common import resolve_relative_dates
-from app.graph.nodes.tool_node import _match_marketplace_accounts, _resolve_and_execute_gl_category
-from app.schemas.tools import TOOL_DOMAIN_MAP
-from app.services.django_client import DjangoCoreClient, DjangoCoreClientError, DjangoPermissionError
 
 HQ_COMPANIES = {1, 3}
 DOCUMENT_NUMBER = re.compile(r"\b(?:[A-Za-z0-9_-]+/)+\d{4}/\d+\b")
@@ -285,7 +288,7 @@ class FastPrintConnectorV2(FastPrintConnector):
             async def ledger(params, user_token, company_id):
                 return await fetch(name, params, company_id)
 
-            resolved = await _resolve_and_execute_gl_category(
+            resolved = await resolve_and_execute_gl_category(
                 clean_params=args, erp_client=self.client, user_token=token,
                 target_company_id=cid, user_query=query, gl_handler=ledger,
             )
@@ -300,7 +303,7 @@ class FastPrintConnectorV2(FastPrintConnector):
         )):
             filters = {key: args[key] for key in ("company_ids", "marketplace") if args.get(key)}
             health = await fetch("get_account_health", filters)
-            accounts = _match_marketplace_accounts(
+            accounts = match_marketplace_accounts(
                 health.get("accounts", []), query, args.get("marketplace"), require_order_config=auto_price,
             )
             allowed = set(args.get("company_ids") or [cid])

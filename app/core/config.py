@@ -75,7 +75,7 @@ class Settings(BaseSettings):
     # OpenAI Configuration (Priority 1)
     OPENAI_API_KEY: Optional[str] = None
     OPENAI_MODEL: str = "gpt-4o-mini"
-    ORCHESTRATOR_ENGINE: Literal["v1", "v2"] = "v1"
+    ORCHESTRATOR_ENGINE: Literal["v1", "v2"] = "v2"
     DEFAULT_AGENT_ID: str = "fastprint_erp"
     V2_AGENT_PROVIDER: Literal["openai", "gemini"] = "openai"
     V2_AGENT_MODEL: Optional[str] = None

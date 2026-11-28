@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from app.core.config import settings
 from app.main import app, ChatRequest, ChatResponse
 
 
@@ -89,6 +90,9 @@ class TestChatEndpoint(unittest.TestCase):
     """Test suite for FastAPI POST /api/v1/chat endpoint."""
 
     def setUp(self):
+        engine_patch = patch.object(settings, "ORCHESTRATOR_ENGINE", "v1")
+        engine_patch.start()
+        self.addCleanup(engine_patch.stop)
         self.client = TestClient(app)
 
     def test_health_check_endpoint(self):

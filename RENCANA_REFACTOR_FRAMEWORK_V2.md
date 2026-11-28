@@ -1,6 +1,6 @@
 # Rencana Implementasi Refactor: `erp-langgraph` → Reusable Multi-Agent Framework (`graph_v2`)
 
-> **Status Dokumen:** Menunggu Replay Staging dan Konfirmasi Phase 3
+> **Status Dokumen:** Phase 3 Berjalan (Step 11 Done)
 > **Scope Repository:** `erp-langgraph` (Strangler V2 di belakang `ORCHESTRATOR_ENGINE=v1|v2`)
 > **Sumber Referensi:** `orchestrator_framework_refactor_plan.md`, [docs/ARCHITECTURE_MAP.md](docs/ARCHITECTURE_MAP.md), [docs/archive/ai_chat_audit_2026_11_27.md](docs/archive/ai_chat_audit_2026_11_27.md)
 
@@ -63,8 +63,8 @@ Status yang valid: `Pending` | `In Progress` | `Done` | `Blocked` | `Waiting Sta
 | **Step 8** | 1C | FastPrint Prompt, 37-Tool Adapter, `AgentSpec` & Gateway Strangler Wiring (`main.py`) | `Done` | 2026-11-28 | 82 lulus, Ruff 0 | Gateway V1/V2, 37 tool ERP, smoke HTTP dan SSE V2 dengan model mock |
 | **Step 9** | 2 | FastPrint V2 Contract/Security/SSE Suite + Full Regression Check (V1 + V2) | `Done` | 2026-11-28 | 904 suite penuh, 36 V2, Ruff 0 | Kontrak API, scope dan auth, SSE dengan heartbeat, laporan hybrid, tautan serta alur PDF |
 | **Step 10** | 2 | 19-Turn Audit Mock Replay Suite & Staging Benchmark Script | `Done` | 2026-11-28 | 19/19 replay mock, 906 tes, Ruff 0 | Replay audit dan runner benchmark lulus dry-run, menunggu replay live staging |
-| **Step 11** | 3 | *(Gated)* Flip Default `ORCHESTRATOR_ENGINE="v2"` & Relocate FastPrint Modules | `Waiting Staging Gate` | — | — | Menunggu replay staging >= 18/19 & median <= 10s |
-| **Step 12** | 3 | *(Gated)* Delete V1 7-Node Orchestrator (~19.200 LOC) & V1-Internal Tests | `Waiting Staging Gate` | — | — | Menunggu Step 11 |
+| **Step 11** | 3 | *(Gated)* Flip Default `ORCHESTRATOR_ENGINE="v2"` & Relocate FastPrint Modules | `Done` | 2026-11-29 | 914 tes lulus, Ruff 0 | Default `ORCHESTRATOR_ENGINE="v2"`, relokasi modul FastPrint ke `app/agents/fastprint_erp/` + shim kompatibilitas, AST guard 0 import `app.graph` |
+| **Step 12** | 3 | *(Gated)* Delete V1 7-Node Orchestrator (~19.200 LOC) & V1-Internal Tests | `Pending` | — | — | Siap eksekusi |
 | **Step 13** | 3 | *(Gated)* Final Docs Sync (`ARCHITECTURE_MAP.md`, `README.md`) & Full Verification | `Waiting Staging Gate` | — | — | Menunggu Step 12 |
 
 ---
@@ -377,3 +377,4 @@ flowchart TD
 - **2026-11-28 — Step 8:** Gateway V1/V2, 37 tool ERP, smoke HTTP dan SSE V2 dengan model mock (82 lulus, Ruff 0).
 - **2026-11-28 — Step 9:** Kontrak API, scope dan auth, SSE dengan heartbeat, laporan hybrid, tautan serta alur PDF (904 suite penuh, 36 V2, Ruff 0).
 - **2026-11-28 — Step 10:** Replay audit dan runner benchmark lulus dry-run, menunggu replay live staging (19/19 replay mock, 906 tes, Ruff 0).
+- **2026-11-29 — Step 11:** Flip default `ORCHESTRATOR_ENGINE="v2"`, relokasi `branches`/`schemas`/`django_client`/`entity_links`/`helpers` ke `app/agents/fastprint_erp/` dengan shim kompatibilitas sementara dan AST guard 0 import `app.graph` (914 tes lulus, Ruff 0).

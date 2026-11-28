@@ -25,6 +25,11 @@ from app.services.django_client import DjangoCoreClient
 class TestApiChatStream(unittest.IsolatedAsyncioTestCase):
     """Test suite for POST /api/v1/chat/stream SSE endpoint and streaming event generators."""
 
+    def setUp(self):
+        engine_patch = patch.object(settings, "ORCHESTRATOR_ENGINE", "v1")
+        engine_patch.start()
+        self.addCleanup(engine_patch.stop)
+
     def _parse_sse_events(self, sse_text: str):
         """Parse raw SSE wire format into list of (event_name, data_or_comment)."""
         events = []

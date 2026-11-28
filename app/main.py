@@ -17,6 +17,7 @@ from fastapi import FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.agents import register_default_agents
+from app.agents.fastprint_erp.django_client import aclose_shared_django_client
 from app.agents.fastprint_erp.hooks import resolve_requested_scope
 from app.core.config import _is_test_runtime, settings
 from app.core.rate_limit import build_rate_limit_key, chat_rate_limiter
@@ -30,7 +31,6 @@ from app.graph.workflow import (
     shutdown_workflow_executor,
 )
 from app.schemas.chat import ChatRequest, ChatResponse
-from app.services.django_client import aclose_shared_django_client
 from app.services.llm import (
     afetch_free_models_catalog,
     get_chat_model,
@@ -179,7 +179,10 @@ async def readiness_check():
     Report boolean readiness status for LLM provider, ERP connection config, and Vector DB
     without exposing URLs, credentials, or internal environment details.
     """
-    provider = (settings.MODEL_PROVIDER or "openai").strip().lower()
+    provider = (
+        (settings.V2_AGENT_PROVIDER if settings.ORCHESTRATOR_ENGINE == "v2" else settings.MODEL_PROVIDER)
+        or "openai"
+    ).strip().lower()
     if provider == "openai":
         llm_configured = bool((settings.OPENAI_API_KEY or "").strip())
     elif provider == "gemini":
@@ -369,7 +372,17 @@ def _build_chat_response(final_state: Dict[str, Any], started_at: float) -> Chat
 
 
 def _build_agent_kwargs(request: Request, payload: ChatRequest, workflow_kwargs: dict, service_key_verified: bool):
-    registry = request.app.state.agent_registry
+    registry = getattr(request.app.state, "agent_registry", None)
+    if registry is None:
+        registry = register_default_agents(AgentRegistry())
+        request.app.state.agent_registry = registry
+    checkpointer = getattr(request.app.state, "agent_checkpointer", None)
+    if checkpointer is None:
+        checkpointer = CheckpointerFactory(
+            settings.CHECKPOINT_DB_URL, test_runtime=_is_test_runtime(),
+            max_threads=settings.MAX_CHECKPOINT_THREADS,
+        )
+        request.app.state.agent_checkpointer = checkpointer
     agent_id = payload.agent_id if payload.agent_id is not None else settings.DEFAULT_AGENT_ID
     try:
         spec = registry.get(agent_id)

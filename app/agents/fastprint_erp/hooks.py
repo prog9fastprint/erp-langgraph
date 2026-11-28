@@ -5,14 +5,18 @@ from functools import partial
 
 from langchain_core.messages import AIMessage, HumanMessage
 
+from app.agents.fastprint_erp.branches import (
+    COMPANY_NAME_MAP,
+    resolve_all_branch_company_ids,
+    resolve_sticky_branch_from_history,
+)
 from app.agents.fastprint_erp.connector import DOCUMENT_NUMBER, HQ_COMPANIES, FastPrintConnectorV2, company_ids
+from app.agents.fastprint_erp.entity_links import build_entity_links
 from app.agents.fastprint_erp.formatters import format_report
-from app.core.branches import COMPANY_NAME_MAP, resolve_all_branch_company_ids, resolve_sticky_branch_from_history
+from app.agents.fastprint_erp.helpers import build_table_query_meta
 from app.core.config import settings
 from app.core.context import get_current_erp_date, is_analytical_thinking_query, resolve_tool_record_count
 from app.framework.spec import PostToolResult, PreRunResult, ToolDefinition
-from app.graph.nodes.formatters.entity_links import build_entity_links
-from app.graph.nodes.synthesizer import _build_table_query_meta
 from app.services.tool_registry_service import CORE_TOOL_DEFINITIONS
 
 _CLARIFICATION = {"verification_status": "CLARIFICATION", "needs_clarification": True, "query_mode": "clarification"}
@@ -230,7 +234,7 @@ async def fastprint_post_tool_hook(
         "verification_status": "VALID" if count else "EMPTY",
         "error_message": None,
         "query_mode": "live_erp" if tool.domain != "knowledge" else "vector_rag",
-        "entity_links": build_entity_links(state), "table_query_meta": _build_table_query_meta(state),
+        "entity_links": build_entity_links(state), "table_query_meta": build_table_query_meta(state),
     }
     if tool.name == "reconcile_bank_statement" and result.get("mode") == "inspect":
         metadata.update(_CLARIFICATION)

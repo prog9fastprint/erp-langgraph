@@ -433,8 +433,10 @@ class TestStateOrchestrationAndApiEntityLinks(unittest.IsolatedAsyncioTestCase):
                 "url": "/accounting/journal_entries_edit/99/",
             }
         ]
+        from app.core.config import settings
         client = TestClient(app)
-        with patch("app.main.arun_workflow", new_callable=AsyncMock) as mock_run:
+        with patch.object(settings, "ORCHESTRATOR_ENGINE", "v1"), \
+             patch("app.main.arun_workflow", new_callable=AsyncMock) as mock_run:
             mock_run.return_value = {
                 "final_answer": "| Nomor |\n|---|\n| JE/2026/001 |",
                 "detected_domain": "accounting",
@@ -476,9 +478,11 @@ class TestStateOrchestrationAndApiEntityLinks(unittest.IsolatedAsyncioTestCase):
             }
         )
 
+        from app.core.config import settings
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as http_client:
-            with patch("app.graph.workflow.default_workflow_graph", isolated_graph), \
+            with patch.object(settings, "ORCHESTRATOR_ENGINE", "v1"), \
+                 patch("app.graph.workflow.default_workflow_graph", isolated_graph), \
                  patch("app.graph.nodes.tool_node.DjangoCoreClient", return_value=mock_client):
                 resp = await http_client.post(
                     "/api/v1/chat/stream",

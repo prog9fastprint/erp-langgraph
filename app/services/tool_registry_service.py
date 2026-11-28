@@ -12,7 +12,7 @@ import sys
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from app.core.config import settings
-from app.schemas.tools import (
+from app.agents.fastprint_erp.schemas import (
     AccountBalanceFilterSchema,
     JournalEntriesFilterSchema,
     GeneralLedgerFilterSchema,

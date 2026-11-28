@@ -2,7 +2,7 @@
 
 from decimal import Decimal, InvalidOperation
 
-from app.core.branches import COMPANY_NAME_MAP
+from app.agents.fastprint_erp.branches import COMPANY_NAME_MAP
 
 P_AND_L = (
     ("total_revenue", "Pendapatan Usaha"), ("cogs", "Beban Pokok Penjualan"),
