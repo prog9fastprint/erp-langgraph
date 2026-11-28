@@ -139,6 +139,24 @@ class FastPrintV2Contracts(unittest.TestCase):
         self.assertEqual(answer.headers["X-Orchestrator-LLM-Calls"], "2")
         self.assertEqual(answer.json()["final_answer"], "Laba bersih tercatat Rp 1.100,00.")
 
+    def test_company_stock_table_does_not_need_a_model_summary(self):
+        self.erp.side_effect = [
+            {"code": "2610128", "qty_on_hand": 273, "breakdown": [{"warehouse_name": "HEAD", "location_name": "Stock"}]},
+            {"code": "2610128", "qty_on_hand": 88, "breakdown": [{"warehouse_name": "MAIN", "location_name": "MS"}]},
+        ] * 2
+        self.model.ainvoke.side_effect = [_call("get_stock_level", code="2610128", warehouse_id=11)] * 2
+        query = "Cek stok SKU 2610128 disemua company"
+        plain = self.chat(query)
+        self.assertEqual(plain.status_code, 200)
+        self.assertEqual(plain.headers["X-Orchestrator-LLM-Calls"], "1")
+        answer = plain.json()["final_answer"]
+        self.assertIn("| Head Office | 2610128 | 273 | HEAD / Stock |", answer)
+        self.assertIn("| Main Store | 2610128 | 88 | MAIN / MS |", answer)
+        self.assertEqual(plain.json()["resolved_company_ids"], [3, 4])
+        complete = next(payload for event, payload in _parse_sse(self.chat(query, stream=True).text)
+                        if event == "complete")
+        self.assertEqual(complete["final_answer"], answer)
+
     def test_pdf_attach_inspect_then_reconcile(self):
         self.erp.side_effect = [
             {"mode": "inspect", "statement_meta": {"bank_code": "BCA", "saldo_akhir": 4400}},

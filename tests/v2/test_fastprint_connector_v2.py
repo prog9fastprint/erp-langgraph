@@ -2,7 +2,9 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from app.agents.fastprint_erp.connector import FastPrintConnectorV2
-from app.services.django_client import DjangoPermissionError
+from app.agents.fastprint_erp.hooks import fastprint_post_tool_hook
+from app.agents.fastprint_erp.tools import FASTPRINT_TOOLS
+from app.services.django_client import DjangoCoreClientError, DjangoPermissionError
 
 
 class FastPrintConnectorTests(unittest.IsolatedAsyncioTestCase):
@@ -51,6 +53,61 @@ class FastPrintConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([call["tool_name"] for call in calls], ["get_locations", "get_warehouses", "get_stock_level"])
         self.assertEqual(calls[2]["params"]["warehouse_id"], 11)
         self.assertTrue(all(call["company_id"] == 4 for call in calls))
+
+    async def test_stock_report_retains_quantities_and_failed_branches(self):
+        async def stock(**call):
+            cid = call["company_id"]
+            if cid == 5:
+                raise DjangoCoreClientError("Unavailable", status_code=503)
+            if cid == 7:
+                raise DjangoCoreClientError("Missing", status_code=404, details='{"error":{"code":"PRODUCT_NOT_FOUND"}}')
+            return {"code": "2610128", "product_id": 11269, "qty_on_hand": {3: 273, 4: 88, 6: 0}[cid]}
+
+        self.client.execute_tool.side_effect = stock
+        query = "Cek stok SKU 2610128 disemua company"
+        ctx = {"company_id": 4, "company_ids": [3, 4, 5, 6, 7, 8],
+               "authorized_company_ids": [3, 4, 5, 6, 7], "query": query, "user_token": "user"}
+        args = {"code": "2610128", "warehouse_id": 11, "location_id": 12, "location_name": "MAIN"}
+        result = await self.connector.execute_tool("get_stock_level", args, ctx)
+        calls = [call.kwargs for call in self.client.execute_tool.await_args_list]
+        self.assertEqual([call["company_id"] for call in calls], [3, 4, 5, 6, 7])
+        self.assertTrue(all(call["params"] == {"company_id": call["company_id"], "code": "2610128"} for call in calls))
+        tool = next(tool for tool in FASTPRINT_TOOLS if tool.name == "get_stock_level")
+        post = await fastprint_post_tool_hook(query, tool, args, result, ctx, {})
+        self.assertEqual(post.ui_metadata["verification_status"], "ERROR")
+        for text in ("4/6", "Hasil parsial", "| 273 |", "| 88 |", "| 0 |", "Produk tidak ditemukan",
+                     "Gagal dicek", "Akses ditolak"):
+            self.assertIn(text, post.deterministic_answer)
+
+    async def test_stock_model_scope_fallback_uses_verified_grants(self):
+        query = "Cek stok AA-11, jangkau tiap unit perusahaan"
+        args = {"code": "AA-11", "all_companies_phrase": "jangkau tiap unit perusahaan"}
+        ctx = {"company_id": 4, "authorized_company_ids": [3, 4], "query": query, "user_token": "user"}
+        result = await self.connector.execute_tool("get_stock_level", args, ctx)
+        self.assertEqual(result["company_ids"], [3, 4])
+        self.assertTrue(all("all_companies_phrase" not in call.kwargs["params"]
+                            for call in self.client.execute_tool.await_args_list))
+        self.client.execute_tool.reset_mock()
+        await self.connector.execute_tool("get_stock_level", args, {**ctx, "branch_pinned": True})
+        self.assertEqual(self.client.execute_tool.await_args.kwargs["company_id"], 4)
+
+    async def test_named_warehouse_uses_each_companys_warehouse_id(self):
+        async def stock(**call):
+            cid = call["company_id"]
+            if call["tool_name"] == "get_warehouses":
+                return {"warehouses": [{"id": cid * 10, "name": "RETUR"}]}
+            return {"code": "2610128", "qty_on_hand": 0}
+
+        self.client.execute_tool.side_effect = stock
+        ctx = {"company_ids": [3, 4], "authorized_company_ids": [3, 4], "user_token": "user",
+               "query": "Cek stok SKU 2610128 di gudang RETUR untuk semua cabang"}
+        await self.connector.execute_tool("get_stock_level", {
+            "code": "2610128", "location_name": "RETUR", "warehouse_id": 99,
+        }, ctx)
+        calls = [call.kwargs for call in self.client.execute_tool.await_args_list]
+        self.assertEqual([call["company_id"] for call in calls if call["tool_name"] == "get_warehouses"], [3, 4])
+        self.assertEqual([call["params"]["warehouse_id"] for call in calls if call["tool_name"] == "get_stock_level"],
+                         [30, 40])
 
     async def test_sales_and_marketplace_probe_only_granted_branches(self):
         ctx = {"company_id": 1, "authorized_company_ids": [1, 4, 5], "user_token": "user"}

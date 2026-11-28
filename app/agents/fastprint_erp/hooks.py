@@ -12,7 +12,7 @@ from app.agents.fastprint_erp.branches import (
 )
 from app.agents.fastprint_erp.connector import DOCUMENT_NUMBER, HQ_COMPANIES, FastPrintConnectorV2, company_ids
 from app.agents.fastprint_erp.entity_links import build_entity_links
-from app.agents.fastprint_erp.formatters import format_report
+from app.agents.fastprint_erp.formatters import format_report, format_stock_by_company
 from app.agents.fastprint_erp.helpers import build_table_query_meta
 from app.core.config import settings
 from app.core.context import get_current_erp_date, is_analytical_thinking_query, resolve_tool_record_count
@@ -92,6 +92,12 @@ def resolve_requested_scope(query, user_context, session_context):
 async def fastprint_branch_scope_pre_hook(query, user_context, session_context):
     requested, pinned = resolve_requested_scope(query, user_context, session_context)
     grants = user_context.get("authorized_company_ids")
+    _, all_branches = resolve_all_branch_company_ids(query)
+    if all_branches and grants is None:
+        return PreRunResult(
+            ui_metadata=_CLARIFICATION.copy(),
+            short_circuit_answer="Daftar akses company belum tersedia. Sebutkan cabang yang ingin dicek.",
+        )
     allowed = [cid for cid in requested if grants is None or cid in grants]
     if not allowed:
         return PreRunResult(
@@ -100,7 +106,7 @@ async def fastprint_branch_scope_pre_hook(query, user_context, session_context):
         )
     names = ", ".join(COMPANY_NAME_MAP.get(cid, f"Cabang {cid}") for cid in allowed)
     warnings = " Sebagian cabang yang diminta tidak dapat diakses." if len(allowed) < len(requested) else ""
-    tool_context = {"branch_pinned": pinned}
+    tool_context = {"branch_pinned": pinned, "scope_denied": [cid for cid in requested if cid not in allowed]}
     branch_switch_note = ""
     if pinned and _BRANCH_SWITCH.fullmatch(query) and user_context.get("prior_tool_calls"):
         prior = {}
@@ -212,7 +218,8 @@ async def fastprint_post_tool_hook(
             {**_CLARIFICATION, "suggested_followups": chips},
             f"Jurnal `{number}` ditemukan di {', '.join(branches)}. Pilih cabang untuk melihat detailnya.",
         )
-    if result.get("error"):
+    stock_report = result.get("stock_company_report")
+    if result.get("error") and not stock_report:
         return PostToolResult({"verification_status": "ERROR", "error_message": result["error"]})
     cid = result.get("company_id") or session_context.get("company_id")
     scope = result.get("company_ids") or ([cid] if cid else None)
@@ -236,6 +243,10 @@ async def fastprint_post_tool_hook(
         "query_mode": "live_erp" if tool.domain != "knowledge" else "vector_rag",
         "entity_links": build_entity_links(state), "table_query_meta": build_table_query_meta(state),
     }
+    if stock_report:
+        answer, status = format_stock_by_company(result)
+        metadata["verification_status"] = status
+        return PostToolResult(metadata, answer)
     if tool.name == "reconcile_bank_statement" and result.get("mode") == "inspect":
         metadata.update(_CLARIFICATION)
         metadata["suggested_followups"] = _pdf_choices(result, cid, user_context.get("authorized_company_ids"))

@@ -98,14 +98,12 @@ ALL_COMPANIES_KEYWORDS = (
     "all branch",
     "all companies",
     "total nasional",
-    "semua lokasi",
-    "setiap lokasi",
-    "semua gudang",
-    "seluruh gudang",
-    "setiap gudang",
-    "distribusi stok",
-    "semua rak",
-    "setiap rak",
+)
+
+_ALL_COMPANIES_RE = re.compile(
+    r"\b(?:di\s*)?(?:" + "|".join(map(re.escape, ALL_COMPANIES_KEYWORDS))
+    + r"|(?:semua|seluruh|setiap)\s+compan(?:y|ies))\b",
+    re.IGNORECASE,
 )
 
 LOCATION_STOP_WORDS = {
@@ -232,7 +230,10 @@ def resolve_all_branch_company_ids(
     active_branch_map = branch_registry.get_branch_map(tenant_id)
 
     # Check for all-companies / network-wide rollup keywords
-    if any(re.search(rf"\b{re.escape(kw)}\b", cleaned) for kw in ALL_COMPANIES_KEYWORDS):
+    if any(
+        not _CONTRASTIVE_NEGATED_BRANCH_RE.search(cleaned[max(0, match.start() - 32):match.start()])
+        for match in _ALL_COMPANIES_RE.finditer(cleaned)
+    ):
         return sorted(list(active_name_map.keys())), True
 
     matched_spans: List[Tuple[int, int, int, bool]] = []  # (start_idx, end_idx, company_id, is_negated)
@@ -345,8 +346,7 @@ def strip_company_scope_keywords(text: Optional[str]) -> str:
         return ""
     cleaned = text
     # 1. Strip ALL_COMPANIES_KEYWORDS
-    for kw in ALL_COMPANIES_KEYWORDS:
-        cleaned = re.sub(rf"(?:\buntuk|\bdi)?\s*\b{re.escape(kw)}\b", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"(?:\buntuk\s+)?" + _ALL_COMPANIES_RE.pattern, "", cleaned, flags=re.IGNORECASE)
     # 2. Strip "+ headoffice" / "+ head office" / "+ ho" / "+ pusat"
     cleaned = re.sub(r"\+\s*(?:head\s*office|headoffice|ho|kantor\s*pusat|pusat)\b", "", cleaned, flags=re.IGNORECASE)
     # 3. Strip individual branch mentions (e.g. "di bandung", "cabang surabaya")

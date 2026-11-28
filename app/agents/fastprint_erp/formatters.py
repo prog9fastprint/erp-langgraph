@@ -71,6 +71,61 @@ def _company(data, fallback=None):
     return data.get("company_name") or COMPANY_NAME_MAP.get(cid) or ("Cabang " + str(cid) if cid else "Cabang")
 
 
+def format_stock_by_company(data):
+    """Render ERP stock quantities and report whether every company returned usable data."""
+    results = data["multi_company_results"]
+    denied = data["unauthorized_companies"]
+    codes = data["requested_stock_codes"]
+    rows = []
+    checked = 0
+    has_stock_record = False
+    for cid in dict.fromkeys([*data["company_ids"], *denied]):
+        result = results.get(cid)
+        company = _company(result or {}, cid)
+        if result is None:
+            message = "Akses ditolak" if cid in denied else "Gagal dicek"
+            rows.extend((company, code, None, message) for code in codes or [None])
+            continue
+
+        products = result.get("products", [result])
+        if not isinstance(products, list) or any(not isinstance(product, dict) for product in products):
+            rows.append((company, None, None, "Data stok tidak lengkap"))
+            continue
+        seen_codes = set()
+        complete = True
+        for product in products:
+            code = product.get("code")
+            if code:
+                seen_codes.add(code)
+            qty = _number(product.get("qty_on_hand"))
+            if qty is None or not code:
+                rows.append((company, code, None, "Data stok tidak lengkap"))
+                complete = False
+                continue
+            locations = []
+            for item in _list(product, "breakdown"):
+                label = " / ".join(
+                    item[key] for key in ("warehouse_name", "location_name") if isinstance(item.get(key), str)
+                )
+                if label and label not in locations:
+                    locations.append(label)
+            rows.append((company, code, format(qty, "f").removesuffix(".0"), ", ".join(locations)))
+            has_stock_record = True
+        missing = [code for code in codes if code not in seen_codes]
+        if missing or not products:
+            rows.extend((company, code, None, "Produk tidak ditemukan") for code in missing or [None])
+        checked += complete
+
+    total = len(set(data["company_ids"]) | set(denied))
+    heading = f"Stok fisik per cabang ({checked}/{total} berhasil dicek)"
+    if checked < total:
+        heading += " · Hasil parsial" if checked else " · Pengecekan gagal"
+    lines = [f"**{heading}**"]
+    _table(lines, ("Cabang", "SKU", "Stok fisik", "Lokasi atau status"), rows)
+    status = "ERROR" if checked < total else ("VALID" if has_stock_record else "EMPTY")
+    return "\n".join(lines), status
+
+
 def _summary(data):
     summary = dict(data)
     for key in ("summary", "confirmed_metrics"):

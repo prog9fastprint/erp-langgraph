@@ -353,6 +353,7 @@ def _build_agent_kwargs(request: Request, payload: ChatRequest, workflow_kwargs:
     context = {key: value for key, value in workflow_kwargs.items()
                if key not in {"user_query", "thread_id", "history", "auth_token", "user_id"}}
     context["attachments_trusted"] = service_key_verified
+    context["request_id"] = request.state.request_id
     if service_key_verified and workflow_kwargs.get("user_id"):
         context["user_id"] = workflow_kwargs["user_id"]
     if spec.agent_id == "fastprint_erp":

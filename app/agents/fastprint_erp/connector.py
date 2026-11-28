@@ -1,6 +1,8 @@
 """Request-scoped FastPrint ERP tool dispatch for the V2 agent."""
 
 import asyncio
+import json
+import logging
 import re
 
 from app.agents.fastprint_erp.branches import (
@@ -19,6 +21,23 @@ from app.agents.fastprint_erp.schemas import TOOL_DOMAIN_MAP
 from app.connectors.fastprint import FastPrintConnector
 from app.core.config import settings
 from app.core.context import clean_product_identifier, resolve_tool_record_count
+
+logger = logging.getLogger(__name__)
+
+_COMPANY_SCOPE_TERM = re.compile(r"\b(?:cabang|branch(?:es)?|compan(?:y|ies)|perusahaan|toko)\b", re.I)
+_BROAD_SCOPE_TERM = re.compile(r"\b(?:se(?:mua|luruh|tiap)|tiap|lintas|masing-masing|all|every)\b", re.I)
+_LOCATION_TERM = r"(?:gudang|lokasi|rak|warehouse|location)"
+_ALL_LOCATIONS = re.compile(
+    rf"\b(?:semua|seluruh|setiap|all|tanpa\s+filter)\s+{_LOCATION_TERM}\b", re.I
+)
+_LOCATION_ID = {
+    "warehouse_id": r"(?:warehouse_id|(?:id\s+)?gudang)",
+    "location_id": r"(?:location_id|(?:id\s+)?(?:lokasi|rak))",
+}
+
+
+def _location_mention(query: str, label: str):
+    return re.search(rf"\b({_LOCATION_TERM})\s+[\"']?{re.escape(label)}(?!\w)", query, re.I)
 
 HQ_COMPANIES = {1, 3}
 DOCUMENT_NUMBER = re.compile(r"\b(?:[A-Za-z0-9_-]+/)+\d{4}/\d+\b")
@@ -93,6 +112,8 @@ class FastPrintConnectorV2(FastPrintConnector):
         if not targets:
             return _denied()
         blocked = [cid for cid in requested if cid not in targets]
+        if tool_name == "get_stock_level":
+            blocked = company_ids([*(ctx.get("scope_denied") or []), *blocked])
 
         if tool_name not in TOOL_DOMAIN_MAP and tool_name != "search_knowledge_base":
             return {"error": "Tool FastPrint tidak tersedia."}
@@ -140,6 +161,38 @@ class FastPrintConnectorV2(FastPrintConnector):
             if raw_je_search and _GENERIC_UNPAID_SEARCH_RE.fullmatch(raw_je_search):
                 args.pop("search", None)
         named_branches, all_branches = resolve_all_branch_company_ids(query)
+        scope_phrase = str(args.pop("all_companies_phrase", "")).strip()
+        if (
+            tool_name == "get_stock_level" and not (ctx.get("branch_pinned") or named_branches)
+            and _COMPANY_SCOPE_TERM.search(scope_phrase) and _BROAD_SCOPE_TERM.search(scope_phrase)
+            and not _ALL_LOCATIONS.search(scope_phrase)
+            and re.search(rf"(?<!\w){re.escape(scope_phrase)}(?!\w)", query, re.I)
+        ):
+            if not allowed:
+                return {"error": "Daftar akses company belum tersedia. Sebutkan cabang yang ingin dicek."}
+            targets = allowed
+            all_branches = True
+
+        stock_lookup = tool_name == "get_stock_level" and bool(
+            any(args.get(key) for key in ("code", "codes", "sku", "search", "product_code", "product_id", "product_ids"))
+        )
+        stock_report = stock_lookup and (all_branches or len(targets) > 1 or bool(blocked))
+        if stock_lookup and query and (stock_report or _ALL_LOCATIONS.search(query)):
+            location = str(args.pop("location_name", "")).strip()
+            if (
+                location and not _ALL_LOCATIONS.search(query)
+                and _location_mention(query, location)
+            ):
+                args["location_name"] = location
+            for key, prefix in _LOCATION_ID.items():
+                value = args.pop(key, None)
+                if value and not _ALL_LOCATIONS.search(query) and re.search(
+                    rf"\b{prefix}(?:\s*[:=]\s*|\s+){re.escape(str(value))}\b", query, re.I
+                ):
+                    if len(targets) > 1:
+                        return {"error": "Sebutkan nama gudang atau lokasi untuk pengecekan lintas cabang."}
+                    args[key] = value
+
         auto_probe = len(targets) == 1 and targets[0] in HQ_COMPANIES and not (
             ctx.get("branch_pinned") or named_branches or all_branches
         )
@@ -164,11 +217,28 @@ class FastPrintConnectorV2(FastPrintConnector):
             try:
                 result = await self._execute_one(tool_name, scoped, token, cid, query)
             except DjangoPermissionError:
-                return _denied()
+                result = _denied()
             except DjangoCoreClientError as exc:
-                return _denied() if exc.status_code == 403 else {
-                    "error": "ERP tidak dapat mengambil data untuk cabang ini.", "status_code": exc.status_code,
-                }
+                details = exc.details
+                if stock_lookup and isinstance(details, str):
+                    try:
+                        details = json.loads(details)
+                    except ValueError:
+                        details = None
+                error = details.get("error") if isinstance(details, dict) else None
+                if stock_lookup and isinstance(error, dict) and error.get("code") == "PRODUCT_NOT_FOUND":
+                    result = {"mode": "batch", "products": []}
+                else:
+                    result = _denied() if exc.status_code == 403 else {
+                        "error": "ERP tidak dapat mengambil data untuk cabang ini.", "status_code": exc.status_code,
+                    }
+            if stock_report:
+                logger.info(
+                    "Stock lookup request_id=%s company_id=%s scope=%s denied=%s warehouse_id=%s location_id=%s outcome=%s",
+                    ctx.get("request_id"), cid, targets, blocked, scoped.get("warehouse_id"), scoped.get("location_id"),
+                    result.get("status_code") or ("error" if result.get("error") else "success")
+                    if isinstance(result, dict) else "invalid_response",
+                )
             if isinstance(result, list):
                 result = {"results": result}
             if not isinstance(result, dict):
@@ -183,7 +253,7 @@ class FastPrintConnectorV2(FastPrintConnector):
             }
 
         gl_code_probe = False
-        if len(targets) == 1:
+        if len(targets) == 1 and not stock_report:
             first = await run_one(targets[0])
             empty = not first.get("error") and resolve_tool_record_count(first) == 0
             account_probe = (
@@ -240,6 +310,10 @@ class FastPrintConnectorV2(FastPrintConnector):
             "company_id": next(iter(successes), targets[0]), "company_ids": targets, "is_multi_company": True,
             "multi_company_results": successes, "unauthorized_companies": unauthorized,
             "company_errors": {cid: row["error"] for cid, row in errors.items()},
+            **({
+                "stock_company_report": True,
+                "requested_stock_codes": [clean_product_identifier(code) for code in args.get("codes") or []],
+            } if stock_report else {}),
             **({"error": "Data ERP tidak tersedia untuk cabang yang diminta."} if not successes else {}),
         }
 
@@ -274,15 +348,26 @@ class FastPrintConnectorV2(FastPrintConnector):
         if name == "get_stock_level" and args.get("location_name") and not (args.get("location_id") or args.get("warehouse_id")):
             label = args["location_name"].strip()
             if label.casefold() not in LOCATION_STOP_WORDS:
-                for tool, collection, field in (
-                    ("get_locations", "locations", "location_id"), ("get_warehouses", "warehouses", "warehouse_id"),
-                ):
+                location = ("get_locations", "locations", "location_id")
+                warehouse = ("get_warehouses", "warehouses", "warehouse_id")
+                mention = _location_mention(query, label)
+                if mention:
+                    lookups = (warehouse,) if mention[1].casefold() in ("gudang", "warehouse") else (location,)
+                else:
+                    lookups = (location, warehouse)
+                for tool, collection, field in lookups:
                     candidates = (await fetch(tool, {"search": label})).get(collection, [])
+                    if mention:
+                        candidates = [candidate for candidate in candidates if label.casefold() in (
+                            str(candidate.get("name", "")).casefold(), str(candidate.get("full_name", "")).casefold()
+                        )]
+                        if len(candidates) != 1:
+                            break
                     if candidates and candidates[0].get("id") is not None:
                         args[field] = candidates[0]["id"]
                         break
-                else:
-                    return {"error": "Lokasi atau gudang yang diminta tidak ditemukan."}
+                if not (args.get("location_id") or args.get("warehouse_id")):
+                    return {"error": "Lokasi atau gudang yang diminta belum bisa dipastikan."}
 
         if name == "get_general_ledger" and not (args.get("account_id") or args.get("account_code")):
             async def ledger(params, user_token, company_id):

@@ -206,6 +206,10 @@ class JournalEntriesFilterSchema(BaseModel):
 class StockLevelFilterSchema(BaseModel):
     """Input filter schema for inventory.get_stock_level."""
     company_id: Optional[int] = Field(None, description="Company ID")
+    all_companies_phrase: Optional[str] = Field(
+        None, description="Kutip frasa persis dari pesan terbaru hanya jika pengguna meminta seluruh company "
+        "atau cabang. Kosongkan untuk semua gudang/lokasi, pilihan cabang tertentu, negasi, atau cakupan ambigu.",
+    )
     product_id: Optional[int] = Field(None, description="Product Variant ID")
     code: Optional[str] = Field(None, description="Product SKU code, barcode, or product variant name")
     codes: Optional[List[str]] = Field(None, description="Daftar kode SKU untuk pengecekan batch multi-produk")

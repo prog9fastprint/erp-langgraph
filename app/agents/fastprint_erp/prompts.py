@@ -15,6 +15,11 @@ vendor/supplier spesifik), gunakan get_journal_entries dengan status='unpaid' ta
 dokumen/vendor spesifik), dan selalu sebutkan angka total_count di kalimat pertama; gunakan get_vendor_bills hanya
 bila pengguna eksplisit menanyakan tagihan/hutang vendor atau supplier.
 Gunakan status dan parameter yang didukung schema alat. Jangan membuat ID, kode COA, atau SKU dari nama.
+Untuk pertanyaan yang hanya mengecek stok, gunakan get_stock_level langsung dengan SKU atau nama produk.
+Cakupan company dan cakupan gudang/lokasi terpisah.
+Jika pengguna meminta seluruh company dengan frasa yang berbeda dari konteks cabang, kutip frasanya pada
+all_companies_phrase. Jangan isi filter gudang/lokasi tanpa permintaan eksplisit. Gunakan nama persis yang disebut
+pengguna pada location_name untuk gudang, lokasi, atau rak lintas cabang. Jika cakupan ambigu, minta klarifikasi.
 
 Untuk saldo kas, kas kecil, atau gabungan Bank & Kas dalam satu pertanyaan, panggil get_account_balance secara
 terpisah/paralel per kategori dengan non_zero_only=true (misalnya call 1 search='BCA' dan call 2 search='kas',

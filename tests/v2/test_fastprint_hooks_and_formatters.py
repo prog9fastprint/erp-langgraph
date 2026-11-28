@@ -30,6 +30,22 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
         denied = await fastprint_branch_scope_pre_hook("Saldo di mainstore", {"authorized_company_ids": [3]}, {})
         self.assertEqual(denied.ui_metadata["verification_status"], "ERROR")
 
+    async def test_company_scope_is_independent_of_warehouse_scope(self):
+        ctx = {"company_id": 4, "authorized_company_ids": [3, 4, 5]}
+        for phrase in ("semua cabang", "semua company", "disemua company"):
+            scope = await fastprint_branch_scope_pre_hook(f"Cek stok SKU 2610128 {phrase}", ctx, {})
+            self.assertEqual(scope.session_context["company_ids"], [3, 4, 5])
+        for phrase, expected in (
+            ("di Head Office, semua gudang dan lokasi", [3]),
+            ("di Head Office dan Main Store", [3, 4]),
+            ("bukan semua company, hanya Head Office", [3]),
+            ("semua gudang", [4]),
+        ):
+            scope = await fastprint_branch_scope_pre_hook(f"Cek stok SKU 2610128 {phrase}", ctx, {})
+            self.assertEqual(scope.session_context["company_ids"], expected)
+        no_grants = await fastprint_branch_scope_pre_hook("Stok SKU 2610128 semua cabang", {"company_id": 4}, {})
+        self.assertEqual(no_grants.ui_metadata["verification_status"], "CLARIFICATION")
+
     async def test_pdf_inspection_and_followup(self):
         connector = Mock(execute_tool=AsyncMock(return_value={
             "mode": "inspect", "statement_meta": {"bank_code": "BCA", "saldo_akhir": 5000},
