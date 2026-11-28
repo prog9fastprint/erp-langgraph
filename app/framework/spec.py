@@ -28,6 +28,7 @@ class PreRunResult:
     session_context: dict[str, Any] = field(default_factory=dict)
     prompt_context: str = ""
     pinned_tools: tuple[str, ...] = ()
+    excluded_tools: tuple[str, ...] = ()
     ui_metadata: dict[str, Any] = field(default_factory=dict)
     short_circuit_answer: str | None = None
 

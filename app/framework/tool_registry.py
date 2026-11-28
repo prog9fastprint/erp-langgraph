@@ -44,9 +44,17 @@ class ScopedToolRetriever:
         )
 
     async def select(
-        self, query: str, roles: tuple[str, ...] | None = None, pinned: tuple[str, ...] = (),
+        self,
+        query: str,
+        roles: tuple[str, ...] | None = None,
+        pinned: tuple[str, ...] = (),
+        excluded: tuple[str, ...] = (),
     ) -> list[str]:
-        eligible = {name: tool for name, tool in self.tools.items() if self.eligible(tool, roles)}
+        blocked = set(excluded)
+        eligible = {
+            name: tool for name, tool in self.tools.items()
+            if name not in blocked and self.eligible(tool, roles)
+        }
         if len(eligible) <= self._spec.dynamic_tool_retrieval_threshold:
             return list(eligible)
 

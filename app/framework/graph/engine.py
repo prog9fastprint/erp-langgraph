@@ -47,6 +47,8 @@ def _scrub(value):
 
 def _merge_metadata(current: dict, update: dict) -> dict:
     merged = {**current, **update}
+    if current.get("verification_status") == "VALID" and update.get("verification_status") == "EMPTY":
+        merged["verification_status"] = "VALID"
     for name in ("entity_links", "suggested_followups"):
         if name in current and name in update:
             merged[name] = [*current[name], *(item for item in update[name] if item not in current[name])]
@@ -128,6 +130,7 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
         metadata: dict = {}
         prompt_context = []
         pinned = []
+        excluded = []
         messages = _window(state["messages"])
         previous_turn = []
         for message in reversed(messages[:-1]):
@@ -151,6 +154,7 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
             session.update(result.session_context)
             metadata = _merge_metadata(metadata, result.ui_metadata)
             pinned.extend(result.pinned_tools)
+            excluded.extend(result.excluded_tools)
             if result.prompt_context:
                 prompt_context.append(result.prompt_context)
             if result.short_circuit_answer:
@@ -160,7 +164,7 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
         session["prompt_context"] = "\n".join(prompt_context)
         return {
             **update, "session_context": session, "ui_metadata": metadata,
-            "selected_tools": await retriever.select(query, roles, tuple(pinned)),
+            "selected_tools": await retriever.select(query, roles, tuple(pinned), tuple(excluded)),
         }
 
     async def agent(state: CoreAgentState) -> dict:

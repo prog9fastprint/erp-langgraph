@@ -6,7 +6,7 @@ import json
 import os
 import re
 from statistics import median, quantiles
-from time import perf_counter
+from time import perf_counter, sleep
 from uuid import uuid4
 
 import httpx
@@ -112,10 +112,12 @@ def request_body(turn: AuditTurn, prefix: str, grants=None, roles=None) -> dict:
     return payload
 
 
-def replay(client, base_url, engine, headers, grants, roles):
+def replay(client, base_url, engine, headers, grants, roles, delay=0.0):
     prefix = f"audit-{engine}-{uuid4().hex}"
     rows = []
-    for turn in AUDIT_TURNS:
+    for index, turn in enumerate(AUDIT_TURNS):
+        if delay > 0 and index > 0:
+            sleep(delay)
         started = perf_counter()
         llm_calls = None
         try:
@@ -160,6 +162,7 @@ def main(argv=None):
     parser.add_argument("--authorized-company-ids", nargs="+", type=int)
     parser.add_argument("--role", action="append", dest="roles")
     parser.add_argument("--timeout", type=float, default=90.0)
+    parser.add_argument("--delay", type=float, default=0.0, help="Jeda detik antar turn untuk menghindari 429 RPM")
     args = parser.parse_args(argv)
     if args.dry_run:
         print(json.dumps([request_body(turn, "audit-dry", args.authorized_company_ids, args.roles)
@@ -180,7 +183,7 @@ def main(argv=None):
     with httpx.Client(timeout=args.timeout) as client:
         for engine, url in (("v1", args.v1_url), ("v2", args.v2_url)):
             if url:
-                summaries.append(replay(client, url, engine, headers, args.authorized_company_ids, args.roles))
+                summaries.append(replay(client, url, engine, headers, args.authorized_company_ids, args.roles, delay=args.delay))
     print(json.dumps(summaries, ensure_ascii=False, indent=2))
     v2 = next((report for report in summaries if report["engine"] == "v2"), None)
     if v2 and (v2["passed"] < 18 or v2["p50_ms"] > 10_000 or v2["p0_failures"] or v2["empty_answers"]):

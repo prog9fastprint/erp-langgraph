@@ -87,6 +87,23 @@ class FrameworkCoreTests(unittest.IsolatedAsyncioTestCase):
         second = self.model.ainvoke.await_args.args[0]
         self.assertEqual([msg.content for msg in second[1:]], ["Second user"])
 
+    async def test_excluded_tools_and_parallel_valid_beats_empty(self):
+        pre = AsyncMock(return_value=PreRunResult(excluded_tools=("lookup",)))
+        self.model.ainvoke.return_value = AIMessage(content="Only text")
+        await arun_agent(self.spec(pre_run_hooks=(pre,)), "Check")
+        self.assertEqual(self.factory.call_args.args[0], [])
+
+        self.model.ainvoke.side_effect = [
+            AIMessage(content="", tool_calls=[call("lookup", "a", value=1), call("lookup", "b", value=2)]),
+            AIMessage(content="Combined"),
+        ]
+        post = AsyncMock(side_effect=[
+            PostToolResult(ui_metadata={"verification_status": "VALID"}),
+            PostToolResult(ui_metadata={"verification_status": "EMPTY"}),
+        ])
+        result = await arun_agent(self.spec(post_tool_hooks=(post,)), "Both")
+        self.assertEqual(result["verification_status"], "VALID")
+
     def test_framework_does_not_import_fastprint(self):
         forbidden = ("app.agents", "app.core.branches", "app.services.django_client", "app.schemas.tools", "app.graph")
         root = Path(__file__).resolve().parents[2] / "app" / "framework"

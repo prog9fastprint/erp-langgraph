@@ -88,3 +88,36 @@ class FastPrintConnectorTests(unittest.IsolatedAsyncioTestCase):
         args = self.client.execute_tool.await_args.kwargs["params"]
         self.assertEqual(args["pdf_path"], "uploads/statement.pdf")
         self.assertFalse(args["consolidate_branches"])
+
+    async def test_kas_kecil_and_combined_bank_cash_fallback(self):
+        ctx = {"company_id": 4, "authorized_company_ids": [4], "user_token": "user"}
+        self.client.execute_tool.side_effect = [
+            {"accounts": []},
+            {"accounts": [{"account_code": "11200MS-A", "account_name": "KAS MS"}]},
+            {"accounts": []},
+            {"accounts": [{"account_code": "11217MS"}, {"account_code": "11200MS-A"}]},
+        ]
+        kas = await self.connector.execute_tool("get_account_balance", {"search": "kas kecil"}, ctx)
+        self.assertEqual(kas["accounts"][0]["account_code"], "11200MS-A")
+        self.assertEqual(self.client.execute_tool.await_args_list[1].kwargs["params"]["search"], "kas")
+        combined = await self.connector.execute_tool("get_account_balance", {"search": "Bank BCA dan kas kecil"}, ctx)
+        self.assertEqual(len(combined["accounts"]), 2)
+        broad = self.client.execute_tool.await_args_list[3].kwargs["params"]
+        self.assertNotIn("search", broad)
+        self.assertEqual(broad["account_type"], "Bank and Cash")
+
+    async def test_account_number_and_gl_code_cross_branch_probe(self):
+        ctx = {"company_id": 8, "authorized_company_ids": [3, 8], "user_token": "user", "query": "rekonsil 5120627653"}
+        self.client.execute_tool.side_effect = [
+            {"accounts": []},
+            {"accounts": [{"account_code": "11250HO", "account_name": "BANK BCA - LIM A TJUA(5120627653)"}]},
+        ]
+        bal = await self.connector.execute_tool("get_account_balance", {"search": "5120627653"}, ctx)
+        self.assertIn(3, bal["multi_company_results"])
+        self.client.execute_tool.side_effect = [
+            {"total_count": 0, "accounts": []},
+            {"total_count": 12, "accounts": [{"account_code": "11250HO"}]},
+        ]
+        gl = await self.connector.execute_tool("get_general_ledger", {"account_code": "11250HO"}, ctx)
+        self.assertEqual(gl["company_id"], 3)
+        self.assertEqual(gl["total_count"], 12)

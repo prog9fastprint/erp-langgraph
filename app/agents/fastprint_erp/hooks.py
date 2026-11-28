@@ -137,7 +137,7 @@ async def fastprint_attachment_pre_hook(query, user_context, session_context, *,
     if user_context.get("attachments_trusted") is False:
         if attachments and (not query or query.startswith("[Berkas Dilampirkan:")):
             return PreRunResult(short_circuit_answer="Unggah rekening koran melalui chat ERP untuk memeriksanya.")
-        return PreRunResult()
+        return PreRunResult(excluded_tools=("reconcile_bank_statement",))
     files = {}
     for item in (
         *(session_context.get("thread_attachments") or []),
@@ -156,9 +156,12 @@ async def fastprint_attachment_pre_hook(query, user_context, session_context, *,
         if inspect:
             return PreRunResult(short_circuit_answer="Anda tidak memiliki izin untuk memeriksa rekening koran.",
                                 ui_metadata={"verification_status": "ERROR"})
-        return PreRunResult()
+        return PreRunResult(excluded_tools=("reconcile_bank_statement",))
     if not inspect and not (pdfs and _PDF_INTENT.search(query)):
-        return PreRunResult(session_context=updates)
+        return PreRunResult(
+            session_context=updates,
+            excluded_tools=() if pdfs else ("reconcile_bank_statement",),
+        )
     attachment = (current or pdfs)[-1]
     tool_context = {**session_context.get("tool_context", {}), "bank_statement_attachment": attachment}
     updates["tool_context"] = tool_context

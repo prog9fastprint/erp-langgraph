@@ -846,6 +846,12 @@ def get_bound_chat_model(
             ("gemini", model)
             for model in _gemini_clients(gemini_target, temperature, enable_fallback)
         )
+    if selected == "gemini" and enable_fallback and settings.OPENAI_API_KEY:
+        candidates.append(("openai", get_chat_model(
+            provider="openai", model_name=None, temperature=temperature,
+            reasoning_effort=reasoning_effort or settings.V2_AGENT_REASONING_EFFORT,
+            enable_fallback=False,
+        )))
     if allow_openrouter and settings.OPENROUTER_API_KEY and (enable_fallback or selected == "openrouter"):
         candidates.append(("openrouter", get_chat_model(
             provider="openrouter", model_name=target if selected == "openrouter" else None,

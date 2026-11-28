@@ -121,3 +121,15 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertIn("Rp 9.000,00", sales)
         self.assertIn("Rp 3.000,00", sales)
+
+    async def test_attachment_hook_excludes_reconcile_without_pdf(self):
+        connector = Mock(execute_tool=AsyncMock())
+        no_pdf = await fastprint_attachment_pre_hook(
+            "tolong rekonsil bank bca LIM A TJUA 5120627653", {}, {"company_id": 3}, connector=connector,
+        )
+        self.assertEqual(no_pdf.excluded_tools, ("reconcile_bank_statement",))
+        with_pdf = await fastprint_attachment_pre_hook(
+            "cek saldo kas", {}, {"company_id": 3, "thread_attachments": [{"filename": "bca.pdf", "file_path": "u/bca.pdf"}]},
+            connector=connector,
+        )
+        self.assertEqual(with_pdf.excluded_tools, ())

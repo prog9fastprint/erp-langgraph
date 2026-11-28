@@ -180,7 +180,10 @@ class JournalEntriesFilterSchema(BaseModel):
     entry_number: Optional[str] = Field(None, description="Exact or partial journal entry number (e.g. 'JE/2026/001')")
     vendor_id: Optional[int] = Field(None, description="Filter by specific vendor ID")
     vendor_name: Optional[str] = Field(None, description="Filter by vendor or supplier name")
-    status: Optional[str] = Field(None, description="Status filter: 'draft', 'posted', 'cancel', etc.")
+    status: Optional[str] = Field(
+        None,
+        description="Status filter: 'draft', 'post', 'partial', 'paid', 'cancel', or 'unpaid' (unpaid customer invoices & vendor bills: draft/post/partial).",
+    )
     date_from: Optional[str] = Field(None, description="Filter entries on or after YYYY-MM-DD")
     date_to: Optional[str] = Field(None, description="Filter entries on or before YYYY-MM-DD")
     account_id: Optional[int] = Field(None, description="Filter entries containing items for this account ID")

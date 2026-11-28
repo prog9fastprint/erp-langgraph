@@ -24,6 +24,27 @@ _PRODUCT_TOOLS = {
     "get_product_mapping_status", "get_price_comparison",
 }
 _RELATIVE_PERIOD = re.compile(r"\b(?:bulan (?:lalu|kemarin|ini)|hari ini|kemarin|minggu ini)\b", re.I)
+_GENERIC_BANK_CASH_TERMS = {
+    "kas", "cash", "bank", "bca", "mandiri", "bri", "bni", "cimb", "danamon", "permata",
+    "kas kecil", "petty cash", "uang kas", "bank bca", "bank mandiri", "bank bri", "bank bni",
+    "bank and cash", "kas dan bank", "bank dan kas",
+}
+_CASH_ALIAS_RE = re.compile(r"\b(?:kas\s+kecil|petty\s+cash|uang\s+kas)\b", re.I)
+_COMBINED_BANK_CASH_RE = re.compile(r"\b(?:bca|mandiri|bri|bni|bank)\b.*\b(?:kas|cash)\b|\b(?:kas|cash)\b.*\b(?:bca|mandiri|bri|bni|bank)\b", re.I)
+_ACCOUNT_NUMBER_RE = re.compile(r"\b\d{6,}\b")
+
+
+def _is_specific_account_search(search: str, query: str) -> bool:
+    clean = " ".join(search.strip().casefold().split())
+    if not clean or clean in _GENERIC_BANK_CASH_TERMS:
+        return False
+    if _ACCOUNT_NUMBER_RE.search(clean):
+        return True
+    if re.search(r"\b(?:bca|mandiri|bri|bni)\b", clean, re.I) and len(clean.split()) > 1:
+        return True
+    if re.search(r"\b(?:bca|mandiri|bri|bni)\b", query or "", re.I) or _ACCOUNT_NUMBER_RE.search(query or ""):
+        return True
+    return False
 
 
 def company_ids(values) -> list[int]:
@@ -68,7 +89,12 @@ class FastPrintConnectorV2(FastPrintConnector):
         }}
         codes = [args.get("account_code"), *(args.get("account_codes") or [])]
         if any(code and not re.search(r"\d", str(code)) for code in codes):
-            return {"error": "Kode COA tidak valid. Cari nama akun untuk mendapatkan kode ERP yang sebenarnya."}
+            return {
+                "error": (
+                    "Kode COA tidak valid. Kosongkan account_code untuk resolusi otomatis "
+                    "atau cari lewat get_account_balance agar mendapat kode COA ERP sebenarnya."
+                ),
+            }
 
         if tool_name == "reconcile_bank_statement":
             attachment = ctx.get("bank_statement_attachment") or {}
@@ -137,18 +163,22 @@ class FastPrintConnectorV2(FastPrintConnector):
                 }},
             }
 
+        gl_code_probe = False
         if len(targets) == 1:
             first = await run_one(targets[0])
             empty = not first.get("error") and resolve_tool_record_count(first) == 0
             account_probe = (
                 tool_name == "get_account_balance" and not (named_branches or all_branches or ctx.get("branch_pinned"))
                 and not (args.get("account_code") or args.get("account_id"))
-                and bool(re.search(r"\b(?:bca|mandiri|bri|bni)\b", str(args.get("search") or ""), re.I))
-                and len(str(args.get("search") or "").split()) > 1
+                and _is_specific_account_search(str(args.get("search") or ""), query)
+            )
+            gl_code_probe = (
+                tool_name == "get_general_ledger" and not (named_branches or all_branches or ctx.get("branch_pinned"))
+                and bool(args.get("account_code") or args.get("account_id"))
             )
             if can_probe and tool_name in SALES_PROBE_TOOLS and empty:
                 targets = [cid for cid in allowed if cid not in HQ_COMPANIES]
-            elif account_probe and empty and (others := [cid for cid in allowed if cid != targets[0]]):
+            elif (account_probe or gl_code_probe) and empty and (others := [cid for cid in allowed if cid != targets[0]]):
                 targets = others
             else:
                 return {**first, "unauthorized_companies": blocked} if blocked else first
@@ -183,6 +213,10 @@ class FastPrintConnectorV2(FastPrintConnector):
         errors = {cid: row for cid, row in results.items() if row.get("error")}
         unauthorized = [*blocked, *(cid for cid, row in errors.items() if row.get("status_code") == 403)]
         successes = {cid: row for cid, row in results.items() if cid not in errors}
+        if gl_code_probe:
+            non_empty = [cid for cid, row in successes.items() if resolve_tool_record_count(row) > 0]
+            if len(non_empty) == 1:
+                return {**successes[non_empty[0]], "unauthorized_companies": unauthorized} if unauthorized else successes[non_empty[0]]
         return {
             "company_id": next(iter(successes), targets[0]), "company_ids": targets, "is_multi_company": True,
             "multi_company_results": successes, "unauthorized_companies": unauthorized,
@@ -265,4 +299,13 @@ class FastPrintConnectorV2(FastPrintConnector):
             explicit = [a for a in matches if a.get("account_name") and a["account_name"].casefold() in query.casefold()]
             if len(explicit) == 1:
                 args["account_id"] = explicit[0]["account_id"]
-        return await fetch(name, args)
+        result = await fetch(name, args)
+        if name == "get_account_balance" and isinstance(result, dict) and not result.get("accounts"):
+            raw_search = str(args.get("search") or "")
+            if _COMBINED_BANK_CASH_RE.search(raw_search):
+                broadened = {k: v for k, v in args.items() if k != "search"}
+                broadened["account_type"] = "Bank and Cash"
+                result = await fetch(name, broadened)
+            elif _CASH_ALIAS_RE.search(raw_search):
+                result = await fetch(name, {**args, "search": "kas"})
+        return result
