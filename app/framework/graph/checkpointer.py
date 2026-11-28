@@ -17,6 +17,7 @@ class CheckpointerFactory:
         self._resources = AsyncExitStack()
         self._lock = asyncio.Lock()
         self._active: dict[str, int] = {}
+        self._thread_locks: dict[str, asyncio.Lock] = {}
         self._recent: OrderedDict[str, None] = OrderedDict()
 
     async def startup(self) -> BaseCheckpointSaver:
@@ -41,13 +42,16 @@ class CheckpointerFactory:
         saver = await self.startup()
         async with self._lock:
             self._active[thread_id] = self._active.get(thread_id, 0) + 1
+            thread_lock = self._thread_locks.setdefault(thread_id, asyncio.Lock())
         try:
-            yield saver
+            async with thread_lock:
+                yield saver
         finally:
             async with self._lock:
                 self._active[thread_id] -= 1
                 if not self._active[thread_id]:
                     del self._active[thread_id]
+                    del self._thread_locks[thread_id]
                     if ephemeral:
                         await saver.adelete_thread(thread_id)
                     elif isinstance(saver, MemorySaver):
