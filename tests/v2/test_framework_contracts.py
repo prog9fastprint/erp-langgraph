@@ -1,0 +1,43 @@
+import unittest
+
+from langchain_core.messages import HumanMessage
+from langgraph.checkpoint.memory import MemorySaver
+
+from app.framework.graph.checkpointer import CheckpointerFactory
+from app.framework.graph.state import create_core_initial_state
+from app.framework.registry import AgentRegistry
+from app.framework.spec import AgentSpec
+
+
+class FrameworkContractsTests(unittest.IsolatedAsyncioTestCase):
+    def test_agent_registry(self):
+        registry = AgentRegistry()
+        spec = AgentSpec("example", "Help with example tasks")
+        registry.register(spec)
+        self.assertIs(registry.get("example"), spec)
+        self.assertEqual(registry.list_agents(), ("example",))
+        with self.assertRaises(ValueError):
+            registry.register(spec)
+        registry.clear()
+        with self.assertRaises(KeyError):
+            registry.get("example")
+
+    def test_state_owns_its_inputs(self):
+        session = {"company_ids": [1]}
+        state = create_core_initial_state("example", [HumanMessage("Hi")], session_context=session)
+        session["company_ids"].append(2)
+        self.assertEqual(state["session_context"], {"company_ids": [1]})
+        self.assertEqual(len(state), 8)
+
+    async def test_memory_saver_cleans_ephemeral_and_old_threads(self):
+        factory = CheckpointerFactory("unused", test_runtime=True, max_threads=1)
+        saver = await factory.startup()
+        self.assertIsInstance(saver, MemorySaver)
+        for name in ("old", "latest", "temporary"):
+            async with factory.thread(name, ephemeral=name == "temporary") as active:
+                self.assertIs(active, saver)
+                saver.storage[name][""]
+        self.assertEqual(set(saver.storage), {"latest"})
+        await factory.shutdown()
+        self.assertIsNot(await factory.startup(), saver)
+        await factory.shutdown()
