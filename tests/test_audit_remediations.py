@@ -211,12 +211,16 @@ class TestCriticalBugFixes(unittest.TestCase):
         from app.core.branches import COMPANY_NAME_MAP
         from app.graph.nodes.formatters import SINGLE_TOOL_FORMATTERS
         from app.schemas.tools import TOOL_DOMAIN_MAP
+        from app.services.tool_registry_service import CORE_TOOL_DEFINITIONS
 
         self.assertIn(1, COMPANY_NAME_MAP)
-        # All standard ERP tools have declarative fetch_* methods on DjangoCoreClient and formatter dispatchers
+        # All registered tools have declarative fetch_* methods on DjangoCoreClient.
         for t_name in TOOL_DOMAIN_MAP:
             method_name = f"fetch_{t_name[4:]}" if t_name.startswith("get_") else t_name
             self.assertTrue(hasattr(DjangoCoreClient, method_name), f"Missing DjangoCoreClient.{method_name}")
+
+        # Core ERP tools have dedicated formatters; external connector tools use the generic fallback.
+        for t_name in (tool["tool_name"] for tool in CORE_TOOL_DEFINITIONS):
             self.assertIn(t_name, SINGLE_TOOL_FORMATTERS, f"Missing formatter for {t_name}")
 
         # Verify zero cross-node imports from extractor.py inside router/tool_node/synthesizer/workflow

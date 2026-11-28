@@ -19,7 +19,7 @@ from scripts.eval_nlu_router import (
 class TestGoldenEvalDatasetAndRunner(unittest.IsolatedAsyncioTestCase):
     """Validate golden dataset completeness and repeatable offline/gate evaluation."""
 
-    def test_golden_dataset_schema_and_all_36_tools_coverage(self):
+    def test_golden_dataset_schema_and_all_core_tools_coverage(self):
         cases = load_golden_cases(DEFAULT_DATASET_PATH)
         self.assertGreaterEqual(len(cases), 80)
         self.assertLessEqual(len(cases), 120)
@@ -53,7 +53,7 @@ class TestGoldenEvalDatasetAndRunner(unittest.IsolatedAsyncioTestCase):
                 clear_count += 1
 
         all_core_tools = {t["tool_name"] for t in CORE_TOOL_DEFINITIONS}
-        self.assertEqual(covered_tools, all_core_tools, "Golden dataset must cover all 36 core ERP tools")
+        self.assertEqual(covered_tools, all_core_tools, "Golden dataset must cover every core ERP tool")
         self.assertGreaterEqual(guardrail_count, 10)
         self.assertGreaterEqual(clarify_count, 5)
         self.assertGreaterEqual(clear_count, 70)

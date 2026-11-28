@@ -84,6 +84,7 @@ def _build_state_for_case(case: Dict[str, Any]) -> Dict[str, Any]:
         company_id=int(case.get("company_id") or 1),
         messages=msgs,
         user_roles=case.get("user_roles") or [],
+        attachments=case.get("attachments") or [],
     )
     if case.get("prior_detected_tool"):
         state["prior_detected_tool"] = case["prior_detected_tool"]
