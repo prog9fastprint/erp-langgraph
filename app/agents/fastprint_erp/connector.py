@@ -4,7 +4,12 @@ import asyncio
 import re
 
 from app.connectors.fastprint import FastPrintConnector
-from app.core.branches import COMPANY_NAME_MAP, LOCATION_STOP_WORDS, resolve_all_branch_company_ids
+from app.core.branches import (
+    COMPANY_NAME_MAP,
+    LOCATION_STOP_WORDS,
+    resolve_all_branch_company_ids,
+    strip_company_scope_keywords,
+)
 from app.core.config import settings
 from app.core.context import clean_product_identifier, resolve_tool_record_count
 from app.graph.nodes.extractors.common import resolve_relative_dates
@@ -112,6 +117,9 @@ class FastPrintConnectorV2(FastPrintConnector):
         prior_filters = (ctx.get("prior_branch_filters") or {}).get(tool_name, {})
         if prior_filters:
             args.update(prior_filters)
+        if ctx.get("prior_branch_query") and isinstance(args.get("search"), str):
+            if not strip_company_scope_keywords(args["search"]):
+                args.pop("search", None)
         period_query = ctx.get("prior_branch_query") or query
         if _RELATIVE_PERIOD.search(period_query) or ctx.get("prior_branch_query"):
             start, end = resolve_relative_dates(period_query)

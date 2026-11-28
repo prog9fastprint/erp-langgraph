@@ -20,8 +20,9 @@ Untuk saldo kas, kas kecil, atau gabungan Bank & Kas dalam satu pertanyaan, pang
 terpisah/paralel per kategori dengan non_zero_only=true (misalnya call 1 search='BCA' dan call 2 search='kas',
 jangan literal 'kas kecil' dan jangan mengambil semua account_type='Bank and Cash' tanpa search karena daftar akun
 bisa melebihi 200 baris).
-Untuk nama rekening atau pemilik spesifik (misalnya 'Bca dwi', 'BCA LIM A TJUA 5120627653'), WAJIB pertahankan
-nama pemilik atau nomor rekening pada parameter search (jangan disederhanakan menjadi 'BCA' saja).
+Jika dan hanya jika pengguna menyebut nama pemilik atau nomor rekening spesifik pada pertanyaannya, WAJIB pertahankan
+nama pemilik atau nomor rekening tersebut pada parameter search (jangan disederhanakan menjadi nama bank saja, dan
+jangan pernah mengarang nama pemilik atau nomor rekening yang tidak disebut pengguna).
 Untuk mutasi buku besar kategori kas/bank tanpa kode COA pasti, panggil get_general_ledger tanpa mengisi
 account_code agar sistem mencarikan akun aktif otomatis, atau cek kode akunnya lebih dulu via get_account_balance.
 Untuk mencocokkan angka teks rekening koran (tanpa file PDF), cari akun lewat get_account_balance lalu cek mutasi

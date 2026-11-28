@@ -134,3 +134,16 @@ class FastPrintConnectorTests(unittest.IsolatedAsyncioTestCase):
         bal = await self.connector.execute_tool("get_account_balance", {"account_type": "Bank and Cash"}, ctx)
         self.assertEqual(len(bal["accounts"]), 2)
         self.assertTrue(self.client.execute_tool.await_args.kwargs["params"]["non_zero_only"])
+
+    async def test_branch_switch_strips_branch_name_from_search(self):
+        ctx = {
+            "company_id": 8, "authorized_company_ids": [8], "user_token": "user",
+            "prior_branch_query": "Mana saja invoice yang belum di bayar pada Oktober 2026 ??",
+            "prior_branch_filters": {"get_journal_entries": {"status": "unpaid", "date_from": "2026-10-01", "date_to": "2026-10-31"}},
+        }
+        self.client.execute_tool.return_value = {"total_count": 18, "entries": []}
+        await self.connector.execute_tool("get_journal_entries", {"search": "cabang jakarta"}, ctx)
+        params = self.client.execute_tool.await_args.kwargs["params"]
+        self.assertNotIn("search", params)
+        self.assertEqual(params["status"], "unpaid")
+        self.assertEqual(params["date_from"], "2026-10-01")

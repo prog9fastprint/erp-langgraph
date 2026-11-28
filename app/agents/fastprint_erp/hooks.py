@@ -97,11 +97,17 @@ async def fastprint_branch_scope_pre_hook(query, user_context, session_context):
     names = ", ".join(COMPANY_NAME_MAP.get(cid, f"Cabang {cid}") for cid in allowed)
     warnings = " Sebagian cabang yang diminta tidak dapat diakses." if len(allowed) < len(requested) else ""
     tool_context = {"branch_pinned": pinned}
+    branch_switch_note = ""
     if pinned and _BRANCH_SWITCH.fullmatch(query) and user_context.get("prior_tool_calls"):
         prior = {}
         for call in user_context["prior_tool_calls"]:
             prior.setdefault(call["name"], {k: v for k, v in call["args"].items() if k in _REUSE_FILTERS})
         tool_context.update(prior_branch_filters=prior, prior_branch_query=user_context.get("prior_user_query"))
+        if prior:
+            branch_switch_note = (
+                f" Ini permintaan ganti cabang dari pertanyaan sebelumnya; panggil ulang alat yang sama "
+                f"({', '.join(prior)}) dengan cakupan cabang baru tanpa memasukkan nama cabang ke parameter search."
+            )
     bank_comparison = re.search(r"\bmutasi\s+cr\b", query, re.I) and re.search(r"\bmutasi\s+db\b", query, re.I)
     return PreRunResult(
         session_context={
@@ -109,7 +115,7 @@ async def fastprint_branch_scope_pre_hook(query, user_context, session_context):
             "payload_company_id": user_context.get("company_id") or settings.DEFAULT_COMPANY_ID,
             "tool_context": tool_context,
         },
-        prompt_context=f"Tanggal saat ini (WIB): {get_current_erp_date().isoformat()}. Cabang aktif: {names}.{warnings}",
+        prompt_context=f"Tanggal saat ini (WIB): {get_current_erp_date().isoformat()}. Cabang aktif: {names}.{warnings}{branch_switch_note}",
         pinned_tools=("get_account_balance", "get_general_ledger") if bank_comparison else (),
         ui_metadata={"company_id": allowed[0], "company_ids": allowed},
     )
