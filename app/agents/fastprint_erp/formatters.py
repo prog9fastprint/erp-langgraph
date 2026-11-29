@@ -280,12 +280,11 @@ def format_pdf(data):
     return "\n".join(lines)
 
 
-def _aggregate_top_products(data, branches):
+def _top_products_meta(data, branches):
     sort_by = data.get("sort_by")
     channel_filter = data.get("channel_filter")
     period = data.get("period") if isinstance(data.get("period"), dict) else {}
     limit = data.get("limit")
-    merged = {}
     for branch in branches.values():
         if not isinstance(branch, dict):
             continue
@@ -295,6 +294,16 @@ def _aggregate_top_products(data, branches):
             period = branch["period"]
         if limit is None and isinstance(branch.get("_query_params"), dict):
             limit = branch["_query_params"].get("limit")
+    return "qty" if sort_by == "qty" else "revenue", channel_filter, period, limit
+
+
+def _aggregate_top_products(data, branches):
+    effective_sort, channel_filter, period, limit = _top_products_meta(data, branches)
+    wants_dist = bool(data.get("include_branch_breakdown"))
+    merged = {}
+    for cid, branch in branches.items():
+        if not isinstance(branch, dict):
+            continue
         for row in _list(branch, "products"):
             pid = row.get("product_id")
             key = ("id", int(pid)) if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else (
@@ -306,10 +315,19 @@ def _aggregate_top_products(data, branches):
                 "category": row.get("category"),
                 "total_qty": Decimal("0"),
                 "total_revenue": Decimal("0"),
+                "by_branch": [],
             })
-            bucket["total_qty"] += _number(row.get("total_qty")) or Decimal("0")
-            bucket["total_revenue"] += _number(row.get("total_revenue")) or Decimal("0")
-    effective_sort = "qty" if sort_by == "qty" else "revenue"
+            qty_val = _number(row.get("total_qty")) or Decimal("0")
+            rev_val = _number(row.get("total_revenue")) or Decimal("0")
+            bucket["total_qty"] += qty_val
+            bucket["total_revenue"] += rev_val
+            if wants_dist:
+                bucket["by_branch"].append({
+                    "company_id": branch.get("company_id", cid),
+                    "company_name": _company(branch, cid),
+                    "total_qty": qty_val,
+                    "total_revenue": rev_val,
+                })
     ranked = sorted(
         merged.values(),
         key=lambda item: (
@@ -319,21 +337,53 @@ def _aggregate_top_products(data, branches):
         reverse=True,
     )
     cap = limit if isinstance(limit, int) and limit > 0 else 10
-    return ranked[:cap], effective_sort, channel_filter, period
+    top = ranked[:cap]
+    if wants_dist:
+        for item in top:
+            item["by_branch"].sort(
+                key=lambda b: (b["total_qty"], b["total_revenue"]) if effective_sort == "qty" else (b["total_revenue"], b["total_qty"]),
+                reverse=True,
+            )
+    else:
+        for item in top:
+            item.pop("by_branch", None)
+    return top, effective_sort, channel_filter, period
+
+
+def _append_top_products_block(lines, products):
+    if not products:
+        lines.append("\nTidak ada penjualan produk pada periode dan cakupan ini.")
+        return
+    rows = [
+        (
+            row.get("rank") or idx,
+            row.get("code"),
+            row.get("name"),
+            row.get("category"),
+            _qty(row.get("total_qty")),
+            _value(row.get("total_revenue")),
+        )
+        for idx, row in enumerate(products, start=1)
+    ]
+    _table(lines, ("Peringkat", "SKU", "Produk", "Kategori", "Qty Terjual", "Omzet"), rows)
+    top_qty = sum((_number(row.get("total_qty")) or Decimal("0")) for row in products)
+    top_rev = sum((_number(row.get("total_revenue")) or Decimal("0")) for row in products)
+    lines.append(f"\nTotal Top {len(products)} produk: {_qty(top_qty)} unit · {_value(top_rev)}")
 
 
 def _format_top_selling_products(data, branches):
     targets = data.get("company_ids") or list(branches) or ([data["company_id"]] if data.get("company_id") else [])
     scope = _scope_title(targets) if targets else _company(data)
-    if branches:
+    per_branch = data.get("group_by") == "per_branch" and bool(branches)
+
+    if branches and not per_branch:
         products, sort_by, channel_filter, period = _aggregate_top_products(data, branches)
     else:
+        sort_by, channel_filter, period, _ = _top_products_meta(data, branches)
         products = _list(data, "products")
-        sort_by = "qty" if data.get("sort_by") == "qty" else "revenue"
-        channel_filter = data.get("channel_filter")
-        period = data.get("period") if isinstance(data.get("period"), dict) else {}
 
-    lines = [f"### Produk Terlaris ({_cell(scope)})"]
+    heading = "Produk Terlaris per Cabang" if per_branch else "Produk Terlaris"
+    lines = [f"### {heading} ({_cell(scope)})"]
     date_from = period.get("date_from") or data.get("date_from")
     date_to = period.get("date_to") or data.get("date_to")
     if date_from or date_to:
@@ -344,24 +394,32 @@ def _format_top_selling_products(data, branches):
         subtitle += f" · Channel {_cell(channel_filter)}"
     lines.append(subtitle)
 
-    if not products:
-        lines.append("\nTidak ada penjualan produk pada periode dan cakupan ini.")
+    if per_branch:
+        denied = set(data.get("unauthorized_companies") or ())
+        for cid in dict.fromkeys([*targets, *denied]):
+            branch = branches.get(cid)
+            lines.append(f"\n#### {_cell(_company(branch or {}, cid))}")
+            if branch is None:
+                lines.append("Akses ke cabang ini tidak tersedia." if cid in denied else "Data cabang gagal diambil.")
+            else:
+                _append_top_products_block(lines, _list(branch, "products"))
     else:
-        rows = [
+        _append_top_products_block(lines, products)
+        dist_rows = [
             (
-                row.get("rank") or idx,
                 row.get("code"),
                 row.get("name"),
-                row.get("category"),
-                _qty(row.get("total_qty")),
-                _value(row.get("total_revenue")),
+                _company(b_row, b_row.get("company_id")),
+                _qty(b_row.get("total_qty")),
+                _value(b_row.get("total_revenue")),
             )
-            for idx, row in enumerate(products, start=1)
+            for row in products
+            for b_row in (row.get("by_branch") or [])
+            if isinstance(b_row, dict)
         ]
-        _table(lines, ("Peringkat", "SKU", "Produk", "Kategori", "Qty Terjual", "Omzet"), rows)
-        top_qty = sum((_number(row.get("total_qty")) or Decimal("0")) for row in products)
-        top_rev = sum((_number(row.get("total_revenue")) or Decimal("0")) for row in products)
-        lines.append(f"\nTotal Top {len(products)} produk: {_qty(top_qty)} unit · {_value(top_rev)}")
+        if dist_rows:
+            lines.append("\n#### Distribusi per Cabang")
+            _table(lines, ("SKU", "Produk", "Cabang", "Qty Terjual", "Omzet"), dist_rows)
 
     if data.get("company_errors") or data.get("unauthorized_companies"):
         lines.append("\nData sebagian cabang tidak tersedia.")

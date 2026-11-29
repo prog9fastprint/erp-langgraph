@@ -87,6 +87,10 @@ COMPANY_NAME_MAP: Dict[int, str] = {
 ALL_COMPANIES_KEYWORDS = (
     "semua cabang",
     "seluruh cabang",
+    "masing-masing cabang",
+    "masing masing cabang",
+    "tiap cabang",
+    "setiap cabang",
     "semua perusahaan",
     "seluruh perusahaan",
     "semua toko",
@@ -102,9 +106,10 @@ ALL_COMPANIES_KEYWORDS = (
 
 _ALL_COMPANIES_RE = re.compile(
     r"\b(?:di\s*)?(?:" + "|".join(map(re.escape, ALL_COMPANIES_KEYWORDS))
-    + r"|(?:semua|seluruh|setiap)\s+compan(?:y|ies))\b",
+    + r"|(?:semua|seluruh|setiap|tiap|masing[- ]masing)\s+compan(?:y|ies))\b",
     re.IGNORECASE,
 )
+_PER_BRANCH_SCOPE_RE = re.compile(r"\bper\s+(?:cabang|compan(?:y|ies)|toko|branch)\b", re.IGNORECASE)
 
 LOCATION_STOP_WORDS = {
     "setiap", "semua", "seluruh", "tiap", "masing-masing", "all", "every", "each", "gudang", "rak",
@@ -265,6 +270,9 @@ def resolve_all_branch_company_ids(
         if cid not in seen:
             seen.add(cid)
             ordered_ids.append(cid)
+
+    if not ordered_ids and _PER_BRANCH_SCOPE_RE.search(cleaned):
+        return sorted(list(active_name_map.keys())), True
 
     return ordered_ids, False
 

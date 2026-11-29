@@ -209,3 +209,56 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(post.ui_metadata["verification_status"], "VALID")
         self.assertIn("Rp 1.661.422.140,00", post.deterministic_answer)
         self.assertEqual(len(post.ui_metadata["entity_links"]), 2)
+
+        for phrase in ("masing-masing cabang", "tiap cabang", "per cabang"):
+            scope = await fastprint_branch_scope_pre_hook(f"10 produk terlaris {phrase}", {
+                "company_id": 3, "authorized_company_ids": [3, 4, 8],
+            }, {})
+            self.assertEqual(scope.session_context["company_ids"], [3, 4, 8])
+
+        per_branch_report = format_report("get_top_selling_products", {
+            "is_multi_company": True,
+            "group_by": "per_branch",
+            "company_ids": [4, 8],
+            "unauthorized_companies": [5],
+            "multi_company_results": {
+                4: {"products": [{"rank": 1, "code": "2610128", "name": "HEAD L210", "category": "Head", "total_qty": 661, "total_revenue": 563716787}]},
+                8: {"products": [{"rank": 1, "code": "50014", "name": "MESIN", "category": "Mesin", "total_qty": 12, "total_revenue": 600000000}]},
+            },
+        })
+        self.assertIn("### Produk Terlaris per Cabang (Main Store, Jakarta)", per_branch_report)
+        self.assertIn("#### Main Store", per_branch_report)
+        self.assertIn("#### Jakarta", per_branch_report)
+        self.assertIn("#### Makassar\nAkses ke cabang ini tidak tersedia.", per_branch_report)
+
+        dist_report = format_report("get_top_selling_products", {
+            "is_multi_company": True,
+            "company_ids": [4, 8],
+            "products": [{
+                "rank": 1, "product_id": 11269, "code": "2610128", "name": "HEAD L210", "category": "Head",
+                "total_qty": 1321.0, "total_revenue": 1132768288.0,
+                "by_branch": [
+                    {"company_id": 8, "company_name": "Jakarta", "total_qty": 660.0, "total_revenue": 569051501.0},
+                    {"company_id": 4, "company_name": "Main Store", "total_qty": 661.0, "total_revenue": 563716787.0},
+                ],
+            }],
+        })
+        self.assertIn("#### Distribusi per Cabang", dist_report)
+        self.assertIn("| 2610128 | HEAD L210 | Jakarta | 660 | Rp 569.051.501,00 |", dist_report)
+
+        reranked = format_report("get_top_selling_products", {
+            "is_multi_company": True,
+            "company_ids": [4, 8],
+            "limit": 1,
+            "multi_company_results": {
+                4: {"products": [
+                    {"product_id": 1, "code": "ONLY-MS", "name": "Produk MS", "total_qty": 1, "total_revenue": 40000000},
+                    {"product_id": 2, "code": "SHARED-11", "name": "Produk Merata", "total_qty": 10, "total_revenue": 35000000},
+                ]},
+                8: {"products": [
+                    {"product_id": 2, "code": "SHARED-11", "name": "Produk Merata", "total_qty": 10, "total_revenue": 35000000},
+                ]},
+            },
+        })
+        self.assertIn("| 1 | SHARED-11 | Produk Merata | — | 20 | Rp 70.000.000,00 |", reranked)
+        self.assertNotIn("ONLY-MS", reranked)

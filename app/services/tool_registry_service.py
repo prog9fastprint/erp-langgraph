@@ -392,7 +392,7 @@ CORE_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "tool_name": "get_top_selling_products",
         "domain": "sales",
-        "description": "Laporan produk paling laris (Best Selling / Top Products), rangking volume penjualan produk terbanyak, dan nilai total omzet penjualan produk per cabang.",
+        "description": "Laporan produk paling laris (Best Selling / Top Products), rangking volume penjualan produk terbanyak dan nilai total omzet gabungan semua cabang, masing-masing cabang (group_by='per_branch'), atau global dengan rincian per cabang (include_branch_breakdown=true).",
         "schema_cls": TopSellingProductsFilterSchema,
         "keywords": ["terlaris", "top selling", "best seller", "omzet produk", "penjualan tertinggi", "penjualan terbanyak", "penjualan"],
         "sample_queries": [

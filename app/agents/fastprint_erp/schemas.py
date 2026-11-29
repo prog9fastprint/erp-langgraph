@@ -443,6 +443,14 @@ class TopSellingProductsFilterSchema(BaseModel):
     search: Optional[str] = Field(None, description="Pencarian bebas nama produk atau SKU")
     channel_name: Optional[str] = Field(None, description="Filter nama sales channel (e.g. 'WA', 'Shopee')")
     sort_by: Optional[Literal["revenue", "qty"]] = Field(None, description="Urutkan peringkat berdasarkan 'revenue' atau 'qty'")
+    group_by: Optional[Literal["combined", "per_branch"]] = Field(
+        None,
+        description="Gunakan 'combined' (default) untuk gabungan seluruh cabang, atau 'per_branch' untuk top produk masing-masing cabang",
+    )
+    include_branch_breakdown: bool = Field(
+        False,
+        description="Set true bila diminta rincian distribusi qty dan omzet per cabang untuk tiap produk terlaris",
+    )
 
     @field_validator("date_from")
     @classmethod

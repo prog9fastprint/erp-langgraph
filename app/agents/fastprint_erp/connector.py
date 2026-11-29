@@ -63,6 +63,30 @@ _GENERIC_UNPAID_SEARCH_RE = re.compile(
     r"^(?:faktur|tagihan|bill|unpaid|belum\s+(?:di\s*bayar|lunas)|(?:invoice|faktur|tagihan)\s+(?:yang\s+)?belum\s+(?:di\s*bayar|lunas))$",
     re.I,
 )
+_PER_BRANCH_TOP_RE = re.compile(
+    r"\b(?:masing[- ]masing|tiap|setiap)\s+(?:cabang|compan(?:y|ies)|toko|branch)\b|\bper\s+(?:cabang|compan(?:y|ies)|toko|branch)\b",
+    re.I,
+)
+_BRANCH_DIST_TOP_RE = re.compile(
+    r"\b(?:rincian|distribusi|breakdown|sebaran|kontribusi|detail)\b.*\b(?:per\s+cabang|tiap\s+cabang|masing[- ]masing\s+cabang|cabang)\b"
+    r"|\b(?:beserta|dengan)\b.*\b(?:per\s+cabang|distribusi\s+cabang|rincian\s+cabang)\b",
+    re.I,
+)
+
+
+def _resolve_top_products_mode(query: str, args: dict) -> tuple[bool, bool]:
+    raw_group_by = args.pop("group_by", None)
+    wants_dist = bool(args.get("include_branch_breakdown")) or bool(query and _BRANCH_DIST_TOP_RE.search(query))
+    if raw_group_by == "per_branch":
+        args.pop("include_branch_breakdown", None)
+        return True, False
+    per_branch = raw_group_by is None and not wants_dist and bool(query and _PER_BRANCH_TOP_RE.search(query))
+    if per_branch:
+        args.pop("include_branch_breakdown", None)
+        return True, False
+    if wants_dist:
+        args["include_branch_breakdown"] = True
+    return False, wants_dist
 
 
 def _is_specific_account_search(search: str, query: str) -> bool:
@@ -259,6 +283,11 @@ class FastPrintConnectorV2(FastPrintConnector):
                 }},
             }
 
+        per_branch = False
+        wants_dist = False
+        if tool_name == "get_top_selling_products":
+            per_branch, wants_dist = _resolve_top_products_mode(query, args)
+
         gl_code_probe = False
         if len(targets) == 1 and not stock_report:
             first = await run_one(targets[0])
@@ -282,13 +311,19 @@ class FastPrintConnectorV2(FastPrintConnector):
         native = marketplace or tool_name in NATIVE_MULTI_TOOLS or (
             tool_name == "get_bank_reconciliation_summary" and args.get("consolidate_branches")
         )
-        if native and len(targets) > 1:
+        if native and len(targets) > 1 and not per_branch:
             result = await run_one(targets[0], targets)
             if result.get("status_code") != 403:
                 return {
                     **result, "company_ids": targets, "is_multi_company": True,
                     "multi_company_results": {}, "unauthorized_companies": blocked,
                 }
+
+        top_requested_limit = None
+        if tool_name == "get_top_selling_products" and not per_branch:
+            top_requested_limit = args.get("limit", 10)
+            args["limit"] = 100
+            args.pop("include_branch_breakdown", None)
 
         semaphore = asyncio.Semaphore(max(1, settings.ERP_MULTI_COMPANY_CONCURRENCY))
 
@@ -313,10 +348,17 @@ class FastPrintConnectorV2(FastPrintConnector):
             non_empty = [cid for cid, row in successes.items() if resolve_tool_record_count(row) > 0]
             if len(non_empty) == 1:
                 return {**successes[non_empty[0]], "unauthorized_companies": unauthorized} if unauthorized else successes[non_empty[0]]
+        extra_top = {}
+        if tool_name == "get_top_selling_products":
+            if per_branch:
+                extra_top = {"group_by": "per_branch"}
+            else:
+                extra_top = {"limit": top_requested_limit, **({"include_branch_breakdown": True} if wants_dist else {})}
         return {
             "company_id": next(iter(successes), targets[0]), "company_ids": targets, "is_multi_company": True,
             "multi_company_results": successes, "unauthorized_companies": unauthorized,
             "company_errors": {cid: row["error"] for cid, row in errors.items()},
+            **extra_top,
             **({
                 "stock_company_report": True,
                 "requested_stock_codes": [clean_product_identifier(code) for code in args.get("codes") or []],

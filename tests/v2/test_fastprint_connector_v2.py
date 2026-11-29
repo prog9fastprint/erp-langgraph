@@ -246,3 +246,35 @@ class FastPrintConnectorTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertEqual(list(fallback["multi_company_results"]), [4])
         self.assertEqual(fallback["unauthorized_companies"], [5])
+        self.assertEqual(fallback["limit"], 10)
+        fallback_calls = [call.kwargs for call in self.client.execute_tool.await_args_list]
+        self.assertEqual([c["params"]["limit"] for c in fallback_calls[1:]], [100, 100])
+
+        self.client.execute_tool.reset_mock()
+        self.client.execute_tool.side_effect = None
+        self.client.execute_tool.return_value = {"company_ids": [4, 8], "total_products": 1, "products": []}
+        await self.connector.execute_tool("get_top_selling_products", {"limit": 10}, {
+            "company_id": 4,
+            "company_ids": [4, 8],
+            "authorized_company_ids": [4, 8],
+            "query": "10 produk terlaris semua cabang beserta rincian distribusi per cabang",
+            "user_token": "user",
+        })
+        self.assertTrue(self.client.execute_tool.await_args.kwargs["params"]["include_branch_breakdown"])
+
+        self.client.execute_tool.reset_mock()
+        self.client.execute_tool.side_effect = [
+            {"total_products": 1, "products": [{"code": "A", "total_qty": 10, "total_revenue": 100}]},
+            {"total_products": 1, "products": [{"code": "B", "total_qty": 20, "total_revenue": 200}]},
+        ]
+        per_branch = await self.connector.execute_tool("get_top_selling_products", {"limit": 10}, {
+            "company_id": 4,
+            "company_ids": [4, 8],
+            "authorized_company_ids": [4, 8],
+            "query": "10 produk terlaris di masing-masing cabang",
+            "user_token": "user",
+        })
+        self.assertEqual(per_branch["group_by"], "per_branch")
+        self.assertEqual(set(per_branch["multi_company_results"]), {4, 8})
+        pb_calls = [call.kwargs for call in self.client.execute_tool.await_args_list]
+        self.assertTrue(all("company_ids" not in c["params"] and c["params"]["limit"] == 10 for c in pb_calls))
