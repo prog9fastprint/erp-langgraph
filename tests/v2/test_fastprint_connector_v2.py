@@ -204,3 +204,45 @@ class FastPrintConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("search", params)
         self.assertEqual(params["status"], "unpaid")
         self.assertEqual(params["date_from"], "2026-10-01")
+
+    async def test_top_selling_products_uses_native_multi_company_and_scope_name(self):
+        ctx = {
+            "company_id": 3,
+            "company_ids": [3, 4, 5, 8],
+            "authorized_company_ids": [3, 4, 5, 8],
+            "query": "berikan 10 produk terlaris di semua cabang",
+            "user_token": "user",
+        }
+        self.client.execute_tool.return_value = {
+            "company_id": 3,
+            "company_ids": [3, 4, 5, 8],
+            "company_name": "Head Office",
+            "total_products": 1,
+            "products": [{"rank": 1, "product_id": 11269, "code": "2610128", "name": "HEAD L210", "total_qty": 1881.0, "total_revenue": 1661422140.0}],
+        }
+        result = await self.connector.execute_tool("get_top_selling_products", {"limit": 10}, ctx)
+        self.client.execute_tool.assert_awaited_once()
+        call_kwargs = self.client.execute_tool.await_args.kwargs
+        self.assertEqual(call_kwargs["params"]["company_ids"], [3, 4, 5, 8])
+        self.assertTrue(result["is_multi_company"])
+        self.assertEqual(result["multi_company_results"], {})
+        self.assertEqual(result["company_name"], "Semua Cabang")
+
+        self.client.execute_tool.reset_mock()
+        self.client.execute_tool.return_value = {"company_ids": [4, 5], "total_count": 2, "orders": []}
+        orders = await self.connector.execute_tool("get_sales_orders", {}, {
+            "company_id": 4, "company_ids": [4, 5], "authorized_company_ids": [4, 5], "user_token": "user",
+        })
+        self.assertEqual(orders["company_name"], "Main Store, Makassar")
+
+        self.client.execute_tool.reset_mock()
+        self.client.execute_tool.side_effect = [
+            DjangoPermissionError(),
+            {"total_products": 1, "products": [{"product_id": 11269, "code": "2610128", "total_qty": 661, "total_revenue": 563716787}]},
+            DjangoPermissionError(),
+        ]
+        fallback = await self.connector.execute_tool("get_top_selling_products", {"limit": 10}, {
+            "company_id": 4, "company_ids": [4, 5], "authorized_company_ids": [4, 5], "user_token": "user",
+        })
+        self.assertEqual(list(fallback["multi_company_results"]), [4])
+        self.assertEqual(fallback["unauthorized_companies"], [5])

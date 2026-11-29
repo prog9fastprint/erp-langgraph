@@ -35,6 +35,10 @@ def _positive_int(val: Any) -> Optional[int]:
     return parsed if parsed > 0 else None
 
 
+def _row_company_id(row: Mapping[str, Any], fallback: Optional[int]) -> Optional[int]:
+    return _positive_int(row.get("company_id")) or fallback
+
+
 def _clean_label(val: Any) -> Optional[str]:
     """Normalize a visible entity label, rejecting placeholder strings."""
     if val is None or isinstance(val, bool):
@@ -422,7 +426,7 @@ def _links_get_stock_level(data: Dict[str, Any], company_id: Optional[int]) -> L
                 _extract_product_link(
                     row,
                     allow_plain_id=(key == "products"),
-                    company_id=company_id,
+                    company_id=_row_company_id(row, company_id),
                 ),
             )
             wid = _positive_int(row.get("warehouse_id"))
@@ -554,7 +558,7 @@ def _links_product_list(data: Dict[str, Any], company_id: Optional[int]) -> List
                 _extract_product_link(
                     row,
                     allow_plain_id=(key == "products"),
-                    company_id=company_id,
+                    company_id=_row_company_id(row, company_id),
                 ),
             )
     return links
@@ -788,6 +792,7 @@ def _links_get_sales_orders(data: Dict[str, Any], company_id: Optional[int]) -> 
     for row in rows:
         if not isinstance(row, Mapping):
             continue
+        row_cid = _row_company_id(row, company_id)
         oid = _positive_int(row.get("id"))
         if oid is not None:
             _append_valid(
@@ -798,7 +803,7 @@ def _links_get_sales_orders(data: Dict[str, Any], company_id: Optional[int]) -> 
                     oid,
                     f"/sales/order/quotation/form/{oid}/",
                     field="so_number",
-                    company_id=company_id,
+                    company_id=row_cid,
                 ),
             )
         cust = row.get("customer")
@@ -813,7 +818,7 @@ def _links_get_sales_orders(data: Dict[str, Any], company_id: Optional[int]) -> 
                     cid,
                     f"/contact/contact/{cid}/update/",
                     field="customer_name",
-                    company_id=company_id,
+                    company_id=row_cid,
                 ),
             )
     return links
@@ -902,6 +907,7 @@ def _links_marketplace_orders(data: Dict[str, Any], company_id: Optional[int]) -
     for row in rows:
         if not isinstance(row, Mapping):
             continue
+        row_cid = _row_company_id(row, company_id)
         qid = _positive_int(row.get("quotation_id"))
         if qid is not None:
             _append_valid(
@@ -912,7 +918,7 @@ def _links_marketplace_orders(data: Dict[str, Any], company_id: Optional[int]) -
                     qid,
                     f"/sales/order/quotation/form/{qid}/",
                     field="so_number",
-                    company_id=company_id,
+                    company_id=row_cid,
                 ),
             )
         aid = _positive_int(row.get("account_id"))
@@ -925,7 +931,7 @@ def _links_marketplace_orders(data: Dict[str, Any], company_id: Optional[int]) -
                     aid,
                     f"/marketplace/account/{aid}/edit/",
                     field="account_name",
-                    company_id=company_id,
+                    company_id=row_cid,
                 ),
             )
     return links
@@ -936,6 +942,7 @@ def _links_get_deduction_and_settlement_summary(data: Dict[str, Any], company_id
     for st in data.get("by_store") or []:
         if not isinstance(st, Mapping):
             continue
+        st_cid = _row_company_id(st, company_id)
         aid = _positive_int(st.get("account_id"))
         if aid is not None:
             _append_valid(
@@ -946,12 +953,13 @@ def _links_get_deduction_and_settlement_summary(data: Dict[str, Any], company_id
                     aid,
                     f"/marketplace/account/{aid}/edit/",
                     field="account_name",
-                    company_id=company_id,
+                    company_id=st_cid,
                 ),
             )
     for row in data.get("orders") or []:
         if not isinstance(row, Mapping):
             continue
+        row_cid = _row_company_id(row, company_id)
         qid = _positive_int(row.get("quotation_id"))
         if qid is not None:
             _append_valid(
@@ -962,7 +970,7 @@ def _links_get_deduction_and_settlement_summary(data: Dict[str, Any], company_id
                     qid,
                     f"/sales/order/quotation/form/{qid}/",
                     field="so_number",
-                    company_id=company_id,
+                    company_id=row_cid,
                 ),
             )
         jid = _positive_int(row.get("journal_entry_id"))
@@ -974,7 +982,7 @@ def _links_get_deduction_and_settlement_summary(data: Dict[str, Any], company_id
                     row.get("journal_number"),
                     row.get("type_vendor_bill"),
                     field="journal_number",
-                    company_id=company_id,
+                    company_id=row_cid,
                 ),
             )
         aid = _positive_int(row.get("account_id"))
@@ -987,7 +995,7 @@ def _links_get_deduction_and_settlement_summary(data: Dict[str, Any], company_id
                     aid,
                     f"/marketplace/account/{aid}/edit/",
                     field="account_name",
-                    company_id=company_id,
+                    company_id=row_cid,
                 ),
             )
     return links
@@ -1009,7 +1017,7 @@ def _links_marketplace_accounts(data: Dict[str, Any], company_id: Optional[int])
                         aid,
                         f"/marketplace/account/{aid}/edit/",
                         field="account_name",
-                        company_id=company_id,
+                        company_id=_row_company_id(acc, company_id),
                     ),
                 )
     return links
@@ -1021,7 +1029,8 @@ def _links_marketplace_mapping_items(data: Dict[str, Any], company_id: Optional[
         for row in data.get(key) or []:
             if not isinstance(row, Mapping):
                 continue
-            _append_valid(links, _extract_product_link(row, allow_plain_id=False, company_id=company_id))
+            row_cid = _row_company_id(row, company_id)
+            _append_valid(links, _extract_product_link(row, allow_plain_id=False, company_id=row_cid))
             aid = _positive_int(row.get("account_id"))
             if aid is not None:
                 _append_valid(
@@ -1032,7 +1041,7 @@ def _links_marketplace_mapping_items(data: Dict[str, Any], company_id: Optional[
                         aid,
                         f"/marketplace/account/{aid}/edit/",
                         field="account_name",
-                        company_id=company_id,
+                        company_id=row_cid,
                     ),
                 )
             mid = _positive_int(row.get("mapping_id"))
@@ -1047,7 +1056,7 @@ def _links_marketplace_mapping_items(data: Dict[str, Any], company_id: Optional[
                         mid,
                         f"/marketplace/mapping/{mid}/edit/",
                         field="mp_sku",
-                        company_id=company_id,
+                        company_id=row_cid,
                     ),
                 )
     return links
@@ -1059,7 +1068,8 @@ def _links_get_sync_execution_logs(data: Dict[str, Any], company_id: Optional[in
         for row in data.get(key) or []:
             if not isinstance(row, Mapping):
                 continue
-            _append_valid(links, _extract_product_link(row, allow_plain_id=False, company_id=company_id))
+            row_cid = _row_company_id(row, company_id)
+            _append_valid(links, _extract_product_link(row, allow_plain_id=False, company_id=row_cid))
             aid = _positive_int(row.get("account_id"))
             if aid is not None:
                 _append_valid(
@@ -1070,7 +1080,7 @@ def _links_get_sync_execution_logs(data: Dict[str, Any], company_id: Optional[in
                         aid,
                         f"/marketplace/account/{aid}/edit/",
                         field="account_name",
-                        company_id=company_id,
+                        company_id=row_cid,
                     ),
                 )
     return links
@@ -1081,7 +1091,7 @@ def _links_get_competitor_insights(data: Dict[str, Any], company_id: Optional[in
     for row in data.get("competitors") or []:
         if not isinstance(row, Mapping):
             continue
-        _append_valid(links, _extract_product_link(row, allow_plain_id=False, company_id=company_id))
+        _append_valid(links, _extract_product_link(row, allow_plain_id=False, company_id=_row_company_id(row, company_id)))
     return links
 
 

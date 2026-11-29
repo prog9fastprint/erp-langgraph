@@ -52,6 +52,20 @@ def _value(value, key="amount") -> str:
     return "Rp " + f"{number:,.2f}".translate(str.maketrans(",.", ".,"))
 
 
+def _qty(value) -> str:
+    number = _number(value)
+    if number is None:
+        return "—"
+    normalized = number.normalize()
+    if normalized == normalized.to_integral_value():
+        return f"{int(normalized):,}".replace(",", ".")
+    return f"{normalized:,.2f}".rstrip("0").rstrip(".").translate(str.maketrans(",.", ".,"))
+
+
+def _scope_title(targets) -> str:
+    return "Semua Cabang" if len(targets) > 3 else ", ".join(_company({}, cid) for cid in targets)
+
+
 def _cell(value) -> str:
     return "—" if value is None or value == "" else str(value).replace("|", "\\|").replace("\n", " ")
 
@@ -200,7 +214,7 @@ def _report(name, data, title=None):
 def _multi_report(name, data, branches):
     label, metrics = REPORTS[name]
     targets = data.get("company_ids") or list(branches)
-    scope = "Semua Cabang" if len(targets) > 3 else ", ".join(_company({}, cid) for cid in targets)
+    scope = _scope_title(targets)
     lines = [f"### {label} ({scope})"]
     for key in ("as_of_date", "date_from", "date_to"):
         matches = {row.get(key) for row in branches.values() if row.get(key)}
@@ -266,6 +280,94 @@ def format_pdf(data):
     return "\n".join(lines)
 
 
+def _aggregate_top_products(data, branches):
+    sort_by = data.get("sort_by")
+    channel_filter = data.get("channel_filter")
+    period = data.get("period") if isinstance(data.get("period"), dict) else {}
+    limit = data.get("limit")
+    merged = {}
+    for branch in branches.values():
+        if not isinstance(branch, dict):
+            continue
+        sort_by = sort_by or branch.get("sort_by")
+        channel_filter = channel_filter or branch.get("channel_filter")
+        if not period and isinstance(branch.get("period"), dict):
+            period = branch["period"]
+        if limit is None and isinstance(branch.get("_query_params"), dict):
+            limit = branch["_query_params"].get("limit")
+        for row in _list(branch, "products"):
+            pid = row.get("product_id")
+            key = ("id", int(pid)) if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else (
+                "sku", str(row.get("code") or ""), str(row.get("name") or ""),
+            )
+            bucket = merged.setdefault(key, {
+                "code": row.get("code"),
+                "name": row.get("name"),
+                "category": row.get("category"),
+                "total_qty": Decimal("0"),
+                "total_revenue": Decimal("0"),
+            })
+            bucket["total_qty"] += _number(row.get("total_qty")) or Decimal("0")
+            bucket["total_revenue"] += _number(row.get("total_revenue")) or Decimal("0")
+    effective_sort = "qty" if sort_by == "qty" else "revenue"
+    ranked = sorted(
+        merged.values(),
+        key=lambda item: (
+            item["total_qty"] if effective_sort == "qty" else item["total_revenue"],
+            item["total_revenue"] if effective_sort == "qty" else item["total_qty"],
+        ),
+        reverse=True,
+    )
+    cap = limit if isinstance(limit, int) and limit > 0 else 10
+    return ranked[:cap], effective_sort, channel_filter, period
+
+
+def _format_top_selling_products(data, branches):
+    targets = data.get("company_ids") or list(branches) or ([data["company_id"]] if data.get("company_id") else [])
+    scope = _scope_title(targets) if targets else _company(data)
+    if branches:
+        products, sort_by, channel_filter, period = _aggregate_top_products(data, branches)
+    else:
+        products = _list(data, "products")
+        sort_by = "qty" if data.get("sort_by") == "qty" else "revenue"
+        channel_filter = data.get("channel_filter")
+        period = data.get("period") if isinstance(data.get("period"), dict) else {}
+
+    lines = [f"### Produk Terlaris ({_cell(scope)})"]
+    date_from = period.get("date_from") or data.get("date_from")
+    date_to = period.get("date_to") or data.get("date_to")
+    if date_from or date_to:
+        lines.append(f"Periode {_cell(date_from)} s/d {_cell(date_to)}")
+    basis = "kuantitas terjual" if sort_by == "qty" else "omzet"
+    subtitle = f"Urutan berdasarkan {basis}"
+    if channel_filter:
+        subtitle += f" · Channel {_cell(channel_filter)}"
+    lines.append(subtitle)
+
+    if not products:
+        lines.append("\nTidak ada penjualan produk pada periode dan cakupan ini.")
+    else:
+        rows = [
+            (
+                row.get("rank") or idx,
+                row.get("code"),
+                row.get("name"),
+                row.get("category"),
+                _qty(row.get("total_qty")),
+                _value(row.get("total_revenue")),
+            )
+            for idx, row in enumerate(products, start=1)
+        ]
+        _table(lines, ("Peringkat", "SKU", "Produk", "Kategori", "Qty Terjual", "Omzet"), rows)
+        top_qty = sum((_number(row.get("total_qty")) or Decimal("0")) for row in products)
+        top_rev = sum((_number(row.get("total_revenue")) or Decimal("0")) for row in products)
+        lines.append(f"\nTotal Top {len(products)} produk: {_qty(top_qty)} unit · {_value(top_rev)}")
+
+    if data.get("company_errors") or data.get("unauthorized_companies"):
+        lines.append("\nData sebagian cabang tidak tersedia.")
+    return "\n".join(lines)
+
+
 def format_report(tool, data) -> str | None:
     branches = data.get("multi_company_results") or {}
     if tool == "reconcile_bank_statement":
@@ -274,6 +376,8 @@ def format_report(tool, data) -> str | None:
                 f"#### {_company(result, cid)}\n{format_pdf(result)}" for cid, result in branches.items()
             )
         return format_pdf(data)
+    if tool == "get_top_selling_products" and data.get("is_multi_company"):
+        return _format_top_selling_products(data, branches)
     if tool not in CRITICAL and not (tool in REPORTS and data.get("is_multi_company")):
         return None
     if branches:
@@ -282,6 +386,6 @@ def format_report(tool, data) -> str | None:
         return _multi_report(tool, data, branches)
     if data.get("is_multi_company"):
         targets = data.get("company_ids") or []
-        scope = "Semua Cabang" if len(targets) > 3 else ", ".join(_company({}, cid) for cid in targets)
+        scope = _scope_title(targets)
         return _report(tool, data, scope)
     return _report(tool, data)

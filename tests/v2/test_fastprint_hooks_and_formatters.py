@@ -149,3 +149,63 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
             connector=connector,
         )
         self.assertEqual(with_pdf.excluded_tools, ())
+
+    async def test_top_selling_products_multi_company_formatter_and_fallback(self):
+        native_payload = {
+            "is_multi_company": True,
+            "company_ids": [3, 4, 5, 8],
+            "sort_by": "revenue",
+            "period": {"date_from": "2026-01-01", "date_to": "2026-11-29"},
+            "total_products": 2,
+            "products": [
+                {"rank": 1, "product_id": 11269, "code": "2610128", "name": "HEAD L210", "category": "Head", "total_qty": 1881.0, "total_revenue": 1661422140.0},
+                {"rank": 2, "product_id": 14477, "code": "265013", "name": "HEAD TX800", "category": "Head", "total_qty": 120.5, "total_revenue": 310000000.0},
+            ],
+        }
+        report = format_report("get_top_selling_products", native_payload)
+        self.assertIn("### Produk Terlaris (Semua Cabang)", report)
+        self.assertIn("| 1 | 2610128 | HEAD L210 | Head | 1.881 | Rp 1.661.422.140,00 |", report)
+        self.assertIn("| 2 | 265013 | HEAD TX800 | Head | 120,5 | Rp 310.000.000,00 |", report)
+        self.assertIn("Total Top 2 produk: 2.001,5 unit · Rp 1.971.422.140,00", report)
+        self.assertIsNone(format_report("get_top_selling_products", {"products": native_payload["products"]}))
+
+        fallback_payload = {
+            "is_multi_company": True,
+            "company_ids": [4, 8],
+            "unauthorized_companies": [5],
+            "multi_company_results": {
+                4: {
+                    "_query_params": {"limit": 2},
+                    "sort_by": "revenue",
+                    "period": {"date_from": "2026-01-01", "date_to": "2026-11-29"},
+                    "products": [
+                        {"product_id": 11269, "code": "2610128", "name": "HEAD L210", "category": "Head", "total_qty": 661.0, "total_revenue": 563716787.0},
+                        {"product_id": 32206, "code": "2650115", "name": "HEAD XP600", "category": "Head", "total_qty": 30.0, "total_revenue": 112966303.0},
+                    ],
+                },
+                8: {
+                    "products": [
+                        {"product_id": 11269, "code": "2610128", "name": "HEAD L210", "category": "Head", "total_qty": 660.0, "total_revenue": 569051501.0},
+                        {"product_id": 11519, "code": "50014", "name": "MESIN PRESS", "category": "Mesin", "total_qty": 40.0, "total_revenue": 150000000.0},
+                    ],
+                },
+            },
+        }
+        merged = format_report("get_top_selling_products", fallback_payload)
+        self.assertIn("### Produk Terlaris (Main Store, Jakarta)", merged)
+        self.assertIn("| 1 | 2610128 | HEAD L210 | Head | 1.321 | Rp 1.132.768.288,00 |", merged)
+        self.assertIn("| 2 | 50014 | MESIN PRESS | Mesin | 40 | Rp 150.000.000,00 |", merged)
+        self.assertNotIn("2650115", merged)
+        self.assertIn("Data sebagian cabang tidak tersedia.", merged)
+
+        post = await fastprint_post_tool_hook(
+            "berikan 10 produk terlaris di semua cabang",
+            ToolDefinition("get_top_selling_products", "top", BaseModel, domain="sales"),
+            {"limit": 10},
+            native_payload,
+            {},
+            {"company_id": 3, "company_ids": [3, 4, 5, 8]},
+        )
+        self.assertEqual(post.ui_metadata["verification_status"], "VALID")
+        self.assertIn("Rp 1.661.422.140,00", post.deterministic_answer)
+        self.assertEqual(len(post.ui_metadata["entity_links"]), 2)

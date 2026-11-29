@@ -240,6 +240,23 @@ class TestInventorySalesAndMarketplaceEntityLinks(unittest.TestCase):
         self.assertEqual(so_detail_links["CV Maju"]["url"], "/contact/contact/502/update/")
         self.assertEqual(so_detail_links["SKU-311"]["url"], "/inventory/product-variants/311/edit/")
 
+        mc_so_links = {
+            item["label"]: item
+            for item in build_entity_links_for_tool(
+                "get_sales_orders",
+                {
+                    "orders": [
+                        {"id": 101, "company_id": 6, "so_number": "BDG/SO/001", "customer_id": 201, "customer_name": "Cust BDG"},
+                        {"id": 102, "so_number": "MS/SO/002", "customer_id": 202, "customer_name": "Cust MS"},
+                    ]
+                },
+                company_id=4,
+            )
+        }
+        self.assertEqual(mc_so_links["BDG/SO/001"]["company_id"], 6)
+        self.assertEqual(mc_so_links["Cust BDG"]["company_id"], 6)
+        self.assertEqual(mc_so_links["MS/SO/002"]["company_id"], 4)
+
     def test_marketplace_entities(self):
         mp_links = {
             item["label"]: item

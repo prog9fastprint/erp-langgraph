@@ -43,7 +43,7 @@ HQ_COMPANIES = {1, 3}
 DOCUMENT_NUMBER = re.compile(r"\b(?:[A-Za-z0-9_-]+/)+\d{4}/\d+\b")
 SALES_PROBE_TOOLS = {"get_contacts", "get_sales_orders", "get_top_selling_products"}
 NATIVE_MULTI_TOOLS = {
-    "get_contacts", "get_sales_orders", "get_sales_summary",
+    "get_contacts", "get_sales_orders", "get_sales_summary", "get_top_selling_products",
     "get_inventory_velocity_forecast", "get_price_history", "reconcile_bank_statement",
 }
 _PRODUCT_TOOLS = {
@@ -245,8 +245,15 @@ class FastPrintConnectorV2(FastPrintConnector):
                 return {"error": "Format respons ERP tidak didukung."}
             if exact and not result.get("error"):
                 result = self._exact_journal(result, exact[0])
+            company_name = result.get("company_name") or COMPANY_NAME_MAP.get(cid)
+            if len(scoped_ids) > 1:
+                company_name = (
+                    "Semua Cabang"
+                    if len(scoped_ids) > 3
+                    else ", ".join(COMPANY_NAME_MAP.get(item, f"Cabang {item}") for item in scoped_ids)
+                )
             return {
-                **result, "company_id": cid, "company_name": result.get("company_name") or COMPANY_NAME_MAP.get(cid),
+                **result, "company_id": cid, "company_name": company_name,
                 "_query_params": {key: value for key, value in scoped.items() if key not in {
                     "pdf_path", "attachment_id", "company_id", "company_ids",
                 }},
