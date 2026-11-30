@@ -1,7 +1,8 @@
 """Adapter from the existing FastPrint catalog to framework tool definitions."""
 
+from app.agents.fastprint_erp.catalog import CORE_TOOL_DEFINITIONS
 from app.framework.spec import ToolDefinition
-from app.services.tool_registry_service import CORE_TOOL_DEFINITIONS, get_tool_registry_service
+from app.services.tool_registry_service import get_tool_registry_service
 
 
 FASTPRINT_TOOLS = tuple(
