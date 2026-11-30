@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import BaseModel
 
+from app.framework.context_types import SessionContext, UIMetadata, UserContext
+
 if TYPE_CHECKING:
     from app.connectors.base import BaseSystemConnector
 
@@ -36,36 +38,36 @@ class PreflightResult:
 
 @dataclass(frozen=True, slots=True)
 class PreRunResult:
-    session_context: dict[str, Any] = field(default_factory=dict)
+    session_context: SessionContext = field(default_factory=dict)
     prompt_context: str = ""
     pinned_tools: tuple[str, ...] = ()
     excluded_tools: tuple[str, ...] = ()
-    ui_metadata: dict[str, Any] = field(default_factory=dict)
+    ui_metadata: UIMetadata = field(default_factory=dict)
     short_circuit_answer: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class PostToolResult:
-    ui_metadata: dict[str, Any] = field(default_factory=dict)
+    ui_metadata: UIMetadata = field(default_factory=dict)
     deterministic_answer: str | None = None
 
 
 class PreflightHook(Protocol):
-    async def __call__(self, query: str, user_context: dict[str, Any]) -> PreflightResult:
+    async def __call__(self, query: str, user_context: UserContext) -> PreflightResult:
         """Validate or enrich the request before the HTTP transport starts execution."""
         ...
 
 
 class PreRunHook(Protocol):
     async def __call__(
-        self, query: str, user_context: dict[str, Any], session_context: dict[str, Any],
+        self, query: str, user_context: UserContext, session_context: SessionContext,
     ) -> PreRunResult: ...
 
 
 class PostToolHook(Protocol):
     async def __call__(
         self, query: str, tool: ToolDefinition, args: dict[str, Any], result: dict[str, Any],
-        user_context: dict[str, Any], session_context: dict[str, Any],
+        user_context: UserContext, session_context: SessionContext,
     ) -> PostToolResult: ...
 
 
