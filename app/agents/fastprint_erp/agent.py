@@ -4,6 +4,7 @@ from app.agents.fastprint_erp.connector import FastPrintConnectorV2
 from app.agents.fastprint_erp.hooks import (
     attachment_hook_for,
     fastprint_branch_scope_pre_hook,
+    fastprint_erp_preflight_hook,
     fastprint_post_tool_hook,
     sanitize_fastprint_followups,
 )
@@ -19,6 +20,7 @@ def build_fastprint_agent() -> AgentSpec:
         system_prompt=FASTPRINT_SYSTEM_PROMPT,
         tools=FASTPRINT_TOOLS,
         connectors={"fastprint_erp": connector},
+        preflight_hooks=(fastprint_erp_preflight_hook,),
         pre_run_hooks=(fastprint_branch_scope_pre_hook, attachment_hook_for(connector)),
         post_tool_hooks=(fastprint_post_tool_hook,),
         enable_rag=True,

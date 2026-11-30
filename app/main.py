@@ -18,7 +18,6 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.agents import register_default_agents
 from app.agents.fastprint_erp.django_client import aclose_shared_django_client
-from app.agents.fastprint_erp.hooks import resolve_requested_scope
 from app.core.config import _is_test_runtime, settings
 from app.core.rate_limit import build_rate_limit_key, chat_rate_limiter
 from app.framework.graph.checkpointer import CheckpointerFactory
@@ -329,7 +328,7 @@ def _build_chat_response(final_state: Dict[str, Any], started_at: float) -> Chat
     )
 
 
-def _build_agent_kwargs(request: Request, payload: ChatRequest, workflow_kwargs: dict, service_key_verified: bool):
+async def _build_agent_kwargs(request: Request, payload: ChatRequest, workflow_kwargs: dict, service_key_verified: bool):
     registry = getattr(request.app.state, "agent_registry", None)
     if registry is None:
         registry = register_default_agents(AgentRegistry())
@@ -352,11 +351,11 @@ def _build_agent_kwargs(request: Request, payload: ChatRequest, workflow_kwargs:
     context["request_id"] = request.state.request_id
     if service_key_verified and workflow_kwargs.get("user_id"):
         context["user_id"] = workflow_kwargs["user_id"]
-    if spec.agent_id == "fastprint_erp":
-        requested, _ = resolve_requested_scope(payload.query, context, {})
-        grants = context.get("authorized_company_ids")
-        if not grants or not set(requested).intersection(grants):
-            raise HTTPException(status_code=403, detail="Anda tidak memiliki akses ke cabang yang diminta.")
+    for hook in spec.preflight_hooks:
+        result = await hook(payload.query, context.copy())
+        if not result.allowed:
+            raise HTTPException(status_code=result.status_code, detail=result.detail)
+        context.update(result.context_updates)
     return {
         "spec": spec, "query": payload.query, "user_context": context,
         "history": workflow_kwargs.get("history"),
@@ -400,7 +399,8 @@ async def chat_endpoint(
             effective_token,
             service_key_verified=service_key_verified,
         )
-        final_state = await arun_agent(**_build_agent_kwargs(request, payload, workflow_kwargs, service_key_verified))
+        agent_kwargs = await _build_agent_kwargs(request, payload, workflow_kwargs, service_key_verified)
+        final_state = await arun_agent(**agent_kwargs)
         response.headers["X-Orchestrator-LLM-Calls"] = str(final_state.get("llm_calls", 0))
         return _build_chat_response(final_state, started_at)
     except HTTPException:
@@ -456,7 +456,7 @@ async def chat_stream_endpoint(
         effective_token,
         service_key_verified=service_key_verified,
     )
-    agent_kwargs = _build_agent_kwargs(request, payload, workflow_kwargs, service_key_verified)
+    agent_kwargs = await _build_agent_kwargs(request, payload, workflow_kwargs, service_key_verified)
     started_at = time.perf_counter()
 
     async def _event_generator():

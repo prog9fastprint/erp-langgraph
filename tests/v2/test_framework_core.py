@@ -3,11 +3,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
+from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from pydantic import BaseModel
 
+from app.core.config import settings
+from app.framework.registry import AgentRegistry
+from app.main import app
 from app.framework.graph.engine import arun_agent, astream_agent_events
-from app.framework.spec import AgentSpec, PostToolResult, PreRunResult, ToolDefinition
+from app.framework.spec import AgentSpec, PostToolResult, PreflightResult, PreRunResult, ToolDefinition
 
 
 class Lookup(BaseModel):
@@ -132,3 +136,42 @@ class FrameworkCoreTests(unittest.IsolatedAsyncioTestCase):
                 for name in imports:
                     self.assertFalse(name == "app.graph" or name.startswith("app.graph."),
                                      f"{path}:{node.lineno}: {name}")
+
+
+class HTTPPreflightTests(unittest.TestCase):
+    def test_chat_and_stream_apply_hooks_in_order_for_any_agent(self):
+        async def annotate(query, context):
+            return PreflightResult(context_updates={"scope_checked": context["service_key_verified"]})
+
+        async def authorize(query, context):
+            if not context["scope_checked"] or query == "Blocked":
+                return PreflightResult(allowed=False, status_code=403, detail="Scope unavailable")
+            return PreflightResult(context_updates={"scope_check_result": "allowed"})
+
+        async def stream(**kwargs):
+            self.assertEqual(kwargs["user_context"]["scope_check_result"], "allowed")
+            yield "complete", {"final_answer": "Allowed"}
+
+        registry = AgentRegistry()
+        registry.register(AgentSpec("custom", "Test", preflight_hooks=(annotate, authorize)))
+        with patch.object(app.state, "agent_registry", registry, create=True), \
+             patch.multiple(settings, INTERNAL_SERVICE_KEY="test-key", RATE_LIMIT_ENABLED=False), \
+             patch("app.main.arun_agent", new_callable=AsyncMock, return_value={"final_answer": "Allowed"}) as run, \
+             patch("app.main.astream_agent_events", side_effect=stream) as stream_run:
+            client = TestClient(app, headers={"X-Internal-Service-Key": "test-key"})
+            for path in ("/api/v1/chat", "/api/v1/chat/stream"):
+                with self.subTest(path=path):
+                    blocked = client.post(path, json={"agent_id": "custom", "query": "Blocked"})
+                    self.assertEqual(blocked.status_code, 403)
+                    self.assertEqual(blocked.json()["detail"], "Scope unavailable")
+            run.assert_not_awaited()
+            stream_run.assert_not_called()
+
+            chat = client.post("/api/v1/chat", json={"agent_id": "custom", "query": "Allowed"})
+            self.assertEqual(chat.status_code, 200)
+            self.assertEqual(run.await_args.kwargs["user_context"]["scope_check_result"], "allowed")
+
+            events = client.post("/api/v1/chat/stream", json={"agent_id": "custom", "query": "Allowed"})
+            self.assertEqual(events.status_code, 200)
+            self.assertIn("event: complete", events.text)
+            stream_run.assert_called_once()

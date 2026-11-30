@@ -24,6 +24,14 @@ class ToolDefinition:
 
 
 @dataclass(frozen=True, slots=True)
+class PreflightResult:
+    allowed: bool = True
+    status_code: int = 200
+    detail: str = ""
+    context_updates: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
 class PreRunResult:
     session_context: dict[str, Any] = field(default_factory=dict)
     prompt_context: str = ""
@@ -37,6 +45,12 @@ class PreRunResult:
 class PostToolResult:
     ui_metadata: dict[str, Any] = field(default_factory=dict)
     deterministic_answer: str | None = None
+
+
+class PreflightHook(Protocol):
+    async def __call__(self, query: str, user_context: dict[str, Any]) -> PreflightResult:
+        """Validate or enrich the request before the HTTP transport starts execution."""
+        ...
 
 
 class PreRunHook(Protocol):
@@ -80,6 +94,7 @@ class AgentSpec:
     max_tool_iterations: int = 3
     rank_tools: Callable[[str, tuple[str, ...]], Awaitable[Sequence[str]]] | None = None
     sanitize_followups: Callable[[list[dict[str, str]]], list[dict[str, str]]] | None = None
+    preflight_hooks: tuple[PreflightHook, ...] = ()
 
     def __post_init__(self):
         if not self.agent_id.strip() or len(self.agent_id) > 64:
