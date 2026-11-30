@@ -246,6 +246,36 @@ async def fastprint_post_tool_hook(
             {**_CLARIFICATION, "suggested_followups": chips},
             f"Jurnal `{number}` ditemukan di {', '.join(branches)}. Pilih cabang untuk melihat detailnya.",
         )
+    if result.get("cross_company_restricted"):
+        found_name = result["found_company_name"]
+        orig_name = result["original_company_name"]
+        menu = result.get("erp_menu") or "Menu Terkait"
+        doc = result.get("document_identifier") or ""
+        doc_str = f" `{doc}`" if doc else ""
+        msg = (
+            f"### Dokumen Ditemukan di Cabang Lain (Akses Terbatas)\n\n"
+            f"Dokumen/data transaksi{doc_str} tidak ditemukan pada cabang **{orig_name}**.\n\n"
+            f"Namun, data tersebut tercatat berada di:\n"
+            f"- **Perusahaan / Cabang**: **{found_name}**\n"
+            f"- **Menu ERP**: **{menu}**\n\n"
+            f"> **Pemberitahuan Hak Akses**:\n"
+            f"> Cabang **{found_name}** saat ini **tidak dicentang** pada pilihan cabang aktif Anda di navbar (dropdown *Select Company*).\n"
+            f"> Sesuai kebijakan keamanan ERP, rincian transaksi dan tautan redirect langsung tidak dapat ditampilkan. "
+            f"Silakan centang cabang **{found_name}** pada menu navbar di atas jika Anda memiliki wewenang untuk membuka transaksi ini."
+        )
+        return PostToolResult(
+            {
+                "verification_status": "EMPTY",
+                "entity_links": [],
+                "company_id": result["original_company_id"],
+                "cross_company_match": {
+                    "original_company_id": result["original_company_id"],
+                    "found_company_id": result["found_company_id"],
+                    "is_authorized": False,
+                },
+            },
+            msg,
+        )
     stock_report = result.get("stock_company_report")
     if result.get("error") and not stock_report:
         return PostToolResult({"verification_status": "ERROR", "error_message": result["error"]})
@@ -285,6 +315,16 @@ async def fastprint_post_tool_hook(
     unbalanced = tool.name == "get_balance_sheet" and re.search(r"tidak (?:seimbang|balance)|unbalanced", query, re.I)
     pdf = tool.name == "reconcile_bank_statement"
     answer = format_report(tool.name, result)
+    if result.get("cross_company_found"):
+        orig_name = result.get("original_company_name") or f"Cabang {result.get('original_company_id')}"
+        found_name = result.get("found_company_name") or f"Cabang {result.get('found_company_id')}"
+        doc = result.get("document_identifier") or ""
+        doc_str = f" `{doc}`" if doc else ""
+        prefix = (
+            f"Dokumen/transaksi{doc_str} tidak ditemukan pada cabang **{orig_name}**, "
+            f"tetapi berhasil ditemukan pada cabang **{found_name}** (cabang aktif terverifikasi):\n\n"
+        )
+        answer = prefix + (answer or "")
     if (analytical or sales_matrix) and not (unbalanced or pdf or (answer and answer.endswith(INCOMPLETE_TOTAL_NOTE))):
         answer = None
     return PostToolResult(metadata, answer)

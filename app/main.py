@@ -271,7 +271,7 @@ def _build_workflow_kwargs(
     if payload.company_ids is not None:
         kwargs["company_ids"] = payload.company_ids
     kwargs["service_key_verified"] = service_key_verified
-    if service_key_verified:
+    if service_key_verified or not settings.REQUIRE_SERVICE_KEY:
         if payload.authorized_company_ids is not None:
             kwargs["authorized_company_ids"] = payload.authorized_company_ids
         if payload.user_roles is not None:

@@ -425,10 +425,64 @@ def resolve_sticky_branch_from_history(
     return None
 
 
+TOOL_MENU_MAP: Dict[str, str] = {
+    # Accounting
+    "get_journal_entries": "Accounting > Jurnal Transaksi",
+    "fetch_vendor_invoices": "Accounting > Vendor Bills",
+    "get_vendor_bills": "Accounting > Vendor Bills",
+    "get_account_balance": "Accounting > Chart of Accounts (Bagan Akun)",
+    "get_general_ledger": "Accounting > Buku Besar (General Ledger)",
+    "get_profit_and_loss": "Accounting > Laporan Laba Rugi",
+    "get_balance_sheet": "Accounting > Neraca Keuangan",
+    "get_bank_reconciliation_summary": "Accounting > Rekonsiliasi Bank",
+    "reconcile_bank_statement": "Accounting > Rekonsiliasi Bank",
+    # Inventory
+    "get_stock_level": "Inventory > Stok Produk",
+    "get_product_info": "Inventory > Master Produk / Product Variants",
+    "get_locations": "Inventory > Lokasi Stok",
+    "get_stock_history": "Inventory > Riwayat / Kartu Stok",
+    "get_transfers": "Inventory > Internal Transfers",
+    "get_low_stock_alerts": "Inventory > Peringatan Stok Minimum",
+    "get_stock_adjustments": "Inventory > Penyesuaian Stok (Stock Adjustment)",
+    "get_scrap_records": "Inventory > Pemusnahan Barang (Scrap)",
+    "get_warehouses": "Inventory > Master Gudang",
+    "get_product_categories": "Inventory > Kategori Produk",
+    "get_inventory_velocity_forecast": "Inventory > Estimasi Kecepatan Stok",
+    "get_price_history": "Inventory > Riwayat Harga Produk",
+    # Sales
+    "get_sales_orders": "Sales > Sales Orders",
+    "get_sales_order_detail": "Sales > Sales Orders",
+    "get_sales_summary": "Sales > Laporan Penjualan",
+    "get_top_selling_products": "Sales > Top Selling Products",
+    "get_contacts": "Contacts > Master Kontak / Rekanan",
+    # Marketplace
+    "get_account_health": "Marketplace > Kesehatan Toko",
+    "get_marketplace_orders": "Marketplace > Daftar Pesanan Marketplace",
+    "get_kilat_order_diagnostics": "Marketplace > Diagnostik Pesanan Kilat",
+    "get_product_mapping_status": "Marketplace > Mapping Produk SKU",
+    "get_stock_sync_simulation": "Marketplace > Simulasi Sinkronisasi Stok",
+    "get_sync_execution_logs": "Marketplace > Log Eksekusi Sinkronisasi",
+    "get_price_comparison": "Marketplace > Perbandingan Harga",
+    "get_fee_and_escrow_anomalies": "Marketplace > Anomali Fee & Potongan",
+    "get_deduction_and_settlement_summary": "Marketplace > Ringkasan Settlement / Pencairan",
+    "get_cashflow_and_balance_summary": "Marketplace > Arus Kas & Saldo Dompet",
+    "get_competitor_insights": "Marketplace > Wawasan Kompetitor",
+}
+
+
+def get_tool_erp_menu(tool_name: Optional[str]) -> str:
+    """Return canonical ERP navigation menu string for a given tool name."""
+    if not tool_name:
+        return "Menu Transaksi Terkait"
+    return TOOL_MENU_MAP.get(str(tool_name).strip(), "Menu Transaksi Terkait")
+
+
 __all__ = [
     "BRANCH_COMPANY_MAP",
     "BRANCH_ACCOUNT_SUFFIX_MAP",
     "COMPANY_NAME_MAP",
+    "TOOL_MENU_MAP",
+    "get_tool_erp_menu",
     "ALL_COMPANIES_KEYWORDS",
     "LOCATION_STOP_WORDS",
     "BranchRegistry",

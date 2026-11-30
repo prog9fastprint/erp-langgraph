@@ -9,6 +9,7 @@ from app.agents.fastprint_erp.branches import (
     COMPANY_NAME_MAP,
     LOCATION_STOP_WORDS,
     format_scope_label,
+    get_tool_erp_menu,
     resolve_all_branch_company_ids,
     strip_company_scope_keywords,
 )
@@ -315,6 +316,13 @@ class FastPrintConnectorV2(FastPrintConnector):
         if len(targets) == 1 and not stock_report:
             first = await run_one(targets[0])
             empty = not first.get("error") and resolve_tool_record_count(first) == 0
+            document_probe = bool(
+                exact
+                or (tool_name in {"get_journal_entries", "fetch_vendor_invoices", "get_vendor_bills",
+                                 "get_sales_orders", "get_sales_order_detail", "get_purchase_orders",
+                                 "get_purchase_order_detail", "get_transfers"}
+                    and (args.get("entry_number") or args.get("number") or args.get("search") or exact))
+            )
             account_probe = (
                 tool_name == "get_account_balance" and not (named_branches or all_branches or ctx.get("branch_pinned"))
                 and not (args.get("account_code") or args.get("account_id"))
@@ -324,6 +332,44 @@ class FastPrintConnectorV2(FastPrintConnector):
                 tool_name == "get_general_ledger" and not (named_branches or all_branches or ctx.get("branch_pinned"))
                 and bool(args.get("account_code") or args.get("account_id"))
             )
+            if document_probe and empty:
+                other_cids = [cid for cid in COMPANY_NAME_MAP.keys() if cid != targets[0]]
+                other_cids_ordered = sorted(other_cids, key=lambda c: 0 if c in (allowed or ()) else 1)
+                semaphore = asyncio.Semaphore(max(1, settings.ERP_MULTI_COMPANY_CONCURRENCY))
+
+                async def limited_probe(cid):
+                    async with semaphore:
+                        return await run_one(cid)
+
+                probe_results = dict(zip(other_cids_ordered, await asyncio.gather(*(limited_probe(cid) for cid in other_cids_ordered)), strict=True))
+                matches = [cid for cid, row in probe_results.items() if not row.get("error") and resolve_tool_record_count(row) > 0]
+                if matches:
+                    doc_ident = exact[0] if exact else (args.get("entry_number") or args.get("number") or args.get("search"))
+                    auth_matches = [cid for cid in matches if cid in (allowed or ())]
+                    if auth_matches:
+                        best_cid = auth_matches[0]
+                        found_row = probe_results[best_cid]
+                        return {
+                            **found_row,
+                            "cross_company_found": True,
+                            "original_company_id": targets[0],
+                            "original_company_name": COMPANY_NAME_MAP.get(targets[0], f"Cabang {targets[0]}"),
+                            "found_company_id": best_cid,
+                            "found_company_name": COMPANY_NAME_MAP.get(best_cid, f"Cabang {best_cid}"),
+                            "document_identifier": doc_ident,
+                        }
+                    else:
+                        best_cid = matches[0]
+                        return {
+                            "cross_company_restricted": True,
+                            "original_company_id": targets[0],
+                            "original_company_name": COMPANY_NAME_MAP.get(targets[0], f"Cabang {targets[0]}"),
+                            "found_company_id": best_cid,
+                            "found_company_name": COMPANY_NAME_MAP.get(best_cid, f"Cabang {best_cid}"),
+                            "document_identifier": doc_ident,
+                            "erp_menu": get_tool_erp_menu(tool_name),
+                            "unauthorized_companies": [best_cid],
+                        }
             if can_probe and tool_name in SALES_PROBE_TOOLS and empty:
                 targets = [cid for cid in allowed if cid not in HQ_COMPANIES]
             elif (account_probe or gl_code_probe) and empty and (others := [cid for cid in allowed if cid != targets[0]]):

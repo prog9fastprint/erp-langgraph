@@ -1312,4 +1312,20 @@ def build_entity_links(state: Mapping[str, Any]) -> List[Dict[str, Any]]:
                 build_entity_links_for_tool(detected_tool, payload, company_id=default_company_id)
             )
 
-    return _dedupe_entity_links(collected)
+    deduped = _dedupe_entity_links(collected)
+
+    cross_match = state.get("cross_company_match")
+    if isinstance(cross_match, Mapping) and not cross_match.get("is_authorized"):
+        return []
+
+    raw_auth = state.get("authorized_company_ids")
+    if raw_auth:
+        auth_cids_set = {_positive_int(c) for c in raw_auth if _positive_int(c) is not None}
+        filtered: List[Dict[str, Any]] = []
+        for lnk in deduped:
+            lnk_cid = _positive_int(lnk.get("company_id")) or default_company_id
+            if lnk_cid is None or lnk_cid in auth_cids_set:
+                filtered.append(lnk)
+        return filtered
+
+    return deduped
