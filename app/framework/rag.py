@@ -1,5 +1,7 @@
 """Common knowledge search tool with an optional plugin fallback."""
 
+from collections.abc import Collection, Mapping
+
 from pydantic import BaseModel, Field
 
 from app.framework.connectors.registry import AgentConnectorRegistry
@@ -35,7 +37,14 @@ class KnowledgeSearch:
         arguments = KnowledgeSearchSchema.model_validate(params)
         company_id = context.get("company_id")
         allowed = context.get("authorized_company_ids")
-        if type(company_id) is not int or company_id < 1 or (allowed is not None and company_id not in allowed):
+        if (
+            type(company_id) is not int
+            or company_id < 1
+            or not isinstance(allowed, Collection)
+            or isinstance(allowed, (str, bytes, bytearray, Mapping))
+            or any(type(value) is not int or value < 1 for value in allowed)
+            or company_id not in allowed
+        ):
             return {"error": "A valid authorized company is required for knowledge search."}
         results = await self._vector.search_knowledge(company_id=company_id, **arguments.model_dump())
         if not results and self._fallback:

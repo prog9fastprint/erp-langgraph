@@ -58,6 +58,33 @@ class FrameworkToolsTests(unittest.IsolatedAsyncioTestCase):
                                              dynamic_tool_retrieval_threshold=1, tool_retrieval_top_k=1))
         self.assertEqual(await large.select("penjualan"), ["stock", "orders"])
 
+    async def test_knowledge_search_rejects_invalid_company_grants_before_reading(self):
+        connector = Mock(execute_tool=AsyncMock(return_value={"results": []}))
+        registry = AgentConnectorRegistry(AgentSpec("demo", "Demo", connectors={"docs": connector}))
+        vector = Mock(search_knowledge=AsyncMock(return_value=[]))
+        search = KnowledgeSearch(registry, "docs", vector)
+
+        for context in (
+            {"company_id": 1},
+            {"company_id": 1, "authorized_company_ids": None},
+            {"company_id": 1, "authorized_company_ids": []},
+            {"company_id": 1, "authorized_company_ids": [2]},
+            {"company_id": 1, "authorized_company_ids": 1},
+            {"company_id": 1, "authorized_company_ids": [True]},
+            {"company_id": 1, "authorized_company_ids": [1, "2"]},
+            {"company_id": 1, "authorized_company_ids": [1, 0]},
+            {"company_id": 1, "authorized_company_ids": {1: True}},
+            {"company_id": 1, "authorized_company_ids": bytes([1])},
+            {"company_id": 0, "authorized_company_ids": [1]},
+            {"company_id": -1, "authorized_company_ids": [1]},
+            {"company_id": True, "authorized_company_ids": [1]},
+        ):
+            with self.subTest(context=context):
+                self.assertIn("error", await search.execute({"query": "manual"}, context))
+
+        vector.search_knowledge.assert_not_awaited()
+        connector.execute_tool.assert_not_awaited()
+
     async def test_connector_dispatch_and_scoped_rag_fallback(self):
         connector = Mock(execute_tool=AsyncMock(return_value={"results": ["document"]}))
         registry = AgentConnectorRegistry(AgentSpec("demo", "Demo", connectors={"docs": connector}))
