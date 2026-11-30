@@ -1,7 +1,7 @@
 """
 Pydantic Schemas package for FastPrint ERP LangGraph AI Orchestrator.
 """
-from app.schemas.tools import (
+from app.agents.fastprint_erp.schemas import (
     # Input Schemas
     AccountBalanceFilterSchema,
     JournalEntriesFilterSchema,

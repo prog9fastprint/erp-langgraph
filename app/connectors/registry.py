@@ -1,6 +1,9 @@
 """
 Central Connector Registry for LangGraph Multi-System AI Orchestration.
 Dispatches tool requests to the appropriate backend connector (FastPrint, Odoo, Talenta, Generic REST).
+
+Deprecated for new agents. The active framework uses AgentConnectorRegistry per AgentSpec.
+This registry remains available to legacy callers.
 """
 import json
 import logging

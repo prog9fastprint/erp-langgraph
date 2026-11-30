@@ -1,6 +1,6 @@
 # Rencana Perbaikan Arsitektur AI Agent FastPrint ERP (`erp-langgraph`)
 
-> **Status Dokumen:** Terkunci (Hasil `/grill-me`) — Implementasi P1 dilanjutkan atas arahan user, verifikasi staging Gate 1 masih terbuka (10/16 Step Aktif Done; Step 17–20 `Deferred`)
+> **Status Dokumen:** Terkunci (Hasil `/grill-me`) — Implementasi P1 dilanjutkan atas arahan user, verifikasi staging Gate 1 masih terbuka (11/16 Step Aktif Done; Step 17–20 `Deferred`)
 > **Branch Eksekusi:** `feat/agent-architecture-hardening` (cabang dari `master`)
 > **Scope Aktif:** Phase 1–6 (`Step 1` s/d `Step 16`) — Memperkuat FastPrint ERP modular (`app/framework/` + `app/agents/fastprint_erp/`)
 > **Scope Ditunda (`Deferred`):** Phase 7 (`Step 17–19`: HR Policy & Talenta Personal) dan Phase 8 (`Step 20`: Scale-out Multi-Worker & Ekstraksi Shared Runtime)
@@ -83,7 +83,7 @@ Status yang valid: `Pending` | `In Progress` | `Done` | `Blocked` | `Waiting Gat
 | **Step 8** | 3 | P1 | Konfigurasi Efektif `ENABLE_RAG` & Sinkronisasi `/health/ready` | `Done` | 2026-11-30 | `arch(step-08)` | 25 tes terfokus dan suite penuh 285 tes lulus, Ruff 0 error | Composition root + readiness sesuai tool aktual |
 | **Step 9** | 4 | P1 | Validasi Referensi Tool → Connector & Pinned Tools saat Registrasi | `Done` | 2026-11-30 | `arch(step-09)` | 21 tes terfokus dan suite penuh 287 tes lulus, Ruff 0 error | Deteksi salah nama connector sebelum trafik pertama |
 | **Step 10** | 4 | P1 | Test Konsistensi Katalog 37 Tool & Migrasi Kepemilikan ke Plugin | `Done` | 2026-11-30 | `arch(step-10)` | 42 tes terfokus dan suite penuh 289 tes lulus, Ruff 0 error | Safety net + pindah `CORE_TOOL_DEFINITIONS` ke `fastprint_erp/catalog.py` |
-| **Step 11** | 4 | P1 | Audit & Deprecation `ConnectorRegistry` Global + Compatibility Shims | `Pending` | - | `arch(step-11)` | - | Migrasikan `tests/v2/` dari shim & tandai jalur deprecate |
+| **Step 11** | 4 | P1 | Audit & Deprecation `ConnectorRegistry` Global + Compatibility Shims | `Done` | 2026-11-30 | `arch(step-11)` | 75 tes terfokus dan suite penuh 289 tes lulus, Ruff 0 error | Migrasikan `tests/v2/` dari shim & tandai jalur deprecate |
 | **Step 12** | 4 | P1 | Reference Agent HTTP (2 Identitas), Typed Context & Dokumen Onboarding | `Pending` | - | `arch(step-12)` | - | Perbaiki link absolut `ARCHITECTURE_MAP.md`, 2 trace, kontrak agent |
 | **Step 13** | 5 | P1 | Pin Versi Dependency (`requirements.in` + Locked `requirements.txt`) | `Pending` | - | `arch(step-13)` | - | Build deterministik Python 3.11 di CI & Dockerfile |
 | **Step 14** | 5 | P1 | Deploy Tested SHA, Build-Before-Restart, Readiness Smoke & Rollback | `Pending` | - | `arch(step-14)` | - | Docker Compose VPS tanpa secret baru + `rollback.sh` (**Gate 2**) |
@@ -667,3 +667,4 @@ flowchart TD
 - **2026-11-30 — Step 8:** Status kesiapan membaca agent aktif; chat dan SSE menghormati konfigurasi RAG serta menggunakan preflight yang sama untuk dua ID ERP (25 tes terfokus dan suite penuh 285 tes lulus, Ruff 0 error).
 - **2026-11-30 — Step 9:** Validasi startup menolak referensi connector dan pinned tool yang keliru (21 tes terfokus dan suite penuh 287 tes lulus, Ruff 0 error).
 - **2026-11-30 — Step 10:** Plugin FastPrint memiliki 37 deklarasi tool; registrasi dan dispatch konsisten dengan katalog (42 tes terfokus dan suite penuh 289 tes lulus, Ruff 0 error).
+- **2026-11-30 — Step 11:** Runtime dan tes V2 mengakses modul kanonik; alias dan registry lama ditandai deprecated (75 tes terfokus dan suite penuh 289 tes lulus, Ruff 0 error).

@@ -1,5 +1,5 @@
 """Services package for ERP integration and LLM models."""
-from app.services.django_client import (
+from app.agents.fastprint_erp.django_client import (
     DjangoCoreClient,
     AsyncERPClient,
     DjangoCoreClientError,
