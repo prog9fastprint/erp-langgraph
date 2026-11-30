@@ -11,6 +11,7 @@ from contextlib import aclosing, asynccontextmanager
 from copy import deepcopy
 from uuid import uuid4
 
+import httpx
 from langchain_core.callbacks.manager import adispatch_custom_event
 from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
@@ -35,6 +36,171 @@ _SECRET_KEYS = {
     "pdf_path", "file_path", "storage_path", "internal_path",
 }
 _PUBLIC_FILTERS = {"company_id", "company_ids", "date_from", "date_to", "as_of_date", "limit", "offset"}
+ERROR_CATEGORIES = frozenset({
+    "permission_denied",
+    "validation_error",
+    "upstream_timeout",
+    "upstream_http_4xx",
+    "upstream_http_5xx",
+    "rag_unavailable",
+    "invalid_connector_response",
+    "connector_exception",
+})
+
+
+class _InvalidConnectorResponseError(TypeError):
+    """Raised when a connector returns a non-dictionary tool payload."""
+
+
+def _sanitize_request_id(value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = re.sub(r"[^A-Za-z0-9._-]", "", value)[:64]
+    return cleaned or None
+
+
+def _positive_ints(values) -> list[int]:
+    if not isinstance(values, (list, tuple)):
+        return []
+    return list(dict.fromkeys(value for value in values if type(value) is int and value > 0))
+
+
+def _effective_company_ids(effective: dict, result: dict | None = None) -> list[int]:
+    if isinstance(result, dict):
+        from_result = _positive_ints(result.get("company_ids"))
+        if from_result:
+            return from_result
+    from_effective = _positive_ints(effective.get("company_ids"))
+    if from_effective:
+        return from_effective
+    company_id = effective.get("company_id")
+    if type(company_id) is int and company_id > 0:
+        return [company_id]
+    return []
+
+
+def _exception_chain(exc: BaseException):
+    seen_ids: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen_ids:
+        seen_ids.add(id(current))
+        yield current
+        current = current.__cause__ or current.__context__
+
+
+def _extract_status_code(exc: BaseException) -> int | None:
+    for current in _exception_chain(exc):
+        code = getattr(current, "status_code", None)
+        if type(code) is int:
+            return code
+        response = getattr(current, "response", None)
+        resp_code = getattr(response, "status_code", None)
+        if type(resp_code) is int:
+            return resp_code
+    return None
+
+
+def classify_tool_error(
+    exc: BaseException | None = None,
+    *,
+    result: dict | None = None,
+    is_rag: bool = False,
+) -> str | None:
+    """Classify a tool exception or error payload into a stable observability category."""
+    if exc is not None:
+        if isinstance(exc, _InvalidConnectorResponseError):
+            return "invalid_connector_response"
+        chain = list(_exception_chain(exc))
+        if any(isinstance(cur, ValidationError) for cur in chain):
+            return "validation_error"
+        if any(isinstance(cur, (TimeoutError, asyncio.TimeoutError, httpx.TimeoutException)) for cur in chain):
+            return "upstream_timeout"
+        if any(isinstance(cur, PermissionError) for cur in chain):
+            return "permission_denied"
+        code = _extract_status_code(exc)
+        if code == 403:
+            return "permission_denied"
+        if isinstance(code, int) and 400 <= code < 500:
+            return "upstream_http_4xx"
+        if isinstance(code, int) and 500 <= code < 600:
+            return "upstream_http_5xx"
+        msg = " ".join(str(cur) for cur in chain).casefold()
+        if "timeout" in msg or "timed out" in msg:
+            return "upstream_timeout"
+        if is_rag:
+            return "rag_unavailable"
+        return "connector_exception"
+
+    if result is None:
+        return None
+    if not isinstance(result, dict):
+        return "invalid_connector_response"
+    if not result.get("error"):
+        return None
+    explicit = result.get("error_category")
+    if isinstance(explicit, str) and explicit in ERROR_CATEGORIES:
+        return explicit
+    code = result.get("status_code") if type(result.get("status_code")) is int else None
+    if code == 403:
+        return "permission_denied"
+    if isinstance(code, int) and 400 <= code < 500:
+        return "upstream_http_4xx"
+    if isinstance(code, int) and 500 <= code < 600:
+        return "upstream_http_5xx"
+    err_text = str(result.get("error") or "").casefold()
+    if "fields" in result or any(tok in err_text for tok in ("invalid tool arguments", "tidak valid", "validation")):
+        return "validation_error"
+    if any(
+        tok in err_text
+        for tok in (
+            "permission", "forbidden", "tidak memiliki akses", "approval is required",
+            "authorized company is required", "tool unavailable", "unauthorized",
+        )
+    ):
+        return "permission_denied"
+    if "timeout" in err_text or "timed out" in err_text:
+        return "upstream_timeout"
+    if any(tok in err_text for tok in ("format respons", "must be a dictionary", "invalid response")):
+        return "invalid_connector_response"
+    if is_rag or ("rag" in err_text and "unavailable" in err_text) or ("vector" in err_text and "unavailable" in err_text):
+        return "rag_unavailable"
+    return "connector_exception"
+
+
+def _serialize_tool_payload(result: dict) -> tuple[dict, str, int]:
+    payload = _scrub(result)
+    if not payload or _records(payload) == 0:
+        payload["hint"] = "No matching records. Review the scope, date range or filters."
+    serialized = json.dumps(payload, ensure_ascii=False, default=str)
+    return payload, serialized, len(serialized.encode("utf-8"))
+
+
+def _emit_tool_log(
+    *,
+    request_id: str | None,
+    agent_id: str,
+    tool_name: str,
+    effective_company_ids: list[int],
+    elapsed_ms: float,
+    payload_bytes: int,
+    records_found: int | None,
+    error_category: str | None,
+    status: str,
+) -> None:
+    entry = {
+        "event": "tool_execution",
+        "request_id": _sanitize_request_id(request_id),
+        "agent_id": str(agent_id),
+        "tool_name": str(tool_name),
+        "effective_company_ids": list(effective_company_ids),
+        "elapsed_ms": round(float(elapsed_ms), 2),
+        "payload_bytes": int(payload_bytes),
+        "records_found": records_found,
+        "error_category": error_category,
+        "status": status,
+    }
+    log_fn = logger.warning if status == "error" else logger.info
+    log_fn("%s", json.dumps(entry, ensure_ascii=False, sort_keys=True))
 
 
 def _scrub(value):
@@ -120,7 +286,7 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
     knowledge = KnowledgeSearch(connectors, spec.rag_fallback_connector)
     raw_roles = context.get("user_roles")
     roles = tuple(raw_roles) if raw_roles is not None else None
-    seen: dict[tuple[str, str], dict] = {}
+    seen: dict[tuple[str, str], tuple[dict, str | None, str]] = {}
     model = None
 
     async def prepare_context(state: CoreAgentState) -> dict:
@@ -201,44 +367,85 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
             key: session[key] for key in ("company_id", "company_ids") if key in session
         }}
 
+        request_id = _sanitize_request_id(context.get("request_id"))
+        base_companies = _effective_company_ids(effective)
+
         async def dispatch(tool, args):
             if tool.is_write and (
                 spec.approval_hook is None or await spec.approval_hook(tool, deepcopy(args), deepcopy(effective)) is not True
             ):
-                return {"error": "Explicit human approval is required."}
+                result = {"error": "Explicit human approval is required."}
+                _, serialized, payload_bytes = _serialize_tool_payload(result)
+                _emit_tool_log(
+                    request_id=request_id, agent_id=spec.agent_id, tool_name=tool.name,
+                    effective_company_ids=base_companies, elapsed_ms=0.0, payload_bytes=payload_bytes,
+                    records_found=None, error_category="permission_denied", status="error",
+                )
+                return result, "permission_denied", serialized
 
             filters = {key: value for key, value in args.items() if key in _PUBLIC_FILTERS}
             await adispatch_custom_event("tool_start", {"tool": tool.name, "input": filters}, config=config)
             started = time.perf_counter()
+            error_category = None
+            is_rag = tool is KNOWLEDGE_TOOL
             try:
                 result = await (
-                    knowledge.execute(args, deepcopy(effective)) if tool is KNOWLEDGE_TOOL
+                    knowledge.execute(args, deepcopy(effective)) if is_rag
                     else connectors.execute_tool(tool, deepcopy(args), deepcopy(effective))
                 )
                 if not isinstance(result, dict):
-                    raise TypeError("Connector result must be a dictionary")
-            except Exception:
-                logger.warning("Agent %s tool %s failed", spec.agent_id, tool.name)
+                    raise _InvalidConnectorResponseError("Connector result must be a dictionary")
+                error_category = classify_tool_error(result=result, is_rag=is_rag)
+            except Exception as exc:
+                error_category = classify_tool_error(exc, is_rag=is_rag)
                 result = {"error": "The tool could not retrieve data. Check the filters or try again."}
+            elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
             count = _records(result)
-            await adispatch_custom_event("tool_end", {
-                "tool": tool.name, "elapsed_ms": round((time.perf_counter() - started) * 1000, 2),
-                "records_found": count, "status": "error" if result.get("error") else "success",
-            }, config=config)
-            return result
+            status = "error" if (error_category is not None or result.get("error")) else "success"
+            if status == "error" and error_category is None:
+                error_category = "connector_exception"
+            _, serialized, payload_bytes = _serialize_tool_payload(result)
+            _emit_tool_log(
+                request_id=request_id, agent_id=spec.agent_id, tool_name=tool.name,
+                effective_company_ids=_effective_company_ids(effective, result),
+                elapsed_ms=elapsed_ms, payload_bytes=payload_bytes,
+                records_found=count, error_category=error_category, status=status,
+            )
+            event_payload = {
+                "tool": tool.name, "elapsed_ms": elapsed_ms,
+                "records_found": count, "status": status,
+            }
+            if error_category is not None:
+                event_payload["error_category"] = error_category
+            await adispatch_custom_event("tool_end", event_payload, config=config)
+            return result, error_category, serialized
 
         tasks = {}
         prepared = []
         for call in state["messages"][-1].tool_calls:
             tool = retriever.tools.get(call["name"])
             if tool is None or tool.name not in state["selected_tools"] or not retriever.eligible(tool, roles):
-                prepared.append((call, None, {}, None, {"error": "Tool unavailable or requires explicit approval."}))
+                err = {"error": "Tool unavailable or requires explicit approval."}
+                _, serialized, payload_bytes = _serialize_tool_payload(err)
+                _emit_tool_log(
+                    request_id=request_id, agent_id=spec.agent_id, tool_name=call["name"],
+                    effective_company_ids=base_companies, elapsed_ms=0.0, payload_bytes=payload_bytes,
+                    records_found=None, error_category="permission_denied", status="error",
+                )
+                prepared.append((call, None, {}, None, (err, "permission_denied", serialized)))
                 continue
             try:
                 args = tool.schema.model_validate(call["args"]).model_dump(mode="json", exclude_none=True)
             except ValidationError as exc:
                 fields = sorted({".".join(map(str, error["loc"])) for error in exc.errors()})
-                prepared.append((call, None, {}, None, {"error": "Invalid tool arguments.", "fields": fields}))
+                err = {"error": "Invalid tool arguments.", "fields": fields}
+                _, serialized, payload_bytes = _serialize_tool_payload(err)
+                _emit_tool_log(
+                    request_id=request_id, agent_id=spec.agent_id, tool_name=call["name"],
+                    effective_company_ids=base_companies, elapsed_ms=0.0, payload_bytes=payload_bytes,
+                    records_found=None, error_category="validation_error", status="error",
+                )
+                prepared.append((call, None, {}, None, (err, "validation_error", serialized)))
                 continue
             key = (tool.name, json.dumps(args, sort_keys=True))
             prepared.append((call, tool, args, key, None))
@@ -254,13 +461,14 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
         answers = []
         unresolved = False
         for call, tool, args, key, error in prepared:
-            result = error if error is not None else seen[key]
-            payload = _scrub(result)
-            if not payload or _records(payload) == 0:
-                payload["hint"] = "No matching records. Review the scope, date range or filters."
-            messages.append(ToolMessage(
-                name=call["name"], tool_call_id=call["id"], content=json.dumps(payload, ensure_ascii=False, default=str),
-            ))
+            result, error_category, serialized = error if error is not None else seen[key]
+            if error_category is not None:
+                categories = list(metadata.get("error_categories") or [])
+                if error_category not in categories:
+                    categories.append(error_category)
+                metadata["error_categories"] = categories
+                metadata["last_error_category"] = error_category
+            messages.append(ToolMessage(name=call["name"], tool_call_id=call["id"], content=serialized))
             if tool is None:
                 unresolved = True
                 continue

@@ -1,6 +1,6 @@
 # Rencana Perbaikan Arsitektur AI Agent FastPrint ERP (`erp-langgraph`)
 
-> **Status Dokumen:** Terkunci (Hasil `/grill-me`) — Menunggu verifikasi Gate 2, verifikasi staging Gate 1 masih terbuka (14/16 Step Aktif Done; Step 17–20 `Deferred`)
+> **Status Dokumen:** Terkunci (Hasil `/grill-me`) — Phase 6 berjalan (15/16 Step Aktif Done; Step 17–20 `Deferred`; verifikasi staging Gate 1 & Gate 2 masih terbuka)
 > **Branch Eksekusi:** `feat/agent-architecture-hardening` (cabang dari `master`)
 > **Scope Aktif:** Phase 1–6 (`Step 1` s/d `Step 16`) — Memperkuat FastPrint ERP modular (`app/framework/` + `app/agents/fastprint_erp/`)
 > **Scope Ditunda (`Deferred`):** Phase 7 (`Step 17–19`: HR Policy & Talenta Personal) dan Phase 8 (`Step 20`: Scale-out Multi-Worker & Ekstraksi Shared Runtime)
@@ -87,7 +87,7 @@ Status yang valid: `Pending` | `In Progress` | `Done` | `Blocked` | `Waiting Gat
 | **Step 12** | 4 | P1 | Reference Agent HTTP (2 Identitas), Typed Context & Dokumen Onboarding | `Done` | 2026-11-30 | `arch(step-12)` | 11 tes terfokus dan suite penuh 291 tes lulus, Ruff 0 error | Perbaiki link absolut `ARCHITECTURE_MAP.md`, 2 trace, kontrak agent |
 | **Step 13** | 5 | P1 | Pin Versi Dependency (`requirements.in` + Locked `requirements.txt`) | `Done` | 2026-11-30 | `arch(step-13)` | 291 tes lulus di virtualenv Python 3.11 bersih, Ruff 0 error | Build deterministik Python 3.11 di CI & Dockerfile |
 | **Step 14** | 5 | P1 | Deploy Tested SHA, Build-Before-Restart, Readiness Smoke & Rollback | `Done` | 2026-11-30 | `arch(step-14)` | 4 tes smoke dan suite penuh 295 tes lulus, Ruff 0 error | Docker Compose VPS tanpa secret baru + `rollback.sh` (**Gate 2**) |
-| **Step 15** | 6 | P2 | Kategorisasi Error & Structured Redacted Logging | `Waiting Gate` | - | `arch(step-15)` | - | Korelasi `request_id`, `agent_id`, `tool`, scope, `error_category` |
+| **Step 15** | 6 | P2 | Kategorisasi Error & Structured Redacted Logging | `Done` | 2026-11-30 | `arch(step-15)` | 15 tes terfokus dan suite penuh 306 tes lulus, Ruff 0 error | Korelasi `request_id`, `agent_id`, `tool`, scope, `error_category` |
 | **Step 16** | 6 | P2 | Telemetri Token/Payload, Benchmark Diperluas & Eval Lexical vs Hybrid | `Pending` | - | `arch(step-16)` | - | Ukur token provider, payload bytes, p50/p95 & Recall@10 (**Gate 3**) |
 | **Step 17** | 7A | P2 | *(Deferred)* Isolasi Koleksi & Audiens RAG di Sisi Server | `Deferred` | - | `arch(step-17)` | - | Dibuka kembali bila pilot HR diaktifkan |
 | **Step 18** | 7A | P2 | *(Deferred)* Pilot Agent `hr_policy` Read-Only & Suite Isolasi HR | `Deferred` | - | `arch(step-18)` | - | Dibuka kembali bila dokumen & owner HR siap |
@@ -671,3 +671,4 @@ flowchart TD
 - **2026-11-30 — Step 12:** Ditambahkan kontrak konteks, contoh agent HTTP dua identitas, trace, dan panduan onboarding dengan tautan relatif (11 tes terfokus dan suite penuh 291 tes lulus, Ruff 0 error).
 - **2026-11-30 — Step 13:** Dependency langsung dan transitif dikunci; pip check dan resolusi wheel Linux x86_64 lulus (291 tes lulus di virtualenv Python 3.11 bersih, Ruff 0 error).
 - **2026-11-30 — Step 14:** Deploy memakai SHA CI, build sebelum restart, dan menguji health/readiness; simulasi lokal gagal-build, retry, dan rollback lulus (4 tes smoke dan suite penuh 295 tes lulus, Ruff 0 error).
+- **2026-11-30 — Step 15:** Dispatch engine mengklasifikasikan 8 kategori error tool dan mencatat structured JSON log teredaksi di engine serta gateway chat/SSE berkorelasi `request_id` tanpa membocorkan token/key/PDF (15 tes terfokus dan suite penuh 306 tes lulus, Ruff 0 error).
