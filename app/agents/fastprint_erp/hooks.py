@@ -14,7 +14,7 @@ from app.agents.fastprint_erp.branches import (
 )
 from app.agents.fastprint_erp.connector import DOCUMENT_NUMBER, HQ_COMPANIES, FastPrintConnectorV2, company_ids
 from app.agents.fastprint_erp.entity_links import build_entity_links
-from app.agents.fastprint_erp.formatters import format_report, format_stock_by_company
+from app.agents.fastprint_erp.formatters import INCOMPLETE_TOTAL_NOTE, format_report, format_stock_by_company
 from app.agents.fastprint_erp.helpers import build_table_query_meta
 from app.core.config import settings
 from app.core.context import get_current_erp_date, is_analytical_thinking_query, resolve_tool_record_count
@@ -284,5 +284,7 @@ async def fastprint_post_tool_hook(
     )
     unbalanced = tool.name == "get_balance_sheet" and re.search(r"tidak (?:seimbang|balance)|unbalanced", query, re.I)
     pdf = tool.name == "reconcile_bank_statement"
-    answer = format_report(tool.name, result) if (not analytical and not sales_matrix) or unbalanced or pdf else None
+    answer = format_report(tool.name, result)
+    if (analytical or sales_matrix) and not (unbalanced or pdf or (answer and answer.endswith(INCOMPLETE_TOTAL_NOTE))):
+        answer = None
     return PostToolResult(metadata, answer)

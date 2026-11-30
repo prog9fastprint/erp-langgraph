@@ -137,6 +137,18 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsNone(post.deterministic_answer)
 
+    async def test_analytical_followup_keeps_partial_financial_report_deterministic(self):
+        post = await fastprint_post_tool_hook(
+            "Kenapa laba bersih turun?", tool("get_profit_and_loss"), {}, {
+                "company_id": 3, "company_ids": [3, 4], "is_multi_company": True,
+                "multi_company_results": {3: {"summary": {"net_profit": 1234}}},
+                "unauthorized_companies": [4],
+            }, {}, {},
+        )
+        self.assertIn("Rp 1.234,00", post.deterministic_answer)
+        self.assertIn("Total tidak dapat dihitung", post.deterministic_answer)
+        self.assertNotIn("| Total |", post.deterministic_answer)
+
     def test_financial_reports_do_not_fill_missing_numbers(self):
         data = {
             "summary": {"net_profit": 2000},
@@ -164,12 +176,12 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
                 4: {"summary": {"difference": 0}},
             },
         })
-        self.assertIn("Semua Cabang", report)
+        self.assertIn("Sebagian Cabang (2/4 berhasil)", report)
         self.assertIn("Rp 1.200,00", report)
         self.assertIn("Rp 0,00", report)
         sales = format_report("get_sales_summary", {
             "is_multi_company": True, "company_ids": [3, 4],
-            "confirmed_metrics": {"realized_revenue": 9000},
+            "confirmed_metrics": {"orders_count": 2, "realized_revenue": 9000},
             "by_branch": [{"company_id": 4, "order_count": 2, "total_revenue": 3000}],
         })
         self.assertIn("Rp 9.000,00", sales)
@@ -201,7 +213,7 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
             ],
         }
         report = format_report("get_top_selling_products", native_payload)
-        self.assertIn("### Produk Terlaris (Semua Cabang)", report)
+        self.assertIn("### Produk Terlaris (Head Office, Main Store, Makassar, Jakarta)", report)
         self.assertIn("| 1 | 2610128 | HEAD L210 | Head | 1.881 | Rp 1.661.422.140,00 |", report)
         self.assertIn("| 2 | 265013 | HEAD TX800 | Head | 120,5 | Rp 310.000.000,00 |", report)
         self.assertIn("Total Top 2 produk: 2.001,5 unit · Rp 1.971.422.140,00", report)
@@ -230,11 +242,12 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
             },
         }
         merged = format_report("get_top_selling_products", fallback_payload)
-        self.assertIn("### Produk Terlaris (Main Store, Jakarta)", merged)
+        self.assertIn("### Produk Terlaris (Sebagian Cabang (2/3 berhasil))", merged)
         self.assertIn("| 1 | 2610128 | HEAD L210 | Head | 1.321 | Rp 1.132.768.288,00 |", merged)
         self.assertIn("| 2 | 50014 | MESIN PRESS | Mesin | 40 | Rp 150.000.000,00 |", merged)
         self.assertNotIn("2650115", merged)
-        self.assertIn("Data sebagian cabang tidak tersedia.", merged)
+        self.assertIn("Total tidak dapat dihitung (sebagian data metrik/cabang tidak tersedia)", merged)
+        self.assertNotIn("Total Top", merged)
 
         post = await fastprint_post_tool_hook(
             "berikan 10 produk terlaris di semua cabang",
@@ -264,7 +277,7 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
                 8: {"products": [{"rank": 1, "code": "50014", "name": "MESIN", "category": "Mesin", "total_qty": 12, "total_revenue": 600000000}]},
             },
         })
-        self.assertIn("### Produk Terlaris per Cabang (Main Store, Jakarta)", per_branch_report)
+        self.assertIn("### Produk Terlaris per Cabang (Sebagian Cabang (2/3 berhasil))", per_branch_report)
         self.assertIn("#### Main Store", per_branch_report)
         self.assertIn("#### Jakarta", per_branch_report)
         self.assertIn("#### Makassar\nAkses ke cabang ini tidak tersedia.", per_branch_report)

@@ -2,7 +2,7 @@
 
 from decimal import Decimal, InvalidOperation
 
-from app.agents.fastprint_erp.branches import COMPANY_NAME_MAP
+from app.agents.fastprint_erp.branches import COMPANY_NAME_MAP, format_scope_label
 
 P_AND_L = (
     ("total_revenue", "Pendapatan Usaha"), ("cogs", "Beban Pokok Penjualan"),
@@ -29,6 +29,7 @@ REPORTS = {
     "get_account_balance": ("Saldo Akun", (("ending_balance", "Saldo Akhir"), ("net_balance", "Saldo Bersih"))),
 }
 CRITICAL = {"get_profit_and_loss", "get_balance_sheet", "get_bank_reconciliation_summary", "reconcile_bank_statement"}
+INCOMPLETE_TOTAL_NOTE = "Total tidak dapat dihitung (sebagian data metrik/cabang tidak tersedia)"
 
 
 def _number(value):
@@ -62,8 +63,24 @@ def _qty(value) -> str:
     return f"{normalized:,.2f}".rstrip("0").rstrip(".").translate(str.maketrans(",.", ".,"))
 
 
-def _scope_title(targets) -> str:
-    return "Semua Cabang" if len(targets) > 3 else ", ".join(_company({}, cid) for cid in targets)
+def _missing_companies(data, targets, branches):
+    missing = dict.fromkeys((
+        *(data.get("missing_company_ids") or ()),
+        *(data.get("unauthorized_companies") or ()),
+        *(data.get("company_errors") or {}),
+    ))
+    if branches:
+        missing.update(dict.fromkeys(cid for cid in targets if cid not in branches))
+    return list(dict.fromkeys(
+        int(cid) for cid in missing
+        if type(cid) is int or (isinstance(cid, str) and cid.isdecimal())
+    ))
+
+
+def _scope_title(data, targets, missing) -> str:
+    return format_scope_label(
+        targets, all_branches_requested=data.get("all_branches_requested") is True, missing_company_ids=missing,
+    )
 
 
 def _cell(value) -> str:
@@ -148,7 +165,7 @@ def _summary(data):
     return summary
 
 
-def _report(name, data, title=None):
+def _report(name, data, title=None, *, partial_scope=False):
     label, metrics = REPORTS[name]
     lines = [f"### {label} ({_cell(title or _company(data))})"]
     period = data.get("period")
@@ -159,14 +176,19 @@ def _report(name, data, title=None):
     elif data.get("date_from") or data.get("date_to"):
         lines.append(f"Periode {_cell(data.get('date_from'))} s/d {_cell(data.get('date_to'))}")
     values = _summary(data)
-    _table(lines, ("Metrik", "Nilai"), [(metric, _value(values.get(key), key)) for key, metric in metrics])
+    incomplete = data.get("is_multi_company") and (
+        partial_scope or any(_number(values.get(key)) is None for key, _ in metrics)
+    )
+    _table(lines, ("Metrik", "Nilai"), [
+        (metric, _value(None if incomplete else values.get(key), key)) for key, metric in metrics
+    ])
     if name == "get_sales_summary":
         for key, column, identify in (
             ("by_branch", "Cabang", _company),
             ("monthly_breakdown", "Bulan", lambda row: row.get("month")),
         ):
             entries = _list(data, key)
-            if entries:
+            if entries and (not incomplete or key == "by_branch"):
                 _table(lines, (column, "Pesanan", "Omzet"), [
                     (identify(row), _value(row.get("order_count"), "orders_count"), _value(row.get("total_revenue")))
                     for row in entries
@@ -196,7 +218,7 @@ def _report(name, data, title=None):
             for row in accounts
         ])
     check = values.get("net_balance_check")
-    if isinstance(check, dict):
+    if isinstance(check, dict) and not incomplete:
         flag = check.get("is_balanced")
         balance = "Seimbang" if flag is True else "Tidak seimbang" if flag is False else "Status belum tersedia"
         lines.append(f"\n**{balance}** · Selisih {_value(check.get('difference'))}")
@@ -208,35 +230,45 @@ def _report(name, data, title=None):
              _value(row.get("total_debit")), _value(row.get("total_credit")), _value(row.get("difference")))
             for row in unbalanced
         ])
+    if incomplete:
+        lines.append(f"\n{INCOMPLETE_TOTAL_NOTE}")
     return "\n".join(lines)
 
 
 def _multi_report(name, data, branches):
     label, metrics = REPORTS[name]
     targets = data.get("company_ids") or list(branches)
-    scope = _scope_title(targets)
-    lines = [f"### {label} ({scope})"]
+    missing = _missing_companies(data, targets, branches)
+    scope = _scope_title(data, targets, missing)
+    lines = [f"### {label} ({_cell(scope)})"]
     for key in ("as_of_date", "date_from", "date_to"):
         matches = {row.get(key) for row in branches.values() if row.get(key)}
         if len(matches) == 1:
             lines.append(f"{ {'as_of_date': 'Posisi per', 'date_from': 'Dari', 'date_to': 'Sampai'}[key] } {_cell(next(iter(matches)))}")
-    rows = [(_company(branches.get(cid, {}), cid), *(
-        _value(_summary(branches.get(cid, {})).get(key), key) for key, _ in metrics
-    )) for cid in targets]
-    if name != "get_bank_reconciliation_summary" and all(cid in branches for cid in targets):
-        totals = []
-        for key, _ in metrics:
-            amounts = [_number(_summary(branches[cid]).get(key)) for cid in targets]
-            totals.append(_value(sum(amounts), key) if all(amount is not None for amount in amounts)
-                          and not key.endswith("_percent") else "—")
+    summaries = {cid: _summary(branch) for cid, branch in branches.items()}
+    row_ids = list(dict.fromkeys((*targets, *missing)))
+    amounts = {
+        cid: {key: _number(summaries.get(cid, {}).get(key)) for key, _ in metrics}
+        for cid in row_ids
+    }
+    rows = [
+        (_company(branches.get(cid, {}), cid), *(_value(row[key], key) for key, _ in metrics))
+        for cid, row in amounts.items()
+    ]
+    incomplete = bool(missing) or any(value is None for row in amounts.values() for value in row.values())
+    if not incomplete and amounts and name != "get_bank_reconciliation_summary":
+        totals = [
+            "—" if key.endswith("_percent") else _value(sum(row[key] for row in amounts.values()), key)
+            for key, _ in metrics
+        ]
         rows.append(("Total", *totals))
     _table(lines, ("Cabang", *(metric for _, metric in metrics)), rows)
     if name in {"get_profit_and_loss", "get_balance_sheet", "get_account_balance"}:
         for cid, result in branches.items():
             if any(result.get(key) for key in ("breakdown", "unbalanced_entries", "accounts")):
                 lines.extend(("", _report(name, result, _company(result, cid))))
-    if data.get("company_errors") or data.get("unauthorized_companies"):
-        lines.append("\nData sebagian cabang tidak tersedia.")
+    if incomplete:
+        lines.append(f"\n{INCOMPLETE_TOTAL_NOTE}")
     return "\n".join(lines)
 
 
@@ -244,7 +276,7 @@ def _format_mc_get_bank_reconciliation_summary(data, branches):
     return _multi_report("get_bank_reconciliation_summary", data, branches)
 
 
-def format_pdf(data):
+def format_pdf(data, *, partial_scope=False):
     meta = data.get("statement_meta") or {}
     balance = f"Saldo awal {_value(meta.get('saldo_awal'))} · Saldo akhir {_value(meta.get('saldo_akhir'))}"
     account = f"{_cell(meta.get('bank_code'))} `{_cell(meta.get('account_number'))}`"
@@ -256,9 +288,9 @@ def format_pdf(data):
         lines.append("\nPilih cakupan cabang untuk mencocokkan mutasi dengan buku besar ERP.")
         return "\n".join(lines)
     state = data.get("status")
-    if state:
+    if state and not partial_scope:
         lines.append(f"Status rekonsiliasi: {'KLOP 100%' if state == 'KLOP_100' else _cell(state)}")
-    s = _summary(data)
+    s = {} if partial_scope else _summary(data)
     _table(lines, ("Mutasi", "Rekening Koran", "Buku Besar ERP", "Selisih"), [
         ("Uang masuk", _value(s.get("bank_total_cr")), _value(s.get("erp_total_debit")), _value(s.get("difference_inflow"))),
         ("Uang keluar", _value(s.get("bank_total_db")), _value(s.get("erp_total_credit")), _value(s.get("difference_outflow"))),
@@ -297,6 +329,22 @@ def _top_products_meta(data, branches):
     return "qty" if sort_by == "qty" else "revenue", channel_filter, period, limit
 
 
+def _top_product_order(row, sort_by):
+    first, second = (
+        ("total_qty", "total_revenue") if sort_by == "qty" else ("total_revenue", "total_qty")
+    )
+    return (row[first] is not None, row[first], row[second] is not None, row[second])
+
+
+def _complete_product_metrics(products):
+    return isinstance(products, list) and all(
+        isinstance(row, dict)
+        and _number(row.get("total_qty")) is not None
+        and _number(row.get("total_revenue")) is not None
+        for row in products
+    )
+
+
 def _aggregate_top_products(data, branches):
     effective_sort, channel_filter, period, limit = _top_products_meta(data, branches)
     wants_dist = bool(data.get("include_branch_breakdown"))
@@ -317,10 +365,11 @@ def _aggregate_top_products(data, branches):
                 "total_revenue": Decimal("0"),
                 "by_branch": [],
             })
-            qty_val = _number(row.get("total_qty")) or Decimal("0")
-            rev_val = _number(row.get("total_revenue")) or Decimal("0")
-            bucket["total_qty"] += qty_val
-            bucket["total_revenue"] += rev_val
+            qty_val = _number(row.get("total_qty"))
+            rev_val = _number(row.get("total_revenue"))
+            for field, value in (("total_qty", qty_val), ("total_revenue", rev_val)):
+                subtotal = bucket[field]
+                bucket[field] = subtotal + value if subtotal is not None and value is not None else None
             if wants_dist:
                 bucket["by_branch"].append({
                     "company_id": branch.get("company_id", cid),
@@ -330,10 +379,7 @@ def _aggregate_top_products(data, branches):
                 })
     ranked = sorted(
         merged.values(),
-        key=lambda item: (
-            item["total_qty"] if effective_sort == "qty" else item["total_revenue"],
-            item["total_revenue"] if effective_sort == "qty" else item["total_qty"],
-        ),
+        key=lambda item: _top_product_order(item, effective_sort),
         reverse=True,
     )
     cap = limit if isinstance(limit, int) and limit > 0 else 10
@@ -341,7 +387,7 @@ def _aggregate_top_products(data, branches):
     if wants_dist:
         for item in top:
             item["by_branch"].sort(
-                key=lambda b: (b["total_qty"], b["total_revenue"]) if effective_sort == "qty" else (b["total_revenue"], b["total_qty"]),
+                key=lambda branch: _top_product_order(branch, effective_sort),
                 reverse=True,
             )
     else:
@@ -350,9 +396,10 @@ def _aggregate_top_products(data, branches):
     return top, effective_sort, channel_filter, period
 
 
-def _append_top_products_block(lines, products):
+def _append_top_products_block(lines, products, *, show_total):
     if not products:
-        lines.append("\nTidak ada penjualan produk pada periode dan cakupan ini.")
+        if show_total:
+            lines.append("\nTidak ada penjualan produk pada periode dan cakupan ini.")
         return
     rows = [
         (
@@ -366,21 +413,30 @@ def _append_top_products_block(lines, products):
         for idx, row in enumerate(products, start=1)
     ]
     _table(lines, ("Peringkat", "SKU", "Produk", "Kategori", "Qty Terjual", "Omzet"), rows)
-    top_qty = sum((_number(row.get("total_qty")) or Decimal("0")) for row in products)
-    top_rev = sum((_number(row.get("total_revenue")) or Decimal("0")) for row in products)
-    lines.append(f"\nTotal Top {len(products)} produk: {_qty(top_qty)} unit · {_value(top_rev)}")
+    if show_total:
+        top_qty = sum(_number(row.get("total_qty")) for row in products)
+        top_rev = sum(_number(row.get("total_revenue")) for row in products)
+        lines.append(f"\nTotal Top {len(products)} produk: {_qty(top_qty)} unit · {_value(top_rev)}")
 
 
 def _format_top_selling_products(data, branches):
     targets = data.get("company_ids") or list(branches) or ([data["company_id"]] if data.get("company_id") else [])
-    scope = _scope_title(targets) if targets else _company(data)
+    missing = _missing_companies(data, targets, branches)
+    scope = _scope_title(data, targets, missing) if targets or missing else _company(data)
     per_branch = data.get("group_by") == "per_branch" and bool(branches)
+    sources = branches.values() if branches else (data,)
+    show_total = not missing and all(
+        _complete_product_metrics(source.get("products")) for source in sources
+    )
 
     if branches and not per_branch:
         products, sort_by, channel_filter, period = _aggregate_top_products(data, branches)
     else:
         sort_by, channel_filter, period, _ = _top_products_meta(data, branches)
         products = _list(data, "products")
+        show_total = show_total and all(
+            _complete_product_metrics(row["by_branch"]) for row in products if row.get("by_branch") is not None
+        )
 
     heading = "Produk Terlaris per Cabang" if per_branch else "Produk Terlaris"
     lines = [f"### {heading} ({_cell(scope)})"]
@@ -396,15 +452,15 @@ def _format_top_selling_products(data, branches):
 
     if per_branch:
         denied = set(data.get("unauthorized_companies") or ())
-        for cid in dict.fromkeys([*targets, *denied]):
+        for cid in dict.fromkeys([*targets, *missing]):
             branch = branches.get(cid)
             lines.append(f"\n#### {_cell(_company(branch or {}, cid))}")
             if branch is None:
                 lines.append("Akses ke cabang ini tidak tersedia." if cid in denied else "Data cabang gagal diambil.")
             else:
-                _append_top_products_block(lines, _list(branch, "products"))
+                _append_top_products_block(lines, _list(branch, "products"), show_total=show_total)
     else:
-        _append_top_products_block(lines, products)
+        _append_top_products_block(lines, products, show_total=show_total)
         dist_rows = [
             (
                 row.get("code"),
@@ -414,26 +470,28 @@ def _format_top_selling_products(data, branches):
                 _value(b_row.get("total_revenue")),
             )
             for row in products
-            for b_row in (row.get("by_branch") or [])
-            if isinstance(b_row, dict)
+            for b_row in _list(row, "by_branch")
         ]
         if dist_rows:
             lines.append("\n#### Distribusi per Cabang")
             _table(lines, ("SKU", "Produk", "Cabang", "Qty Terjual", "Omzet"), dist_rows)
 
-    if data.get("company_errors") or data.get("unauthorized_companies"):
-        lines.append("\nData sebagian cabang tidak tersedia.")
+    if not show_total:
+        lines.append(f"\n{INCOMPLETE_TOTAL_NOTE}")
     return "\n".join(lines)
 
 
 def format_report(tool, data) -> str | None:
     branches = data.get("multi_company_results") or {}
     if tool == "reconcile_bank_statement":
-        if branches:
-            return "\n\n".join(
-                f"#### {_company(result, cid)}\n{format_pdf(result)}" for cid, result in branches.items()
-            )
-        return format_pdf(data)
+        targets = data.get("company_ids") or list(branches)
+        missing = _missing_companies(data, targets, branches)
+        report = "\n\n".join(
+            f"#### {_company(result, cid)}\n{format_pdf(result)}" for cid, result in branches.items()
+        ) if branches else format_pdf(data, partial_scope=bool(missing))
+        if missing:
+            return f"**{_scope_title(data, targets, missing)}**\n\n{report}\n\n{INCOMPLETE_TOTAL_NOTE}"
+        return report
     if tool == "get_top_selling_products" and data.get("is_multi_company"):
         return _format_top_selling_products(data, branches)
     if tool not in CRITICAL and not (tool in REPORTS and data.get("is_multi_company")):
@@ -444,6 +502,7 @@ def format_report(tool, data) -> str | None:
         return _multi_report(tool, data, branches)
     if data.get("is_multi_company"):
         targets = data.get("company_ids") or []
-        scope = _scope_title(targets)
-        return _report(tool, data, scope)
+        missing = _missing_companies(data, targets, branches)
+        scope = _scope_title(data, targets, missing)
+        return _report(tool, data, scope, partial_scope=bool(missing))
     return _report(tool, data)

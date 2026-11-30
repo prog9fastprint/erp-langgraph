@@ -1,6 +1,6 @@
 # Rencana Perbaikan Arsitektur AI Agent FastPrint ERP (`erp-langgraph`)
 
-> **Status Dokumen:** Terkunci (Hasil `/grill-me`) — Eksekusi dimulai (5/16 Step Aktif Done; Step 17–20 `Deferred`)
+> **Status Dokumen:** Terkunci (Hasil `/grill-me`) — Menunggu verifikasi staging Gate 1 (6/16 Step Aktif Done; Step 17–20 `Deferred`)
 > **Branch Eksekusi:** `feat/agent-architecture-hardening` (cabang dari `master`)
 > **Scope Aktif:** Phase 1–6 (`Step 1` s/d `Step 16`) — Memperkuat FastPrint ERP modular (`app/framework/` + `app/agents/fastprint_erp/`)
 > **Scope Ditunda (`Deferred`):** Phase 7 (`Step 17–19`: HR Policy & Talenta Personal) dan Phase 8 (`Step 20`: Scale-out Multi-Worker & Ekstraksi Shared Runtime)
@@ -78,8 +78,8 @@ Status yang valid: `Pending` | `In Progress` | `Done` | `Blocked` | `Waiting Gat
 | **Step 3** | 1 | P0 | Fail-Closed Role & Scope pada Pre-Hook PDF Attachment | `Done` | 2026-11-30 | `arch(step-03)` | 17 tes lulus, Ruff 0 error | Tutup bypass `roles is None` & validasi scope PDF inspect |
 | **Step 4** | 1 | P0 | Gateway Trust Boundary, CLI Explicit Context & Matriks Tes HTTP/SSE | `Done` | 2026-11-30 | `arch(step-04)` | 272 tes lulus, Ruff 0 error | Fail-closed penuh di `main.py` + `cli.py` eksplisit + tes HTTP/SSE |
 | **Step 5** | 2 | P0 | Helper Kanonik `format_scope_label` & Propagasi Metadata Cakupan | `Done` | 2026-11-30 | `arch(step-05)` | 28 tes lulus, Ruff 0 error | Nama cabang aktual ≤5, `>5` `"N Cabang Terpilih"`, hapus `len > 3` |
-| **Step 6** | 2 | P0 | Anti-Koersi Nol Top Products & Sembunyikan Total Parsial Multi-Company | `Pending` | - | `arch(step-06)` | - | Nol sah `0`, rusak `—`, sembunyikan Total saat tidak lengkap (**Gate 1**) |
-| **Step 7** | 3 | P1 | Kontrak `PreflightHook` di `AgentSpec` & Lepas Hardcode Gateway | `Pending` | - | `arch(step-07)` | - | Hapus `if spec.agent_id == "fastprint_erp"` di `app/main.py` |
+| **Step 6** | 2 | P0 | Anti-Koersi Nol Top Products & Sembunyikan Total Parsial Multi-Company | `Done` | 2026-11-30 | `arch(step-06)` | 20 tes terfokus dan 281 tes suite penuh lulus, Ruff 0 error | Nol sah `0`, rusak `—`, sembunyikan Total saat tidak lengkap (**Gate 1**) |
+| **Step 7** | 3 | P1 | Kontrak `PreflightHook` di `AgentSpec` & Lepas Hardcode Gateway | `Waiting Gate` | - | `arch(step-07)` | - | Hapus `if spec.agent_id == "fastprint_erp"` di `app/main.py` |
 | **Step 8** | 3 | P1 | Konfigurasi Efektif `ENABLE_RAG` & Sinkronisasi `/health/ready` | `Pending` | - | `arch(step-08)` | - | Composition root + readiness sesuai tool aktual |
 | **Step 9** | 4 | P1 | Validasi Referensi Tool → Connector & Pinned Tools saat Registrasi | `Pending` | - | `arch(step-09)` | - | Deteksi salah nama connector sebelum trafik pertama |
 | **Step 10** | 4 | P1 | Test Konsistensi Katalog 37 Tool & Migrasi Kepemilikan ke Plugin | `Pending` | - | `arch(step-10)` | - | Safety net + pindah `CORE_TOOL_DEFINITIONS` ke `fastprint_erp/catalog.py` |
@@ -635,7 +635,7 @@ flowchart TD
 ## 6. Checklist Checkpoint Gates (Staging & Operasional)
 
 ### Gate 1 — Setelah Step 6 (Seluruh P0 Selesai)
-- [ ] `unittest discover tests` lulus 100% & `ruff check app cli.py scripts tests` mengembalikan 0 error.
+- [x] `unittest discover tests` lulus 100% & `ruff check app cli.py scripts tests` mengembalikan 0 error. Verifikasi lokal 2026-11-30: 281 tes lulus.
 - [ ] Uji 2 akun staging melalui Django BFF (Finance vs non-Finance, cabang terbatas vs multi-cabang) pada chat & SSE: akses sah berjalan normal, akses negatif ditolak tanpa membaca PGVector/ERP.
 - [ ] Cocokkan laporan P&L, Neraca, Top Products, dan Stok multi-cabang di staging dengan snapshot ERP aktual (nol valid tampil `0`, nilai hilang tampil `—` tanpa angka Total, 4 cabang pilihan menampilkan nama cabang aktual bukan `"Semua Cabang"`).
 
@@ -661,3 +661,4 @@ flowchart TD
 - **2026-11-30 — Step 3:** Inspeksi PDF mewajibkan trust lampiran, role bank, dan company grant yang cocok (17 tes lulus, Ruff 0 error).
 - **2026-11-30 — Step 4:** Gateway chat dan SSE memerlukan grant company dari BFF terverifikasi; CLI mengirim konteks lokal eksplisit (272 tes lulus, Ruff 0 error).
 - **2026-11-30 — Step 5:** Label kanonik membedakan cabang terpilih, semua cabang terakses, dan hasil parsial (28 tes lulus, Ruff 0 error).
+- **2026-11-30 — Step 6:** Laporan mempertahankan nol ERP, menandai nilai tidak tersedia, dan menahan total parsial (20 tes terfokus dan 281 tes lulus, Ruff 0 error).
