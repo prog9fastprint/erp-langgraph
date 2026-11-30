@@ -138,7 +138,7 @@ async def health_check():
 
 
 @app.get("/health/ready", summary="Readiness check", tags=["System"])
-async def readiness_check():
+async def readiness_check(request: Request):
     """
     Report boolean readiness status for LLM provider, ERP connection config, and Vector DB
     without exposing URLs, credentials, or internal environment details.
@@ -154,6 +154,8 @@ async def readiness_check():
     erp_configured = bool((settings.ERP_BASE_URL or "").strip())
     vector_db_configured = bool((getattr(vector_service, "db_url", None) or settings.VECTOR_DB_URL or "").strip())
     is_ready = llm_configured and erp_configured
+    registry = _get_app_agent_registry(request.app)
+    agents_registered = registry.list_agents()
 
     payload = {
         "status": "ready" if is_ready else "degraded",
@@ -161,8 +163,9 @@ async def readiness_check():
             "llm_provider": provider,
             "llm_configured": llm_configured,
             "erp_configured": erp_configured,
-            "rag_enabled": bool(settings.ENABLE_RAG),
+            "rag_enabled": any(registry.get(agent_id).enable_rag for agent_id in agents_registered),
             "vector_db_configured": vector_db_configured,
+            "agents_registered": list(agents_registered),
         },
     }
     return JSONResponse(
@@ -328,11 +331,16 @@ def _build_chat_response(final_state: Dict[str, Any], started_at: float) -> Chat
     )
 
 
-async def _build_agent_kwargs(request: Request, payload: ChatRequest, workflow_kwargs: dict, service_key_verified: bool):
-    registry = getattr(request.app.state, "agent_registry", None)
+def _get_app_agent_registry(application: FastAPI) -> AgentRegistry:
+    registry = getattr(application.state, "agent_registry", None)
     if registry is None:
         registry = register_default_agents(AgentRegistry())
-        request.app.state.agent_registry = registry
+        application.state.agent_registry = registry
+    return registry
+
+
+async def _build_agent_kwargs(request: Request, payload: ChatRequest, workflow_kwargs: dict, service_key_verified: bool):
+    registry = _get_app_agent_registry(request.app)
     checkpointer = getattr(request.app.state, "agent_checkpointer", None)
     if checkpointer is None:
         checkpointer = CheckpointerFactory(

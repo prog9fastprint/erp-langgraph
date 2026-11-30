@@ -421,6 +421,7 @@ class TestDedicatedInternalServiceKeyAndObservability(unittest.TestCase):
             self.assertTrue(body["checks"]["llm_configured"])
             self.assertTrue(body["checks"]["erp_configured"])
             self.assertTrue(body["checks"]["vector_db_configured"])
+            self.assertIn("fastprint_erp", body["checks"]["agents_registered"])
             raw_text = resp_ready.text
             self.assertNotIn("supersecret", raw_text)
             self.assertNotIn("sk-secret-key", raw_text)
