@@ -36,6 +36,7 @@ _SECRET_KEYS = {
     "pdf_path", "file_path", "storage_path", "internal_path",
 }
 _PUBLIC_FILTERS = {"company_id", "company_ids", "date_from", "date_to", "as_of_date", "limit", "offset"}
+_LARGE_TOOL_PAYLOAD_BYTES = 32 * 1024
 ERROR_CATEGORIES = frozenset({
     "permission_denied",
     "validation_error",
@@ -187,9 +188,10 @@ def _emit_tool_log(
     error_category: str | None,
     status: str,
 ) -> None:
+    clean_req_id = _sanitize_request_id(request_id)
     entry = {
         "event": "tool_execution",
-        "request_id": _sanitize_request_id(request_id),
+        "request_id": clean_req_id,
         "agent_id": str(agent_id),
         "tool_name": str(tool_name),
         "effective_company_ids": list(effective_company_ids),
@@ -201,6 +203,58 @@ def _emit_tool_log(
     }
     log_fn = logger.warning if status == "error" else logger.info
     log_fn("%s", json.dumps(entry, ensure_ascii=False, sort_keys=True))
+    if payload_bytes > _LARGE_TOOL_PAYLOAD_BYTES:
+        logger.warning(
+            "%s",
+            json.dumps(
+                {
+                    "event": "tool_payload_large",
+                    "request_id": clean_req_id,
+                    "agent_id": str(agent_id),
+                    "tool_name": str(tool_name),
+                    "payload_bytes": int(payload_bytes),
+                    "threshold_bytes": _LARGE_TOOL_PAYLOAD_BYTES,
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            ),
+        )
+
+
+def _non_negative_int(value) -> int | None:
+    return value if type(value) is int and value >= 0 else None
+
+
+def _extract_token_usage(response: AIMessage) -> tuple[int, int, int] | None:
+    candidates = [getattr(response, "usage_metadata", None)]
+    resp_meta = getattr(response, "response_metadata", None)
+    if isinstance(resp_meta, dict):
+        for key in ("token_usage", "usage", "usage_metadata"):
+            candidates.append(resp_meta.get(key))
+    for usage in candidates:
+        if not isinstance(usage, dict):
+            continue
+        input_tokens = next(
+            (val for key in ("input_tokens", "prompt_tokens", "prompt_token_count")
+             if (val := _non_negative_int(usage.get(key))) is not None),
+            None,
+        )
+        output_tokens = next(
+            (val for key in ("output_tokens", "completion_tokens", "candidates_token_count")
+             if (val := _non_negative_int(usage.get(key))) is not None),
+            None,
+        )
+        total_tokens = next(
+            (val for key in ("total_tokens", "total_token_count")
+             if (val := _non_negative_int(usage.get(key))) is not None),
+            None,
+        )
+        if input_tokens is not None or output_tokens is not None or total_tokens is not None:
+            in_tok = input_tokens or 0
+            out_tok = output_tokens or 0
+            tot_tok = total_tokens if total_tokens is not None else (in_tok + out_tok)
+            return in_tok, out_tok, tot_tok
+    return None
 
 
 def _scrub(value):
@@ -241,7 +295,15 @@ def _finalize(message: AIMessage, metadata: dict, spec: AgentSpec) -> dict:
     if answer.startswith(marker):
         answer = answer.removeprefix(marker).strip() or _EMPTY_ANSWER
         ui.update(needs_clarification=True, query_mode="clarification", verification_status="CLARIFICATION")
-    ui.update(final_answer=answer, llm_calls=ui.get("llm_calls", 0))
+    ui.update(
+        final_answer=answer,
+        llm_calls=ui.get("llm_calls", 0),
+        input_tokens=ui.get("input_tokens", 0),
+        output_tokens=ui.get("output_tokens", 0),
+        total_tokens=ui.get("total_tokens", 0),
+        llm_elapsed_ms=round(float(ui.get("llm_elapsed_ms", 0.0)), 2),
+        payload_bytes=ui.get("payload_bytes", 0),
+    )
     if followups and not ui.get("suggested_followups"):
         ui["suggested_followups"] = followups
     if spec.sanitize_followups and ui.get("suggested_followups"):
@@ -345,8 +407,20 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
         prompt = "\n\n".join(part for part in (
             spec.system_prompt, state["conversation_summary"], state["session_context"].get("prompt_context"),
         ) if part)
+        llm_started = time.perf_counter()
         response = await model.ainvoke([SystemMessage(content=prompt), *_window(state["messages"])])
-        metadata = {**state["ui_metadata"], "llm_calls": state["ui_metadata"].get("llm_calls", 0) + 1}
+        llm_elapsed_ms = round((time.perf_counter() - llm_started) * 1000, 2)
+        metadata = {
+            **state["ui_metadata"],
+            "llm_calls": state["ui_metadata"].get("llm_calls", 0) + 1,
+            "llm_elapsed_ms": round(float(state["ui_metadata"].get("llm_elapsed_ms", 0.0)) + llm_elapsed_ms, 2),
+        }
+        usage = _extract_token_usage(response)
+        if usage is not None:
+            in_tok, out_tok, tot_tok = usage
+            metadata["input_tokens"] = int(state["ui_metadata"].get("input_tokens", 0)) + in_tok
+            metadata["output_tokens"] = int(state["ui_metadata"].get("output_tokens", 0)) + out_tok
+            metadata["total_tokens"] = int(state["ui_metadata"].get("total_tokens", 0)) + tot_tok
         name = response.response_metadata.get("model_name") or response.response_metadata.get("model")
         if name:
             metadata["active_model"] = name
@@ -468,6 +542,7 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
                     categories.append(error_category)
                 metadata["error_categories"] = categories
                 metadata["last_error_category"] = error_category
+            metadata["payload_bytes"] = int(metadata.get("payload_bytes", 0)) + len(serialized.encode("utf-8"))
             messages.append(ToolMessage(name=call["name"], tool_call_id=call["id"], content=serialized))
             if tool is None:
                 unresolved = True

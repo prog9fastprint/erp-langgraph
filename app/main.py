@@ -412,6 +412,11 @@ def _emit_request_log(
     error_category: Optional[str] = None,
     tool_error_categories: Optional[list[str]] = None,
     llm_calls: Optional[int] = None,
+    input_tokens: Optional[int] = None,
+    output_tokens: Optional[int] = None,
+    total_tokens: Optional[int] = None,
+    llm_elapsed_ms: Optional[float] = None,
+    payload_bytes: Optional[int] = None,
     exception_type: Optional[str] = None,
 ) -> None:
     """Emit a redacted JSON request log without tokens, service keys, or raw query/PDF content."""
@@ -428,6 +433,16 @@ def _emit_request_log(
         "tool_error_categories": list(tool_error_categories or []),
         "llm_calls": llm_calls,
     }
+    if input_tokens is not None:
+        entry["input_tokens"] = int(input_tokens)
+    if output_tokens is not None:
+        entry["output_tokens"] = int(output_tokens)
+    if total_tokens is not None:
+        entry["total_tokens"] = int(total_tokens)
+    if llm_elapsed_ms is not None:
+        entry["llm_elapsed_ms"] = round(float(llm_elapsed_ms), 2)
+    if payload_bytes is not None:
+        entry["payload_bytes"] = int(payload_bytes)
     if exception_type is not None:
         entry["exception_type"] = exception_type
     log_fn = logger.warning if status_label == "error" else logger.info
@@ -474,6 +489,8 @@ async def chat_endpoint(
         agent_kwargs = await _build_agent_kwargs(request, payload, workflow_kwargs, service_key_verified)
         final_state = await arun_agent(**agent_kwargs)
         response.headers["X-Orchestrator-LLM-Calls"] = str(final_state.get("llm_calls", 0))
+        response.headers["X-Orchestrator-Input-Tokens"] = str(final_state.get("input_tokens", 0))
+        response.headers["X-Orchestrator-Output-Tokens"] = str(final_state.get("output_tokens", 0))
         chat_response = _build_chat_response(final_state, started_at)
         _emit_request_log(
             request_id=request_id,
@@ -491,6 +508,11 @@ async def chat_endpoint(
             error_category=final_state.get("last_error_category"),
             tool_error_categories=final_state.get("error_categories"),
             llm_calls=final_state.get("llm_calls", 0),
+            input_tokens=final_state.get("input_tokens", 0),
+            output_tokens=final_state.get("output_tokens", 0),
+            total_tokens=final_state.get("total_tokens", 0),
+            llm_elapsed_ms=final_state.get("llm_elapsed_ms", 0.0),
+            payload_bytes=final_state.get("payload_bytes", 0),
         )
         return chat_response
     except HTTPException as exc:
@@ -625,6 +647,11 @@ async def chat_stream_endpoint(
                                 error_category=payload_data.get("last_error_category"),
                                 tool_error_categories=payload_data.get("error_categories"),
                                 llm_calls=payload_data.get("llm_calls", 0),
+                                input_tokens=payload_data.get("input_tokens", 0),
+                                output_tokens=payload_data.get("output_tokens", 0),
+                                total_tokens=payload_data.get("total_tokens", 0),
+                                llm_elapsed_ms=payload_data.get("llm_elapsed_ms", 0.0),
+                                payload_bytes=payload_data.get("payload_bytes", 0),
                             )
                             data = chat_response.model_dump_json()
                         elif event_type == "error":
