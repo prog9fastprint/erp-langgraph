@@ -47,14 +47,20 @@ jobs:
     runs-on: ubuntu-latest
     environment: CI_CD
     if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'
+    concurrency:
+      group: erp-vps-deploy
+      cancel-in-progress: false
     steps:
       - name: Execute Remote SSH Commands
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          COMMIT_SHA: ${{ github.sha }}
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USERNAME }}
           key: ${{ secrets.VPS_SSH_KEY }}
           port: ${{ secrets.VPS_PORT || 22 }}
+          envs: COMMIT_SHA
           script: |
             set -e
             APP_DIR="${{ secrets.VPS_APP_DIR || '/www/app/django/erp/staging/erp-langgraph' }}"
@@ -63,9 +69,13 @@ jobs:
             echo ">>> Navigating to $APP_DIR"
             cd "$APP_DIR"
             
-            echo ">>> Fetching latest code from $BRANCH"
-            git fetch origin "$BRANCH"
-            git reset --hard "origin/$BRANCH"
+            echo ">>> Checking out tested commit ${COMMIT_SHA}"
+            if [ ! -f .deployed_sha ]; then
+              git rev-parse HEAD > .deployed_sha
+            fi
+            git fetch origin "${COMMIT_SHA}"
+            git checkout --force --detach "${COMMIT_SHA}"
             
             echo ">>> Running deployment script"
-            SKIP_GIT_SYNC=1 bash scripts/deploy.sh "$APP_DIR" "$BRANCH"
+            SKIP_GIT_SYNC=1 APP_GIT_SHA="${COMMIT_SHA}" \
+              bash scripts/deploy.sh "$APP_DIR" "$BRANCH"

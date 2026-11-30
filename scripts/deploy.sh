@@ -1,17 +1,28 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 
 APP_DIR="${1:-/www/app/django/erp/staging/erp-langgraph}"
 BRANCH="${2:-master}"
-
-echo ">>> Deploying FastPrint ERP AI Orchestrator at ${APP_DIR} on branch ${BRANCH}..."
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+source "${SCRIPT_DIR}/deploy_common.sh"
 
 cd "${APP_DIR}"
-
-if [ "${SKIP_GIT_SYNC:-0}" != "1" ]; then
-  git fetch origin "${BRANCH}"
-  git reset --hard "origin/${BRANCH}"
+if [ ! -f .deployed_sha ]; then
+  record_revision .deployed_sha "$(git rev-parse HEAD)"
 fi
+read -r previous_sha < .deployed_sha
+if [ "${SKIP_GIT_SYNC:-0}" != "1" ]; then
+  git fetch origin "${APP_GIT_SHA:-${BRANCH}}"
+  git checkout --detach "${APP_GIT_SHA:-FETCH_HEAD}"
+fi
+
+checkout_sha="$(git rev-parse HEAD)"
+if [ "${APP_GIT_SHA:-${checkout_sha}}" != "${checkout_sha}" ]; then
+  echo "ERROR: Checked-out commit does not match the requested release." >&2
+  exit 1
+fi
+export APP_GIT_SHA="${checkout_sha}"
+echo ">>> Deploying FastPrint ERP AI Orchestrator at ${APP_GIT_SHA}..."
 
 if [ ! -f .env ]; then
   echo "WARNING: .env file not found in ${APP_DIR}. Creating from .env.example..."
@@ -19,44 +30,44 @@ if [ ! -f .env ]; then
   echo "Please configure ${APP_DIR}/.env before starting the service."
 fi
 
-# Determine Docker Compose command
-if command -v docker &> /dev/null && (docker compose version &> /dev/null || command -v docker-compose &> /dev/null); then
-  DOCKER_CMD="docker compose"
-  if ! docker compose version &> /dev/null; then
-    DOCKER_CMD="docker-compose"
+if use_docker_compose; then
+  active_image="$(docker inspect --format '{{.Image}}' "${CONTAINER_NAME}" 2>/dev/null || true)"
+  if [ -n "${active_image}" ] && ! health_is_ready; then
+    echo ">>> Active container is not ready. Preserving the previous rollback image."
+    active_image=""
   fi
 
-  echo ">>> Rebuilding and restarting container using ${DOCKER_CMD}..."
-  ${DOCKER_CMD} down --remove-orphans || true
-  ${DOCKER_CMD} build --pull
-  ${DOCKER_CMD} up -d
-  echo ">>> Checking container status..."
-  ${DOCKER_CMD} ps
-  HEALTH_OK=0
-  for i in $(seq 1 10); do
-    if curl -fsS http://127.0.0.1:8002/health > /dev/null; then
-      HEALTH_OK=1
-      break
-    fi
-    echo "Waiting for service health check (${i}/10)..."
-    sleep 2
-  done
-  if [ "${HEALTH_OK}" -ne 1 ]; then
-    echo "ERROR: Service failed /health check after deployment."
-    ${DOCKER_CMD} logs --tail=50
+  echo ">>> Building the new image before restarting..."
+  "${COMPOSE[@]}" build --pull
+  new_image="$(docker image inspect --format '{{.Id}}' "${CURRENT_IMAGE}")"
+  if [ -n "${active_image}" ] && [ "${active_image}" != "${new_image}" ]; then
+    docker image tag "${active_image}" "${PREVIOUS_IMAGE}"
+    active_sha="$(image_revision "${active_image}")"
+    record_revision .previous_sha "${active_sha:-${previous_sha}}"
+  fi
+
+  "${COMPOSE[@]}" up -d --no-build --remove-orphans
+  "${COMPOSE[@]}" ps
+  if ! wait_until_ready "${APP_GIT_SHA}"; then
+    echo "Run scripts/rollback.sh to restore the previous image." >&2
     exit 1
   fi
-  echo ">>> Health check passed."
 elif [ -f /etc/systemd/system/erp-langgraph.service ]; then
   echo ">>> Native systemd detected. Updating dependencies and restarting..."
   if [ -d .venv ]; then
-    ./.venv/bin/pip install --no-cache-dir -r requirements.txt
+    ./.venv/bin/pip install --no-cache-dir --no-deps -r requirements.txt
+    ./.venv/bin/pip check
+  fi
+  if [ "${previous_sha}" != "${APP_GIT_SHA}" ]; then
+    record_revision .previous_sha "${previous_sha}"
   fi
   sudo systemctl restart erp-langgraph.service
   sudo systemctl status erp-langgraph.service --no-pager
+  wait_until_ready
 else
-  echo "ERROR: Neither Docker Compose nor erp-langgraph.service found."
+  echo "ERROR: Neither Docker Compose nor erp-langgraph.service found." >&2
   exit 1
 fi
 
+record_revision .deployed_sha "${APP_GIT_SHA}"
 echo ">>> Deployment completed."

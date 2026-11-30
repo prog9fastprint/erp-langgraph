@@ -2,9 +2,11 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
+ARG APP_GIT_SHA=unknown
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app
+    PYTHONPATH=/app \
+    APP_GIT_SHA=${APP_GIT_SHA}
 
 COPY requirements.txt .
 RUN apt-get update && apt-get install -y --no-install-recommends \

@@ -26,6 +26,18 @@
 | Respons | Sumber nilai, perilaku jika field tidak tersedia, serta formatter deterministik bila laporan memerlukannya. |
 | Tes | Satu panggilan tool yang sah, satu percobaan tanpa grant atau role, dan kesetaraan hasil chat dan SSE. |
 
+## Deploy dan rollback di staging
+
+Workflow deploy meneruskan SHA yang lulus CI ke VPS. Compose membangun image sebelum mengganti container. Setelah deploy, jalankan smoke terhadap URL orchestrator dengan SHA yang sama dan `SMOKE_SERVICE_KEY` dari konfigurasi staging. Smoke mengharapkan `REQUIRE_SERVICE_KEY` dan aturan token pengguna aktif.
+
+```bash
+.venv/bin/python scripts/smoke_staging.py "$STAGING_URL" "$TESTED_SHA"
+```
+
+Untuk menyertakan satu query baca, tetapkan `SMOKE_READ_QUERY`, `SMOKE_USER_TOKEN`, `SMOKE_COMPANY_ID`, serta `SMOKE_USER_ROLES` sesuai scope akun staging. Smoke melaporkan status pemeriksaan tanpa mencetak hasil query.
+
+Saat latihan rollback di VPS staging, jalankan `bash scripts/rollback.sh "$APP_DIR"` dari checkout deployment. Skrip memulihkan image sebelumnya dan memeriksa liveness serta readiness. Catat SHA dan hasilnya di tracker Gate 2.
+
 ## Checklist PR
 
 - [ ] Tool memiliki schema valid dan connector terdaftar.

@@ -134,7 +134,11 @@ async def health_check():
     """
     Health check endpoint returning system status.
     """
-    return {"status": "healthy"}
+    revision = os.getenv("APP_GIT_SHA", "")
+    return {
+        "status": "healthy",
+        "revision": revision if re.fullmatch(r"[0-9a-f]{40}", revision) else "unknown",
+    }
 
 
 @app.get("/health/ready", summary="Readiness check", tags=["System"])
