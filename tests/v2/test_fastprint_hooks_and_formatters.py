@@ -46,13 +46,49 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
         no_grants = await fastprint_branch_scope_pre_hook("Stok SKU 2610128 semua cabang", {"company_id": 4}, {})
         self.assertEqual(no_grants.ui_metadata["verification_status"], "CLARIFICATION")
 
+    async def test_pdf_inspection_requires_trust_bank_role_and_company_grant(self):
+        connector = Mock(execute_tool=AsyncMock(return_value={"mode": "inspect"}))
+        attachment = {"filename": "bank.pdf", "attachment_id": "bank"}
+        trusted_context = {
+            "attachments": [attachment],
+            "attachments_trusted": True,
+            "user_roles": ["accounting.view_bank"],
+            "authorized_company_ids": [3],
+        }
+        for overrides, session in (
+            ({"user_roles": None}, {"company_id": 3}),
+            ({"user_roles": []}, {"company_id": 3}),
+            ({"user_roles": ["sales.view_orders"]}, {"company_id": 3}),
+            ({"attachments_trusted": False}, {"company_id": 3}),
+            ({"attachments_trusted": None}, {"company_id": 3}),
+            ({"attachments_trusted": 1}, {"company_id": 3}),
+            ({"authorized_company_ids": None}, {"company_id": 3}),
+            ({"authorized_company_ids": []}, {"company_id": 3}),
+            ({"authorized_company_ids": [4]}, {"company_id": 3}),
+            ({"authorized_company_ids": [3, True]}, {"company_id": 3}),
+            ({}, {}),
+            ({"authorized_company_ids": [1]}, {"company_id": True}),
+        ):
+            with self.subTest(overrides=overrides, session=session):
+                result = await fastprint_attachment_pre_hook(
+                    "", {**trusted_context, **overrides}, session, connector=connector,
+                )
+                self.assertEqual(result.ui_metadata.get("verification_status"), "ERROR")
+                self.assertTrue(result.short_circuit_answer)
+                self.assertIn("reconcile_bank_statement", result.excluded_tools)
+
+        connector.execute_tool.assert_not_awaited()
+
     async def test_pdf_inspection_and_followup(self):
         connector = Mock(execute_tool=AsyncMock(return_value={
             "mode": "inspect", "statement_meta": {"bank_code": "BCA", "saldo_akhir": 5000},
             "suggested_clarifications": [{"label": "Bad", "query": "account_id=BCA_ID"}],
         }))
         attachment = {"filename": "bank.pdf", "file_path": "aiassistant_uploads/t1/bank.pdf"}
-        context = {"attachments": [attachment], "authorized_company_ids": [3, 4], "user_token": "user"}
+        context = {
+            "attachments": [attachment], "attachments_trusted": True,
+            "authorized_company_ids": [3, 4], "user_roles": ["accounting.view_bank"], "user_token": "user",
+        }
         result = await fastprint_attachment_pre_hook("", context, {"company_id": 3}, connector=connector)
         self.assertIn("Rp 5.000,00", result.short_circuit_answer)
         self.assertTrue(result.ui_metadata["needs_clarification"])
@@ -61,7 +97,8 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(call[1], {"mode": "inspect"})
         self.assertEqual(call[2]["user_token"], "user")
         follow = await fastprint_attachment_pre_hook(
-            "Rekonsiliasi rekening koran", {}, result.session_context, connector=connector,
+            "Rekonsiliasi rekening koran", {**context, "attachments": []},
+            {"company_id": 3, **result.session_context}, connector=connector,
         )
         self.assertEqual(follow.pinned_tools, ("reconcile_bank_statement",))
         self.assertEqual(follow.session_context["tool_context"]["bank_statement_attachment"], attachment)
@@ -145,7 +182,8 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(no_pdf.excluded_tools, ("reconcile_bank_statement",))
         with_pdf = await fastprint_attachment_pre_hook(
-            "cek saldo kas", {}, {"company_id": 3, "thread_attachments": [{"filename": "bca.pdf", "file_path": "u/bca.pdf"}]},
+            "cek saldo kas", {"attachments_trusted": True, "user_roles": ["admin"]},
+            {"company_id": 3, "thread_attachments": [{"filename": "bca.pdf", "file_path": "u/bca.pdf"}]},
             connector=connector,
         )
         self.assertEqual(with_pdf.excluded_tools, ())

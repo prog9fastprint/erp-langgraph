@@ -1,6 +1,7 @@
 """FastPrint scope, uploaded bank statements, and tool presentation hooks."""
 
 import re
+from collections.abc import Collection, Mapping
 from functools import partial
 
 from langchain_core.messages import AIMessage, HumanMessage
@@ -150,10 +151,26 @@ def _pdf_choices(payload, scope, grants):
 
 async def fastprint_attachment_pre_hook(query, user_context, session_context, *, connector: FastPrintConnectorV2):
     attachments = user_context.get("attachments") or []
-    if user_context.get("attachments_trusted") is False:
-        if attachments and (not query or query.startswith("[Berkas Dilampirkan:")):
-            return PreRunResult(short_circuit_answer="Unggah rekening koran melalui chat ERP untuk memeriksanya.")
-        return PreRunResult(excluded_tools=("reconcile_bank_statement",))
+    current = [item for item in attachments if _pdf(item)]
+    inspect = bool(current and (not query.strip() or query.startswith("[Berkas Dilampirkan:")))
+    excluded = ("reconcile_bank_statement",)
+    if user_context.get("attachments_trusted") is not True:
+        if inspect:
+            return PreRunResult(
+                short_circuit_answer="Unggah rekening koran melalui chat ERP untuk memeriksanya.",
+                ui_metadata={"verification_status": "ERROR"},
+                excluded_tools=excluded,
+            )
+        return PreRunResult(excluded_tools=excluded)
+    roles = user_context.get("user_roles")
+    if not roles or not {"accounting.view_bank", "admin"}.intersection(roles):
+        if inspect:
+            return PreRunResult(
+                short_circuit_answer="Anda tidak memiliki izin untuk memeriksa rekening koran.",
+                ui_metadata={"verification_status": "ERROR"},
+                excluded_tools=excluded,
+            )
+        return PreRunResult(excluded_tools=excluded)
     files = {}
     for item in (
         *(session_context.get("thread_attachments") or []),
@@ -165,14 +182,6 @@ async def fastprint_attachment_pre_hook(query, user_context, session_context, *,
                 files[identifier] = item
     pdfs = list(files.values())[-50:]
     updates = {"thread_attachments": pdfs}
-    current = [item for item in attachments if _pdf(item)]
-    inspect = bool(current and (not query.strip() or query.startswith("[Berkas Dilampirkan:")))
-    roles = user_context.get("user_roles")
-    if roles is not None and not {"accounting.view_bank", "admin"}.intersection(roles):
-        if inspect:
-            return PreRunResult(short_circuit_answer="Anda tidak memiliki izin untuk memeriksa rekening koran.",
-                                ui_metadata={"verification_status": "ERROR"})
-        return PreRunResult(excluded_tools=("reconcile_bank_statement",))
     if not inspect and not (pdfs and _PDF_INTENT.search(query)):
         return PreRunResult(
             session_context=updates,
@@ -187,7 +196,21 @@ async def fastprint_attachment_pre_hook(query, user_context, session_context, *,
             prompt_context="Ada PDF rekening koran dari percakapan ini. Gunakan alat rekonsiliasi saat diminta.",
         )
 
-    company_id = session_context["company_id"]
+    company_id = session_context.get("company_id")
+    grants = user_context.get("authorized_company_ids")
+    if (
+        type(company_id) is not int
+        or company_id < 1
+        or not isinstance(grants, Collection)
+        or isinstance(grants, (str, bytes, bytearray, Mapping))
+        or any(type(value) is not int or value < 1 for value in grants)
+        or company_id not in grants
+    ):
+        return PreRunResult(
+            short_circuit_answer="Anda tidak memiliki akses ke cabang untuk memeriksa rekening koran.",
+            ui_metadata={"verification_status": "ERROR"},
+            excluded_tools=excluded,
+        )
     result = await connector.execute_tool("reconcile_bank_statement", {"mode": "inspect"}, {
         **user_context, **tool_context, "company_id": company_id, "company_ids": [company_id], "query": query,
     })
