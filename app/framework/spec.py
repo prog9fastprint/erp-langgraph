@@ -10,6 +10,9 @@ if TYPE_CHECKING:
     from app.connectors.base import BaseSystemConnector
 
 
+KNOWLEDGE_TOOL_NAME = "search_knowledge_base"
+
+
 @dataclass(frozen=True, slots=True)
 class ToolDefinition:
     name: str
@@ -99,7 +102,18 @@ class AgentSpec:
     def __post_init__(self):
         if not self.agent_id.strip() or len(self.agent_id) > 64:
             raise ValueError("Agent ID must contain 1 to 64 characters")
-        if len({tool.name for tool in self.tools}) != len(self.tools):
+        tool_names = {tool.name for tool in self.tools}
+        if len(tool_names) != len(self.tools):
             raise ValueError(f"Duplicate tool names for agent {self.agent_id}")
         if min(self.dynamic_tool_retrieval_threshold, self.max_tool_iterations) < 0 or self.tool_retrieval_top_k < 1:
             raise ValueError("Invalid agent tool limits")
+        for tool in self.tools:
+            if tool.connector is not None and tool.connector not in self.connectors:
+                raise ValueError(f"Tool {tool.name} references unknown connector {tool.connector}")
+        if self.enable_rag:
+            tool_names.add(KNOWLEDGE_TOOL_NAME)
+            if self.rag_fallback_connector is not None and self.rag_fallback_connector not in self.connectors:
+                raise ValueError(f"Unknown RAG fallback connector {self.rag_fallback_connector}")
+        unknown_pins = set(self.pinned_tools) - tool_names
+        if unknown_pins:
+            raise ValueError(f"Unknown pinned tools for agent {self.agent_id}: {', '.join(sorted(unknown_pins))}")

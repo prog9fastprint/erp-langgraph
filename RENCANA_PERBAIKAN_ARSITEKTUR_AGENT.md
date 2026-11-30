@@ -1,6 +1,6 @@
 # Rencana Perbaikan Arsitektur AI Agent FastPrint ERP (`erp-langgraph`)
 
-> **Status Dokumen:** Terkunci (Hasil `/grill-me`) — Implementasi P1 dilanjutkan atas arahan user, verifikasi staging Gate 1 masih terbuka (8/16 Step Aktif Done; Step 17–20 `Deferred`)
+> **Status Dokumen:** Terkunci (Hasil `/grill-me`) — Implementasi P1 dilanjutkan atas arahan user, verifikasi staging Gate 1 masih terbuka (9/16 Step Aktif Done; Step 17–20 `Deferred`)
 > **Branch Eksekusi:** `feat/agent-architecture-hardening` (cabang dari `master`)
 > **Scope Aktif:** Phase 1–6 (`Step 1` s/d `Step 16`) — Memperkuat FastPrint ERP modular (`app/framework/` + `app/agents/fastprint_erp/`)
 > **Scope Ditunda (`Deferred`):** Phase 7 (`Step 17–19`: HR Policy & Talenta Personal) dan Phase 8 (`Step 20`: Scale-out Multi-Worker & Ekstraksi Shared Runtime)
@@ -81,7 +81,7 @@ Status yang valid: `Pending` | `In Progress` | `Done` | `Blocked` | `Waiting Gat
 | **Step 6** | 2 | P0 | Anti-Koersi Nol Top Products & Sembunyikan Total Parsial Multi-Company | `Done` | 2026-11-30 | `arch(step-06)` | 20 tes terfokus dan 281 tes suite penuh lulus, Ruff 0 error | Nol sah `0`, rusak `—`, sembunyikan Total saat tidak lengkap (**Gate 1**) |
 | **Step 7** | 3 | P1 | Kontrak `PreflightHook` di `AgentSpec` & Lepas Hardcode Gateway | `Done` | 2026-11-30 | `arch(step-07)` | 53 tes terfokus dan suite penuh 282 tes lulus, Ruff 0 error | Hapus `if spec.agent_id == "fastprint_erp"` di `app/main.py` |
 | **Step 8** | 3 | P1 | Konfigurasi Efektif `ENABLE_RAG` & Sinkronisasi `/health/ready` | `Done` | 2026-11-30 | `arch(step-08)` | 25 tes terfokus dan suite penuh 285 tes lulus, Ruff 0 error | Composition root + readiness sesuai tool aktual |
-| **Step 9** | 4 | P1 | Validasi Referensi Tool → Connector & Pinned Tools saat Registrasi | `Pending` | - | `arch(step-09)` | - | Deteksi salah nama connector sebelum trafik pertama |
+| **Step 9** | 4 | P1 | Validasi Referensi Tool → Connector & Pinned Tools saat Registrasi | `Done` | 2026-11-30 | `arch(step-09)` | 21 tes terfokus dan suite penuh 287 tes lulus, Ruff 0 error | Deteksi salah nama connector sebelum trafik pertama |
 | **Step 10** | 4 | P1 | Test Konsistensi Katalog 37 Tool & Migrasi Kepemilikan ke Plugin | `Pending` | - | `arch(step-10)` | - | Safety net + pindah `CORE_TOOL_DEFINITIONS` ke `fastprint_erp/catalog.py` |
 | **Step 11** | 4 | P1 | Audit & Deprecation `ConnectorRegistry` Global + Compatibility Shims | `Pending` | - | `arch(step-11)` | - | Migrasikan `tests/v2/` dari shim & tandai jalur deprecate |
 | **Step 12** | 4 | P1 | Reference Agent HTTP (2 Identitas), Typed Context & Dokumen Onboarding | `Pending` | - | `arch(step-12)` | - | Perbaiki link absolut `ARCHITECTURE_MAP.md`, 2 trace, kontrak agent |
@@ -665,3 +665,4 @@ flowchart TD
 - **2026-11-30 — Step 6:** Laporan mempertahankan nol ERP, menandai nilai tidak tersedia, dan menahan total parsial (20 tes terfokus dan 281 tes lulus, Ruff 0 error).
 - **2026-11-30 — Step 7:** Gateway menjalankan preflight dari spec aktif untuk chat dan SSE; plugin FastPrint memiliki aturan scope (53 tes terfokus dan suite penuh 282 tes lulus, Ruff 0 error).
 - **2026-11-30 — Step 8:** Status kesiapan membaca agent aktif; chat dan SSE menghormati konfigurasi RAG serta menggunakan preflight yang sama untuk dua ID ERP (25 tes terfokus dan suite penuh 285 tes lulus, Ruff 0 error).
+- **2026-11-30 — Step 9:** Validasi startup menolak referensi connector dan pinned tool yang keliru (21 tes terfokus dan suite penuh 287 tes lulus, Ruff 0 error).
