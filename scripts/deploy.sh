@@ -12,8 +12,13 @@ if [ ! -f .deployed_sha ]; then
 fi
 read -r previous_sha < .deployed_sha
 if [ "${SKIP_GIT_SYNC:-0}" != "1" ]; then
-  git fetch origin "${APP_GIT_SHA:-${BRANCH}}"
-  git checkout --detach "${APP_GIT_SHA:-FETCH_HEAD}"
+  if [ -n "${APP_GIT_SHA:-}" ]; then
+    git fetch origin "${APP_GIT_SHA}" || git fetch origin "${BRANCH}"
+    git checkout --detach "${APP_GIT_SHA}"
+  else
+    git fetch origin "${BRANCH}"
+    git checkout --detach FETCH_HEAD
+  fi
 fi
 
 checkout_sha="$(git rev-parse HEAD)"

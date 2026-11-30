@@ -73,7 +73,7 @@ jobs:
             if [ ! -f .deployed_sha ]; then
               git rev-parse HEAD > .deployed_sha
             fi
-            git fetch origin "${COMMIT_SHA}"
+            git fetch origin "${COMMIT_SHA}" || git fetch origin "${BRANCH}"
             git checkout --force --detach "${COMMIT_SHA}"
             
             echo ">>> Running deployment script"

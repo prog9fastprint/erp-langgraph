@@ -176,11 +176,14 @@ def _report(name, data, title=None, *, partial_scope=False):
     elif data.get("date_from") or data.get("date_to"):
         lines.append(f"Periode {_cell(data.get('date_from'))} s/d {_cell(data.get('date_to'))}")
     values = _summary(data)
-    incomplete = data.get("is_multi_company") and (
-        partial_scope or any(_number(values.get(key)) is None for key, _ in metrics)
+    parsed = {key: _number(values.get(key)) for key, _ in metrics}
+    has_malformed = any(values.get(key) is not None and parsed[key] is None for key, _ in metrics)
+    has_any_valid = any(val is not None for val in parsed.values())
+    incomplete = bool(data.get("is_multi_company")) and (
+        partial_scope or has_malformed or not has_any_valid
     )
     _table(lines, ("Metrik", "Nilai"), [
-        (metric, _value(None if incomplete else values.get(key), key)) for key, metric in metrics
+        (metric, _value(None if incomplete else parsed[key], key)) for key, metric in metrics
     ])
     if name == "get_sales_summary":
         for key, column, identify in (
@@ -255,10 +258,26 @@ def _multi_report(name, data, branches):
         (_company(branches.get(cid, {}), cid), *(_value(row[key], key) for key, _ in metrics))
         for cid, row in amounts.items()
     ]
-    incomplete = bool(missing) or any(value is None for row in amounts.values() for value in row.values())
+    summable_keys = [key for key, _ in metrics if not key.endswith("_percent")]
+    if name == "get_account_balance":
+        required_keys = [
+            key for key in summable_keys
+            if any(summaries.get(cid, {}).get(key) is not None for cid in row_ids)
+        ] or summable_keys
+    else:
+        required_keys = summable_keys
+    has_malformed_percent = any(
+        summaries.get(cid, {}).get(key) is not None and amounts[cid][key] is None
+        for cid in row_ids for key, _ in metrics if key.endswith("_percent")
+    )
+    incomplete = (
+        bool(missing)
+        or has_malformed_percent
+        or any(amounts[cid][key] is None for cid in row_ids for key in required_keys)
+    )
     if not incomplete and amounts and name != "get_bank_reconciliation_summary":
         totals = [
-            "—" if key.endswith("_percent") else _value(sum(row[key] for row in amounts.values()), key)
+            "—" if key not in required_keys else _value(sum(row[key] for row in amounts.values()), key)
             for key, _ in metrics
         ]
         rows.append(("Total", *totals))
@@ -396,9 +415,11 @@ def _aggregate_top_products(data, branches):
     return top, effective_sort, channel_filter, period
 
 
-def _append_top_products_block(lines, products, *, show_total):
+def _append_top_products_block(lines, products, *, show_total, show_empty_note=None):
+    if show_empty_note is None:
+        show_empty_note = show_total
     if not products:
-        if show_total:
+        if show_empty_note:
             lines.append("\nTidak ada penjualan produk pada periode dan cakupan ini.")
         return
     rows = [
@@ -458,9 +479,19 @@ def _format_top_selling_products(data, branches):
             if branch is None:
                 lines.append("Akses ke cabang ini tidak tersedia." if cid in denied else "Data cabang gagal diambil.")
             else:
-                _append_top_products_block(lines, _list(branch, "products"), show_total=show_total)
+                _append_top_products_block(
+                    lines,
+                    _list(branch, "products"),
+                    show_total=show_total,
+                    show_empty_note=isinstance(branch.get("products"), list),
+                )
     else:
-        _append_top_products_block(lines, products, show_total=show_total)
+        _append_top_products_block(
+            lines,
+            products,
+            show_total=show_total,
+            show_empty_note=not missing and all(isinstance(source.get("products"), list) for source in sources),
+        )
         dist_rows = [
             (
                 row.get("code"),

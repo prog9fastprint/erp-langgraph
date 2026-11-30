@@ -43,8 +43,9 @@ wait_until_ready() {
 }
 
 image_revision() {
-  docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$1" |
-    sed -n 's/^APP_GIT_SHA=\([0-9a-f]\{40\}\)$/\1/p' | head -n 1
+  local env_lines
+  env_lines="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$1")"
+  awk -F= '$1 == "APP_GIT_SHA" && $2 ~ /^[0-9a-f]{40}$/ { rev = $2 } END { if (rev != "") print rev }' <<< "${env_lines}"
 }
 
 record_revision() {

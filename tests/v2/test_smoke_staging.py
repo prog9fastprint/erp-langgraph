@@ -1,5 +1,11 @@
 """Exercise deployment smoke checks without contacting a live service."""
 
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -61,3 +67,29 @@ class StagingSmokeTests(unittest.TestCase):
         self.assertIn(b'"authorized_company_ids":[3]', request.content)
         self.assertIn(b'"user_roles":["inventory.view"]', request.content)
         printer.assert_not_called()
+
+
+class DeployCommonShellTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "POSIX bash is required")
+    def test_image_revision_handles_large_env_and_duplicate_sha_under_pipefail(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        common = repo_root / "scripts" / "deploy_common.sh"
+        first_sha = "1" * 40
+        second_sha = "2" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_docker = Path(tmp) / "docker"
+            fake_docker.write_text(
+                "#!/usr/bin/env bash\n"
+                f"echo 'APP_GIT_SHA={first_sha}'\n"
+                "for i in $(seq 1 4000); do echo \"PADDING_VAR_${i}=0123456789abcdef0123456789abcdef\"; done\n"
+                f"echo 'APP_GIT_SHA={second_sha}'\n",
+                encoding="utf-8",
+            )
+            fake_docker.chmod(fake_docker.stat().st_mode | stat.S_IXUSR)
+            env = {**os.environ, "PATH": f"{tmp}:{os.environ.get('PATH', '')}"}
+            proc = subprocess.run(
+                ["bash", "-c", f'set -euo pipefail; source "{common}"; image_revision dummy'],
+                env=env, capture_output=True, text=True, check=False,
+            )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip(), second_sha)
