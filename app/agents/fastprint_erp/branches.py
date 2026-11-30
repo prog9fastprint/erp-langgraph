@@ -6,7 +6,7 @@ multi-company rollup keywords, and branch scope resolution shared across
 router, extractor, tool_node, synthesizer, and workflow.
 """
 import re
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 try:
     from langchain_core.messages import HumanMessage
 except ImportError:
@@ -83,6 +83,28 @@ COMPANY_NAME_MAP: Dict[int, str] = {
     15: "Malang",
     17: "Fastmart",
 }
+
+def format_scope_label(
+    company_ids: Iterable[int],
+    *,
+    all_branches_requested: bool = False,
+    missing_company_ids: Iterable[int] = (),
+) -> str:
+    """Describe the selected branches and any that could not be checked."""
+    targets = dict.fromkeys(company_ids)
+    missing = set(missing_company_ids)
+    if missing:
+        return f"Sebagian Cabang ({len(targets.keys() - missing)}/{len(targets.keys() | missing)} berhasil)"
+    if not targets:
+        return "Cabang"
+    if all_branches_requested:
+        if COMPANY_NAME_MAP.keys() <= targets.keys():
+            return "Semua Cabang"
+        return f"Semua Cabang Terakses ({len(targets)} cabang)"
+    if len(targets) > 5:
+        return f"{len(targets)} Cabang Terpilih"
+    return ", ".join(COMPANY_NAME_MAP.get(cid, f"Cabang {cid}") for cid in targets)
+
 
 ALL_COMPANIES_KEYWORDS = (
     "semua cabang",
@@ -411,6 +433,7 @@ __all__ = [
     "LOCATION_STOP_WORDS",
     "BranchRegistry",
     "branch_registry",
+    "format_scope_label",
     "is_cross_branch_account_code",
     "resolve_all_branch_company_ids",
     "resolve_branch_company_id",

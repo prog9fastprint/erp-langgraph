@@ -8,6 +8,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from app.agents.fastprint_erp.branches import (
     COMPANY_NAME_MAP,
+    format_scope_label,
     resolve_all_branch_company_ids,
     resolve_sticky_branch_from_history,
 )
@@ -105,9 +106,13 @@ async def fastprint_branch_scope_pre_hook(query, user_context, session_context):
             ui_metadata={"verification_status": "ERROR"},
             short_circuit_answer="Anda tidak memiliki akses ke cabang yang diminta.",
         )
-    names = ", ".join(COMPANY_NAME_MAP.get(cid, f"Cabang {cid}") for cid in allowed)
-    warnings = " Sebagian cabang yang diminta tidak dapat diakses." if len(allowed) < len(requested) else ""
-    tool_context = {"branch_pinned": pinned, "scope_denied": [cid for cid in requested if cid not in allowed]}
+    denied = [cid for cid in requested if cid not in allowed]
+    names = format_scope_label(requested, all_branches_requested=all_branches, missing_company_ids=denied)
+    warnings = " Sebagian cabang yang diminta tidak dapat diakses." if denied else ""
+    tool_context = {
+        "branch_pinned": pinned, "scope_denied": denied,
+        "all_branches_requested": all_branches, "requested_company_ids": requested,
+    }
     branch_switch_note = ""
     if pinned and _BRANCH_SWITCH.fullmatch(query) and user_context.get("prior_tool_calls"):
         prior = {}

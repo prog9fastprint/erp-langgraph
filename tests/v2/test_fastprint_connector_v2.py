@@ -1,8 +1,9 @@
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+from app.agents.fastprint_erp.branches import COMPANY_NAME_MAP, format_scope_label
 from app.agents.fastprint_erp.connector import FastPrintConnectorV2
-from app.agents.fastprint_erp.hooks import fastprint_post_tool_hook
+from app.agents.fastprint_erp.hooks import fastprint_branch_scope_pre_hook, fastprint_post_tool_hook
 from app.agents.fastprint_erp.tools import FASTPRINT_TOOLS
 from app.services.django_client import DjangoCoreClientError, DjangoPermissionError
 
@@ -11,6 +12,33 @@ class FastPrintConnectorTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.client = Mock(execute_tool=AsyncMock(return_value={"count": 1}), fetch_knowledge=AsyncMock())
         self.connector = FastPrintConnectorV2(self.client)
+
+    def test_scope_label_distinguishes_selection_grants_and_partial_results(self):
+        four = [3, 4, 5, 8]
+        six = [3, 4, 5, 6, 7, 8]
+        self.assertEqual(format_scope_label(four), "Head Office, Main Store, Makassar, Jakarta")
+        self.assertEqual(format_scope_label(six), "6 Cabang Terpilih")
+        self.assertEqual(format_scope_label(four, all_branches_requested=True), "Semua Cabang Terakses (4 cabang)")
+        self.assertEqual(format_scope_label(list(COMPANY_NAME_MAP), all_branches_requested=True), "Semua Cabang")
+        self.assertEqual(format_scope_label(four, missing_company_ids=[8, 8]), "Sebagian Cabang (3/4 berhasil)")
+        self.assertEqual(format_scope_label(four, missing_company_ids=[7]), "Sebagian Cabang (4/5 berhasil)")
+
+    async def test_report_carries_scope_from_branch_hook_through_native_dispatch(self):
+        query = "Penjualan Head Office, Main Store, Makassar, dan Jakarta"
+        context = {"company_id": 3, "authorized_company_ids": [3, 4, 5], "user_token": "user"}
+        pre = await fastprint_branch_scope_pre_hook(query, context, {})
+        session = pre.session_context
+        self.client.execute_tool.return_value = {"summary": {"realized_revenue": 0}}
+        result = await self.connector.execute_tool("get_sales_summary", {}, {
+            **context, "query": query, "company_id": session["company_id"], "company_ids": session["company_ids"],
+            **session["tool_context"],
+        })
+        self.assertEqual(result["requested_company_ids"], [3, 4, 5, 8])
+        self.assertEqual(result["company_ids"], [3, 4, 5])
+        self.assertFalse(result["all_branches_requested"])
+        self.assertEqual(result["unauthorized_companies"], [8])
+        self.assertEqual(result["company_name"], "Sebagian Cabang (3/4 berhasil)")
+        self.assertEqual(self.client.execute_tool.await_args.kwargs["params"]["company_ids"], [3, 4, 5])
 
     async def test_strict_token_and_empty_grants_are_fail_closed(self):
         with patch("app.agents.fastprint_erp.connector.settings.REQUIRE_USER_TOKEN", True):
@@ -226,7 +254,7 @@ class FastPrintConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(call_kwargs["params"]["company_ids"], [3, 4, 5, 8])
         self.assertTrue(result["is_multi_company"])
         self.assertEqual(result["multi_company_results"], {})
-        self.assertEqual(result["company_name"], "Semua Cabang")
+        self.assertEqual(result["company_name"], "Semua Cabang Terakses (4 cabang)")
 
         self.client.execute_tool.reset_mock()
         self.client.execute_tool.return_value = {"company_ids": [4, 5], "total_count": 2, "orders": []}
@@ -247,6 +275,7 @@ class FastPrintConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list(fallback["multi_company_results"]), [4])
         self.assertEqual(fallback["unauthorized_companies"], [5])
         self.assertEqual(fallback["limit"], 10)
+        self.assertEqual(fallback["company_name"], "Sebagian Cabang (1/2 berhasil)")
         fallback_calls = [call.kwargs for call in self.client.execute_tool.await_args_list]
         self.assertEqual([c["params"]["limit"] for c in fallback_calls[1:]], [100, 100])
 

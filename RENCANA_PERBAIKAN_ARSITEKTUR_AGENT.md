@@ -1,6 +1,6 @@
 # Rencana Perbaikan Arsitektur AI Agent FastPrint ERP (`erp-langgraph`)
 
-> **Status Dokumen:** Terkunci (Hasil `/grill-me`) — Eksekusi dimulai (4/16 Step Aktif Done; Step 17–20 `Deferred`)
+> **Status Dokumen:** Terkunci (Hasil `/grill-me`) — Eksekusi dimulai (5/16 Step Aktif Done; Step 17–20 `Deferred`)
 > **Branch Eksekusi:** `feat/agent-architecture-hardening` (cabang dari `master`)
 > **Scope Aktif:** Phase 1–6 (`Step 1` s/d `Step 16`) — Memperkuat FastPrint ERP modular (`app/framework/` + `app/agents/fastprint_erp/`)
 > **Scope Ditunda (`Deferred`):** Phase 7 (`Step 17–19`: HR Policy & Talenta Personal) dan Phase 8 (`Step 20`: Scale-out Multi-Worker & Ekstraksi Shared Runtime)
@@ -77,7 +77,7 @@ Status yang valid: `Pending` | `In Progress` | `Done` | `Blocked` | `Waiting Gat
 | **Step 2** | 1 | P0 | Fail-Closed Company Grants pada `KnowledgeSearch.execute` | `Done` | 2026-11-30 | `arch(step-02)` | 13 tes lulus, Ruff 0 error | Cegah baca PGVector langsung & fallback tanpa grant sah |
 | **Step 3** | 1 | P0 | Fail-Closed Role & Scope pada Pre-Hook PDF Attachment | `Done` | 2026-11-30 | `arch(step-03)` | 17 tes lulus, Ruff 0 error | Tutup bypass `roles is None` & validasi scope PDF inspect |
 | **Step 4** | 1 | P0 | Gateway Trust Boundary, CLI Explicit Context & Matriks Tes HTTP/SSE | `Done` | 2026-11-30 | `arch(step-04)` | 272 tes lulus, Ruff 0 error | Fail-closed penuh di `main.py` + `cli.py` eksplisit + tes HTTP/SSE |
-| **Step 5** | 2 | P0 | Helper Kanonik `format_scope_label` & Propagasi Metadata Cakupan | `Pending` | - | `arch(step-05)` | - | Nama cabang aktual ≤5, `>5` `"N Cabang Terpilih"`, hapus `len > 3` |
+| **Step 5** | 2 | P0 | Helper Kanonik `format_scope_label` & Propagasi Metadata Cakupan | `Done` | 2026-11-30 | `arch(step-05)` | 28 tes lulus, Ruff 0 error | Nama cabang aktual ≤5, `>5` `"N Cabang Terpilih"`, hapus `len > 3` |
 | **Step 6** | 2 | P0 | Anti-Koersi Nol Top Products & Sembunyikan Total Parsial Multi-Company | `Pending` | - | `arch(step-06)` | - | Nol sah `0`, rusak `—`, sembunyikan Total saat tidak lengkap (**Gate 1**) |
 | **Step 7** | 3 | P1 | Kontrak `PreflightHook` di `AgentSpec` & Lepas Hardcode Gateway | `Pending` | - | `arch(step-07)` | - | Hapus `if spec.agent_id == "fastprint_erp"` di `app/main.py` |
 | **Step 8** | 3 | P1 | Konfigurasi Efektif `ENABLE_RAG` & Sinkronisasi `/health/ready` | `Pending` | - | `arch(step-08)` | - | Composition root + readiness sesuai tool aktual |
@@ -660,3 +660,4 @@ flowchart TD
 - **2026-11-30 — Step 2:** Pencarian RAG memvalidasi company dan grants sebelum membaca PGVector atau menjalankan fallback (13 tes lulus, Ruff 0 error).
 - **2026-11-30 — Step 3:** Inspeksi PDF mewajibkan trust lampiran, role bank, dan company grant yang cocok (17 tes lulus, Ruff 0 error).
 - **2026-11-30 — Step 4:** Gateway chat dan SSE memerlukan grant company dari BFF terverifikasi; CLI mengirim konteks lokal eksplisit (272 tes lulus, Ruff 0 error).
+- **2026-11-30 — Step 5:** Label kanonik membedakan cabang terpilih, semua cabang terakses, dan hasil parsial (28 tes lulus, Ruff 0 error).

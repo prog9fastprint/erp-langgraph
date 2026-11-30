@@ -8,6 +8,7 @@ import re
 from app.agents.fastprint_erp.branches import (
     COMPANY_NAME_MAP,
     LOCATION_STOP_WORDS,
+    format_scope_label,
     resolve_all_branch_company_ids,
     strip_company_scope_keywords,
 )
@@ -135,9 +136,9 @@ class FastPrintConnectorV2(FastPrintConnector):
         targets = [cid for cid in requested if grants is None or cid in allowed]
         if not targets:
             return _denied()
-        blocked = [cid for cid in requested if cid not in targets]
-        if tool_name == "get_stock_level":
-            blocked = company_ids([*(ctx.get("scope_denied") or []), *blocked])
+        blocked = company_ids([
+            *(ctx.get("scope_denied") or []), *(cid for cid in requested if cid not in targets),
+        ])
 
         if tool_name not in TOOL_DOMAIN_MAP and tool_name != "search_knowledge_base":
             return {"error": "Tool FastPrint tidak tersedia."}
@@ -196,6 +197,34 @@ class FastPrintConnectorV2(FastPrintConnector):
                 return {"error": "Daftar akses company belum tersedia. Sebutkan cabang yang ingin dicek."}
             targets = allowed
             all_branches = True
+
+        all_branches = all_branches or ctx.get("all_branches_requested") is True
+
+        def with_scope(result, scope):
+            denied = company_ids([*blocked, *(result.get("unauthorized_companies") or [])])
+            errors = result.get("company_errors") or {}
+            missing = [
+                cid for cid in scope
+                if result.get("error") or cid in errors or str(cid) in errors
+            ]
+            actual = result.get("company_ids")
+            if isinstance(actual, list):
+                returned_ids = set(company_ids(actual))
+                missing.extend(cid for cid in scope if cid not in returned_ids)
+            missing = company_ids([*denied, *missing])
+            return {
+                **result,
+                "company_name": format_scope_label(
+                    scope, all_branches_requested=all_branches, missing_company_ids=missing,
+                ),
+                "company_ids": scope,
+                "requested_company_ids": company_ids([
+                    *(ctx.get("requested_company_ids") or scope), *blocked,
+                ]),
+                "all_branches_requested": all_branches,
+                "unauthorized_companies": denied,
+                "missing_company_ids": missing,
+            }
 
         stock_lookup = tool_name == "get_stock_level" and bool(
             any(args.get(key) for key in ("code", "codes", "sku", "search", "product_code", "product_id", "product_ids"))
@@ -270,12 +299,6 @@ class FastPrintConnectorV2(FastPrintConnector):
             if exact and not result.get("error"):
                 result = self._exact_journal(result, exact[0])
             company_name = result.get("company_name") or COMPANY_NAME_MAP.get(cid)
-            if len(scoped_ids) > 1:
-                company_name = (
-                    "Semua Cabang"
-                    if len(scoped_ids) > 3
-                    else ", ".join(COMPANY_NAME_MAP.get(item, f"Cabang {item}") for item in scoped_ids)
-                )
             return {
                 **result, "company_id": cid, "company_name": company_name,
                 "_query_params": {key: value for key, value in scoped.items() if key not in {
@@ -306,7 +329,9 @@ class FastPrintConnectorV2(FastPrintConnector):
             elif (account_probe or gl_code_probe) and empty and (others := [cid for cid in allowed if cid != targets[0]]):
                 targets = others
             else:
-                return {**first, "unauthorized_companies": blocked} if blocked else first
+                if blocked or all_branches:
+                    return with_scope({**first, "is_multi_company": True}, targets)
+                return first
 
         native = marketplace or tool_name in NATIVE_MULTI_TOOLS or (
             tool_name == "get_bank_reconciliation_summary" and args.get("consolidate_branches")
@@ -314,10 +339,7 @@ class FastPrintConnectorV2(FastPrintConnector):
         if native and len(targets) > 1 and not per_branch:
             result = await run_one(targets[0], targets)
             if result.get("status_code") != 403:
-                return {
-                    **result, "company_ids": targets, "is_multi_company": True,
-                    "multi_company_results": {}, "unauthorized_companies": blocked,
-                }
+                return with_scope({**result, "is_multi_company": True, "multi_company_results": {}}, targets)
 
         top_requested_limit = None
         if tool_name == "get_top_selling_products" and not per_branch:
@@ -354,8 +376,8 @@ class FastPrintConnectorV2(FastPrintConnector):
                 extra_top = {"group_by": "per_branch"}
             else:
                 extra_top = {"limit": top_requested_limit, **({"include_branch_breakdown": True} if wants_dist else {})}
-        return {
-            "company_id": next(iter(successes), targets[0]), "company_ids": targets, "is_multi_company": True,
+        return with_scope({
+            "company_id": next(iter(successes), targets[0]), "is_multi_company": True,
             "multi_company_results": successes, "unauthorized_companies": unauthorized,
             "company_errors": {cid: row["error"] for cid, row in errors.items()},
             **extra_top,
@@ -364,7 +386,7 @@ class FastPrintConnectorV2(FastPrintConnector):
                 "requested_stock_codes": [clean_product_identifier(code) for code in args.get("codes") or []],
             } if stock_report else {}),
             **({"error": "Data ERP tidak tersedia untuk cabang yang diminta."} if not successes else {}),
-        }
+        }, targets)
 
     @staticmethod
     def _exact_journal(payload, number):
