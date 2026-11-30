@@ -37,11 +37,11 @@ class ScopedToolRetriever:
     def eligible(self, tool: ToolDefinition, roles: tuple[str, ...] | None) -> bool:
         if tool.is_write and self._spec.approval_hook is None:
             return False
-        if roles is None:
-            return tool.required_permission is None or not tool.is_write
-        return tool.required_permission is None or (
-            "admin" in roles or tool.required_permission in roles
-        )
+        if tool.required_permission is None:
+            return True
+        if not roles:
+            return False
+        return "admin" in roles or tool.required_permission in roles
 
     async def select(
         self,

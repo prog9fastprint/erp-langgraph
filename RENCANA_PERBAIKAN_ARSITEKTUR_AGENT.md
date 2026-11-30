@@ -1,6 +1,6 @@
 # Rencana Perbaikan Arsitektur AI Agent FastPrint ERP (`erp-langgraph`)
 
-> **Status Dokumen:** Terkunci (Hasil `/grill-me`) — Menunggu Konfirmasi Mulai Step 1 (0/16 Step Aktif Done; Step 17–20 `Deferred`)
+> **Status Dokumen:** Terkunci (Hasil `/grill-me`) — Eksekusi dimulai (1/16 Step Aktif Done; Step 17–20 `Deferred`)
 > **Branch Eksekusi:** `feat/agent-architecture-hardening` (cabang dari `master`)
 > **Scope Aktif:** Phase 1–6 (`Step 1` s/d `Step 16`) — Memperkuat FastPrint ERP modular (`app/framework/` + `app/agents/fastprint_erp/`)
 > **Scope Ditunda (`Deferred`):** Phase 7 (`Step 17–19`: HR Policy & Talenta Personal) dan Phase 8 (`Step 20`: Scale-out Multi-Worker & Ekstraksi Shared Runtime)
@@ -73,7 +73,7 @@ Status yang valid: `Pending` | `In Progress` | `Done` | `Blocked` | `Waiting Gat
 
 | Step | Phase | Prio | Nama Step | Status | Tanggal | Commit Tag | Verifikasi (Tests & Ruff) | Catatan |
 | :---: | :---: | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
-| **Step 1** | 1 | P0 | Fail-Closed RBAC pada `ScopedToolRetriever.eligible` | `Pending` | - | `arch(step-01)` | - | Tutup bypass `roles is None` untuk protected read |
+| **Step 1** | 1 | P0 | Fail-Closed RBAC pada `ScopedToolRetriever.eligible` | `Done` | 2026-11-30 | `arch(step-01)` | 18 tes lulus, Ruff 0 error | Tutup bypass `roles is None` untuk protected read |
 | **Step 2** | 1 | P0 | Fail-Closed Company Grants pada `KnowledgeSearch.execute` | `Pending` | - | `arch(step-02)` | - | Cegah baca PGVector langsung & fallback tanpa grant sah |
 | **Step 3** | 1 | P0 | Fail-Closed Role & Scope pada Pre-Hook PDF Attachment | `Pending` | - | `arch(step-03)` | - | Tutup bypass `roles is None` & validasi scope PDF inspect |
 | **Step 4** | 1 | P0 | Gateway Trust Boundary, CLI Explicit Context & Matriks Tes HTTP/SSE | `Pending` | - | `arch(step-04)` | - | Fail-closed penuh di `main.py` + `cli.py` eksplisit + tes HTTP/SSE |
@@ -656,3 +656,4 @@ flowchart TD
 > Tambahkan **1 entri** tepat sebelum melakukan commit setiap kali 1 step selesai dikerjakan dan diverifikasi.
 
 - **2026-11-30 — Baseline Plan:** Dokumen rencana step-by-step dikunci berdasarkan hasil `/grill-me` (scope aktif Step 1–16, Step 17–20 `Deferred`; branch kerja `feat/agent-architecture-hardening`). Menunggu konfirmasi user untuk mulai **Step 1**.
+- **2026-11-30 — Step 1:** Tool baca dengan izin khusus mewajibkan role yang cocok atau admin (18 tes lulus, Ruff 0 error).

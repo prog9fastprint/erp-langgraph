@@ -14,6 +14,24 @@ class Params(BaseModel):
 
 
 class FrameworkToolsTests(unittest.IsolatedAsyncioTestCase):
+    def test_protected_read_requires_matching_role(self):
+        public = ToolDefinition("stock", "Inventory", Params)
+        protected = ToolDefinition("bank", "Bank", Params, required_permission="accounting.view_bank")
+        write = ToolDefinition("write", "Create order", Params, is_write=True)
+        retriever = ScopedToolRetriever(AgentSpec("demo", "Demo", (public, protected, write)))
+
+        for roles, can_read_bank in (
+            (None, False),
+            ((), False),
+            (("sales.view_orders",), False),
+            (("accounting.view_bank",), True),
+            (("admin",), True),
+        ):
+            with self.subTest(roles=roles):
+                self.assertTrue(retriever.eligible(public, roles))
+                self.assertEqual(retriever.eligible(protected, roles), can_read_bank)
+                self.assertFalse(retriever.eligible(write, roles))
+
     async def test_scoped_ranker_cannot_add_restricted_or_write_tools(self):
         ranker = AsyncMock(return_value=["admin_only", "write", "orders"])
         tools = (
