@@ -75,8 +75,8 @@ class TestP0InboundAuthAndCompanyGating(unittest.TestCase):
                 json={"query": "Cek stok", "user_roles": ["admin"]},
                 headers={"X-Internal-Service-Key": "erp-master-jwt"},
             )
-            self.assertEqual(resp_roles.status_code, 200)
-            self.assertEqual(mock_agent.await_args.kwargs["user_context"]["user_roles"], [])
+            self.assertEqual(resp_roles.status_code, 403)
+            mock_agent.assert_not_awaited()
 
     @patch("app.main.arun_agent", new_callable=AsyncMock)
     def test_require_service_key_fails_closed_when_internal_key_unset(self, mock_agent):
@@ -196,7 +196,10 @@ class TestP0PayloadBoundsAndHistoryTruncation(unittest.TestCase):
             {"role": "user" if i % 2 == 0 else "assistant", "content": f"msg-{i}"}
             for i in range(45)
         ]
-        resp = self.client.post("/api/v1/chat", json={"query": "pertanyaan terbaru", "history": history_45})
+        with patch.object(settings, "INTERNAL_SERVICE_KEY", "srv-secret"):
+            resp = self.client.post("/api/v1/chat", headers={"X-Internal-Service-Key": "srv-secret"}, json={
+                "query": "pertanyaan terbaru", "history": history_45, "authorized_company_ids": [1],
+            })
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(len(mock_agent.await_args.kwargs["history"]), 45)
 
@@ -273,13 +276,16 @@ class TestP0RateLimiter(unittest.TestCase):
     @patch("app.main.astream_agent_events", side_effect=_ok_stream_events)
     def test_chat_and_stream_return_429_with_retry_after_and_health_bypassed(self, _mock_stream, mock_agent):
         mock_agent.return_value = _ok_agent_state()
-        with patch.object(settings, "RATE_LIMIT_ENABLED", True), \
+        with patch.object(settings, "INTERNAL_SERVICE_KEY", "srv-secret"), \
+             patch.object(settings, "RATE_LIMIT_ENABLED", True), \
              patch.object(settings, "RATE_LIMIT_MAX_REQUESTS", 2), \
              patch.object(settings, "RATE_LIMIT_WINDOW_SECONDS", 60):
-            r1 = self.client.post("/api/v1/chat", json={"query": "Halo 1", "user_token": "tok-user-a"})
-            r2 = self.client.post("/api/v1/chat/stream", json={"query": "Halo 2", "user_token": "tok-user-a"})
-            r3 = self.client.post("/api/v1/chat", json={"query": "Halo 3", "user_token": "tok-user-a"})
-            r4 = self.client.post("/api/v1/chat/stream", json={"query": "Halo 4", "user_token": "tok-user-a"})
+            headers = {"X-Internal-Service-Key": "srv-secret"}
+            payload = {"query": "Halo", "user_token": "tok-user-a", "authorized_company_ids": [1]}
+            r1 = self.client.post("/api/v1/chat", headers=headers, json=payload)
+            r2 = self.client.post("/api/v1/chat/stream", headers=headers, json=payload)
+            r3 = self.client.post("/api/v1/chat", headers=headers, json=payload)
+            r4 = self.client.post("/api/v1/chat/stream", headers=headers, json=payload)
 
             self.assertEqual(r1.status_code, 200)
             self.assertEqual(r2.status_code, 200)
@@ -289,7 +295,9 @@ class TestP0RateLimiter(unittest.TestCase):
             self.assertEqual(r4.status_code, 429)
             self.assertIn("Retry-After", r4.headers)
 
-            r_other_user = self.client.post("/api/v1/chat", json={"query": "Halo", "user_token": "tok-user-b"})
+            r_other_user = self.client.post(
+                "/api/v1/chat", headers=headers, json={**payload, "user_token": "tok-user-b"},
+            )
             self.assertEqual(r_other_user.status_code, 200)
 
             r_spoof = self.client.post(
@@ -310,17 +318,17 @@ class TestP0RateLimiter(unittest.TestCase):
              patch.object(settings, "RATE_LIMIT_WINDOW_SECONDS", 60):
             r_u1_a = self.client.post(
                 "/api/v1/chat",
-                json={"query": "Halo", "user_id": "emp-1"},
+                json={"query": "Halo", "user_id": "emp-1", "authorized_company_ids": [1]},
                 headers={"X-Internal-Service-Key": "srv-secret"},
             )
             r_u1_b = self.client.post(
                 "/api/v1/chat",
-                json={"query": "Halo lagi", "user_id": "emp-1"},
+                json={"query": "Halo lagi", "user_id": "emp-1", "authorized_company_ids": [1]},
                 headers={"X-Internal-Service-Key": "srv-secret"},
             )
             r_u2 = self.client.post(
                 "/api/v1/chat",
-                json={"query": "Halo", "user_id": "emp-2"},
+                json={"query": "Halo", "user_id": "emp-2", "authorized_company_ids": [1]},
                 headers={"X-Internal-Service-Key": "srv-secret"},
             )
             self.assertEqual(r_u1_a.status_code, 200)

@@ -50,6 +50,22 @@ class TestCLIRunner(unittest.TestCase):
         self.assertIn("Ditemukan 1 tagihan sebesar Rp 5.000.000.", output)
         mock_run.assert_called_once()
 
+    def test_cli_runtime_passes_explicit_company_and_permissions(self):
+        contexts = []
+
+        async def fake_stream(**kwargs):
+            contexts.append(kwargs["user_context"])
+            yield "complete", {}
+
+        with patch("cli.astream_agent_events", side_effect=fake_stream):
+            cli.run_agent_sync(user_query="Halo", company_id=3)
+            cli.run_agent_sync(user_query="Halo", company_id=4, user_roles=("accounting.view_bank",))
+
+        self.assertEqual(contexts[0]["authorized_company_ids"], [3])
+        self.assertEqual(contexts[0]["user_roles"], ["admin"])
+        self.assertEqual(contexts[1]["authorized_company_ids"], [4])
+        self.assertEqual(contexts[1]["user_roles"], ["accounting.view_bank"])
+
     @patch("cli.run_agent_sync")
     @patch("builtins.input", side_effect=["verbose", "Cek saldo kas", "exit"])
     @patch("sys.stdout", new_callable=io.StringIO)

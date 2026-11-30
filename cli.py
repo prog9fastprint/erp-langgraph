@@ -131,6 +131,9 @@ def _get_cli_runtime():
     return _CLI_REGISTRY, _CLI_CHECKPOINTER
 
 
+_DEFAULT_LOCAL_ROLES = ("admin",)
+
+
 def run_agent_sync(
     *,
     user_query: str,
@@ -140,6 +143,7 @@ def run_agent_sync(
     company_id_explicit: bool = False,
     history: Optional[List[Dict[str, str]]] = None,
     on_event: Optional[Callable[[str, Dict[str, Any]], None]] = None,
+    user_roles: tuple[str, ...] = _DEFAULT_LOCAL_ROLES,
 ) -> Dict[str, Any]:
     """Run the V2 FastPrint agent synchronously for interactive CLI sessions."""
     registry, checkpointer = _get_cli_runtime()
@@ -148,6 +152,8 @@ def run_agent_sync(
         "user_token": user_token,
         "company_id": company_id,
         "company_id_explicit": company_id_explicit,
+        "authorized_company_ids": [company_id],
+        "user_roles": list(user_roles),
     }
 
     async def _execute() -> Dict[str, Any]:
@@ -191,10 +197,12 @@ def main():
     print("                 'undo', '/undo'        -> Batalkan (revert) pesan/turn terakhir")
     print("                 'co <id>'              -> Ubah Company ID aktif")
     print("                 'token <jwt>'          -> Set user token JWT (atau 'token clear')")
+    print("                 'roles <izin ...>'     -> Set izin lokal (default: admin, 'roles clear' untuk kosong)")
     print("                 'verbose'              -> Toggle rincian eksekusi pipeline")
     print("-" * 68)
 
     current_company_id = settings.DEFAULT_COMPANY_ID
+    current_roles = _DEFAULT_LOCAL_ROLES
     current_token: Optional[str] = settings.ERP_API_TOKEN
     session_id = f"cli_{uuid.uuid4().hex[:8]}"
     history: List[Dict[str, str]] = []
@@ -241,12 +249,18 @@ def main():
 
             if cmd_lower.startswith("company ") or cmd_lower.startswith("co "):
                 parts = user_input.split()
-                if len(parts) >= 2 and parts[1].isdigit():
+                if len(parts) >= 2 and parts[1].isascii() and parts[1].isdigit() and int(parts[1]) > 0:
                     current_company_id = int(parts[1])
                     company_explicit_pending = True
                     print(f"\n🏢 Active Company ID diubah ke: {current_company_id}")
                 else:
                     print("\n⚠️ Format tidak valid. Gunakan: co <id> (contoh: co 2)")
+                continue
+
+            if cmd_lower.startswith("roles "):
+                roles = tuple(user_input.split()[1:])
+                current_roles = () if cmd_lower == "roles clear" else roles
+                print(f"\nIzin lokal: {', '.join(current_roles) or '(kosong)'}")
                 continue
 
             if cmd_lower.startswith("token "):
@@ -270,6 +284,7 @@ def main():
                 company_id_explicit=company_explicit_pending,
                 history=list(history) if history else None,
                 on_event=spinner.on_event,
+                user_roles=current_roles,
             )
             company_explicit_pending = False
 

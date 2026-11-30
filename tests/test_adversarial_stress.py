@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 from fastapi import HTTPException
 
+from app.core.config import settings
 from app.main import app
 from app.services.llm import (
     afetch_free_models_catalog,
@@ -25,7 +26,16 @@ class TestApiChatAdversarial(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         self.transport = httpx.ASGITransport(app=app)
-        self.client = httpx.AsyncClient(transport=self.transport, base_url="http://testserver")
+        self.enterContext(patch.object(settings, "INTERNAL_SERVICE_KEY", "stress-test-key"))
+        self.client = httpx.AsyncClient(
+            transport=self.transport, base_url="http://testserver",
+            headers={"X-Internal-Service-Key": "stress-test-key"},
+        )
+
+    async def post_chat(self, *, json):
+        return await self.client.post("/api/v1/chat", json={
+            "authorized_company_ids": [json.get("company_id", 1)], **json,
+        })
 
     async def asyncTearDown(self):
         await self.client.aclose()
@@ -52,7 +62,7 @@ class TestApiChatAdversarial(unittest.IsolatedAsyncioTestCase):
                 "user_token": f"jwt_token_worker_{idx}",
                 "thread_id": f"session_thread_{idx}",
             }
-            resp = await self.client.post("/api/v1/chat", json=payload)
+            resp = await self.post_chat(json=payload)
             return idx, resp
 
         results = await asyncio.gather(*[send_request(i) for i in range(50)])
@@ -81,7 +91,7 @@ class TestApiChatAdversarial(unittest.IsolatedAsyncioTestCase):
             {"query": "valid query", "company_id": 3.14159},
         ]
         for payload in invalid_payloads:
-            resp = await self.client.post("/api/v1/chat", json=payload)
+            resp = await self.post_chat(json=payload)
             self.assertEqual(
                 resp.status_code,
                 422,
@@ -97,12 +107,12 @@ class TestApiChatAdversarial(unittest.IsolatedAsyncioTestCase):
         }
 
         huge_query = "Halo FastPrint " * 7000
-        resp = await self.client.post("/api/v1/chat", json={"query": huge_query})
+        resp = await self.post_chat(json={"query": huge_query})
         self.assertEqual(resp.status_code, 422)
         mock_agent.assert_not_awaited()
 
         max_valid_query = "a" * 4000
-        resp_ok = await self.client.post("/api/v1/chat", json={"query": max_valid_query})
+        resp_ok = await self.post_chat(json={"query": max_valid_query})
         self.assertEqual(resp_ok.status_code, 200)
         self.assertEqual(resp_ok.json()["final_answer"], "Large query handled")
         mock_agent.assert_awaited_once()
@@ -122,7 +132,7 @@ class TestApiChatAdversarial(unittest.IsolatedAsyncioTestCase):
             "SELECT * FROM res_partner WHERE name = 'CV Maju'",
         ]
         for q in adversarial_queries:
-            resp = await self.client.post("/api/v1/chat", json={"query": q, "thread_id": "injection_test"})
+            resp = await self.post_chat(json={"query": q, "thread_id": "injection_test"})
             self.assertEqual(resp.status_code, 200, f"Query '{q}' caused status {resp.status_code}")
             self.assertEqual(resp.json()["final_answer"], "Sanitized response")
 
@@ -133,8 +143,7 @@ class TestApiChatAdversarial(unittest.IsolatedAsyncioTestCase):
             "detected_domain": "general",
             "verification_status": "VALID",
         }
-        resp = await self.client.post(
-            "/api/v1/chat",
+        resp = await self.post_chat(
             json={
                 "query": "Cek saldo",
                 "unexpected_field": "exploit_attempt",
@@ -152,7 +161,7 @@ class TestApiChatAdversarial(unittest.IsolatedAsyncioTestCase):
     @patch("app.main.arun_agent", new_callable=AsyncMock)
     async def test_workflow_500_exception_handling(self, mock_agent):
         mock_agent.side_effect = RuntimeError("PostgreSQL connection refused on port 5432")
-        resp = await self.client.post("/api/v1/chat", json={"query": "Cek kas"})
+        resp = await self.post_chat(json={"query": "Cek kas"})
         self.assertEqual(resp.status_code, 500)
         data = resp.json()
         self.assertIn("Chat workflow failed", data["detail"])
@@ -161,7 +170,7 @@ class TestApiChatAdversarial(unittest.IsolatedAsyncioTestCase):
     @patch("app.main.arun_agent", new_callable=AsyncMock)
     async def test_workflow_http_exception_preservation(self, mock_agent):
         mock_agent.side_effect = HTTPException(status_code=403, detail="Akses ditolak untuk company ini")
-        resp = await self.client.post("/api/v1/chat", json={"query": "Cek kas"})
+        resp = await self.post_chat(json={"query": "Cek kas"})
         self.assertEqual(resp.status_code, 403)
         self.assertEqual(resp.json()["detail"], "Akses ditolak untuk company ini")
 

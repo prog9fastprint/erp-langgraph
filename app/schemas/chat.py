@@ -2,7 +2,7 @@
 Chat schemas for FastPrint ERP LangGraph AI Orchestrator API.
 Provides request and response validation models for the /api/v1/chat endpoint.
 """
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
@@ -54,7 +54,7 @@ class ChatRequest(BaseModel):
         max_length=MAX_COMPANY_IDS_COUNT,
         description="Optional list of target company IDs for multi-company inquiries",
     )
-    authorized_company_ids: Optional[List[int]] = Field(
+    authorized_company_ids: Optional[List[Annotated[int, Field(strict=True, gt=0)]]] = Field(
         default=None,
         max_length=MAX_COMPANY_IDS_COUNT,
         description="Optional list of authorized company IDs selected in ERP session for HQ/cross-branch probing",

@@ -395,14 +395,17 @@ class TestStateOrchestrationAndApiEntityLinks(unittest.IsolatedAsyncioTestCase):
             }
         ]
         client = TestClient(app)
-        with patch("app.main.arun_agent", new_callable=AsyncMock) as mock_run:
+        with patch("app.main.settings.INTERNAL_SERVICE_KEY", "links-test-key"), \
+             patch("app.main.arun_agent", new_callable=AsyncMock) as mock_run:
             mock_run.return_value = {
                 "final_answer": "| Nomor |\n|---|\n| JE/2026/001 |",
                 "detected_domain": "accounting",
                 "verification_status": "VALID",
                 "entity_links": expected_links,
             }
-            resp = client.post("/api/v1/chat", json={"query": "cek 1 jurnal", "company_id": 1})
+            resp = client.post("/api/v1/chat", headers={"X-Internal-Service-Key": "links-test-key"}, json={
+                "query": "cek 1 jurnal", "company_id": 1, "authorized_company_ids": [1],
+            })
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["entity_links"], expected_links)
 
@@ -431,10 +434,13 @@ class TestStateOrchestrationAndApiEntityLinks(unittest.IsolatedAsyncioTestCase):
 
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as http_client:
-            with patch("app.main.astream_agent_events", side_effect=_fake_stream):
+            with patch("app.main.settings.INTERNAL_SERVICE_KEY", "links-test-key"), \
+                 patch("app.main.astream_agent_events", side_effect=_fake_stream):
                 resp = await http_client.post(
                     "/api/v1/chat/stream",
-                    json={"query": "Tampilkan daftar transaksi jurnal terakhir", "company_id": 1, "thread_id": "test_entity_links_stream"},
+                    headers={"X-Internal-Service-Key": "links-test-key"},
+                    json={"query": "Tampilkan daftar transaksi jurnal terakhir", "company_id": 1,
+                          "authorized_company_ids": [1], "thread_id": "test_entity_links_stream"},
                 )
 
         self.assertEqual(resp.status_code, 200)

@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from app.core.config import settings
 from app.main import ChatRequest, ChatResponse, app
 
 
@@ -82,7 +83,13 @@ class TestChatEndpoint(unittest.TestCase):
     """Test suite for FastAPI POST /api/v1/chat endpoint (Framework V2)."""
 
     def setUp(self):
-        self.client = TestClient(app)
+        self.enterContext(patch.object(settings, "INTERNAL_SERVICE_KEY", "api-test-key"))
+        self.client = TestClient(app, headers={"X-Internal-Service-Key": "api-test-key"})
+
+    def post_chat(self, *, json):
+        return self.client.post("/api/v1/chat", json={
+            "authorized_company_ids": [json.get("company_id", 1)], **json,
+        })
 
     def test_health_check_endpoint(self):
         response = self.client.get("/health")
@@ -99,8 +106,7 @@ class TestChatEndpoint(unittest.TestCase):
             "llm_calls": 2,
         }
 
-        response = self.client.post(
-            "/api/v1/chat",
+        response = self.post_chat(
             json={"query": "Berapa saldo kas bulan ini?"},
         )
 
@@ -117,6 +123,7 @@ class TestChatEndpoint(unittest.TestCase):
         self.assertEqual(kwargs["spec"].agent_id, "fastprint_erp")
         self.assertEqual(kwargs["user_context"]["company_id"], 1)
         self.assertFalse(kwargs["user_context"]["company_id_explicit"])
+        self.assertTrue(kwargs["user_context"]["service_key_verified"])
         self.assertIsNone(kwargs["thread_id"])
 
     @patch("app.main.arun_agent", new_callable=AsyncMock)
@@ -131,7 +138,7 @@ class TestChatEndpoint(unittest.TestCase):
             ],
         }
 
-        response = self.client.post("/api/v1/chat", json={"query": "Cek stok SKU-8889"})
+        response = self.post_chat(json={"query": "Cek stok SKU-8889"})
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertEqual(len(data["suggested_followups"]), 1)
@@ -152,7 +159,7 @@ class TestChatEndpoint(unittest.TestCase):
             "user_token": "bearer_jwt_auth_xyz",
             "thread_id": "thread_custom_abc_456",
         }
-        response = self.client.post("/api/v1/chat", json=payload)
+        response = self.post_chat(json=payload)
 
         self.assertEqual(response.status_code, 200)
         kwargs = mock_agent.await_args.kwargs
@@ -181,7 +188,7 @@ class TestChatEndpoint(unittest.TestCase):
             "thread_id": "thread_hydrated_123",
             "history": history,
         }
-        response = self.client.post("/api/v1/chat", json=payload)
+        response = self.post_chat(json=payload)
         self.assertEqual(response.status_code, 200)
 
         call_kwargs = mock_agent.await_args.kwargs
@@ -190,21 +197,20 @@ class TestChatEndpoint(unittest.TestCase):
         self.assertEqual(len(call_kwargs["history"]), 2)
 
     def test_chat_empty_query_validation_422(self):
-        response = self.client.post("/api/v1/chat", json={"query": ""})
+        response = self.post_chat(json={"query": ""})
         self.assertEqual(response.status_code, 422)
 
     def test_chat_whitespace_query_validation_422(self):
-        response = self.client.post("/api/v1/chat", json={"query": "    \t\n  "})
+        response = self.post_chat(json={"query": "    \t\n  "})
         self.assertEqual(response.status_code, 422)
 
     def test_chat_missing_query_validation_422(self):
-        response = self.client.post("/api/v1/chat", json={})
+        response = self.post_chat(json={})
         self.assertEqual(response.status_code, 422)
 
     def test_chat_invalid_company_id_type_422(self):
-        response = self.client.post(
-            "/api/v1/chat",
-            json={"query": "cek stok", "company_id": "invalid_company"},
+        response = self.post_chat(
+            json={"query": "cek stok", "company_id": "invalid_company", "authorized_company_ids": [1]},
         )
         self.assertEqual(response.status_code, 422)
 
@@ -217,7 +223,7 @@ class TestChatEndpoint(unittest.TestCase):
             "error_message": "Sesi token JWT kadaluarsa (HTTP 401)",
         }
 
-        response = self.client.post("/api/v1/chat", json={"query": "Tampilkan jurnal penyesuaian"})
+        response = self.post_chat(json={"query": "Tampilkan jurnal penyesuaian"})
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertEqual(data["verification_status"], "ERROR")
@@ -233,7 +239,7 @@ class TestChatEndpoint(unittest.TestCase):
             "error_message": None,
         }
 
-        response = self.client.post("/api/v1/chat", json={"query": "Stok barang A"})
+        response = self.post_chat(json={"query": "Stok barang A"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["verification_status"], "VALID")
 
@@ -241,7 +247,7 @@ class TestChatEndpoint(unittest.TestCase):
     def test_chat_workflow_internal_server_error_500(self, mock_agent):
         mock_agent.side_effect = RuntimeError("OpenAI API connection timeout")
 
-        response = self.client.post("/api/v1/chat", json={"query": "Berapa piutang dagang?"})
+        response = self.post_chat(json={"query": "Berapa piutang dagang?"})
         self.assertEqual(response.status_code, 500)
         data = response.json()
         self.assertIn("Chat workflow failed", data["detail"])
@@ -257,23 +263,20 @@ class TestChatEndpoint(unittest.TestCase):
         }
 
         thread_id = "conversation_session_999"
-        res1 = self.client.post(
-            "/api/v1/chat",
+        res1 = self.post_chat(
             json={"query": "Siapa nama CEO FastPrint?", "thread_id": thread_id, "user_token": "tok-1"},
         )
         self.assertEqual(res1.status_code, 200)
         self.assertEqual(mock_agent.await_args.kwargs["thread_id"], thread_id)
 
-        res2 = self.client.post(
-            "/api/v1/chat",
+        res2 = self.post_chat(
             json={"query": "Dimana kantor cabangnya?", "thread_id": thread_id, "user_token": "tok-1"},
         )
         self.assertEqual(res2.status_code, 200)
         self.assertEqual(mock_agent.await_args.kwargs["thread_id"], thread_id)
 
         # Unauthenticated requests do not share thread_id checkpoints across callers
-        res_anon = self.client.post(
-            "/api/v1/chat",
+        res_anon = self.post_chat(
             json={"query": "Halo anon", "thread_id": thread_id},
         )
         self.assertEqual(res_anon.status_code, 200)
@@ -294,7 +297,7 @@ class TestChatEndpoint(unittest.TestCase):
             ],
         }
 
-        response = self.client.post("/api/v1/chat", json={"query": "cek order minggu ini"})
+        response = self.post_chat(json={"query": "cek order minggu ini"})
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertTrue(data["needs_clarification"])

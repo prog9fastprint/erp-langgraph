@@ -49,8 +49,8 @@ class TestCriticalBugFixes(unittest.TestCase):
     def test_16_legacy_v1_and_react_stacks_deleted(self):
         """#16: Deprecated ReAct and legacy V1 app/graph 7-node pipelines are removed."""
         root = Path(__file__).resolve().parent.parent
+        self.assertFalse(list((root / "app/graph").rglob("*.py")), "Legacy graph sources should be deleted")
         for rel_path in (
-            "app/graph",
             "app/tools/static.py",
             "app/tools/dynamic.py",
             "app/services/erp_client.py",
@@ -125,12 +125,12 @@ class TestSecurityAndLLMFixes(unittest.IsolatedAsyncioTestCase):
                     "/api/v1/chat",
                     json={"query": "Halo", "user_roles": ["admin", "super_user"]},
                 )
-                self.assertEqual(resp_unauth.status_code, 200)
-                self.assertEqual(mock_run.call_args.kwargs["user_context"]["user_roles"], [])
+                self.assertEqual(resp_unauth.status_code, 403)
+                mock_run.assert_not_awaited()
 
                 resp_trusted = await client.post(
                     "/api/v1/chat",
-                    json={"query": "Halo", "user_roles": ["accounting.viewer"]},
+                    json={"query": "Halo", "user_roles": ["accounting.viewer"], "authorized_company_ids": [1]},
                     headers={"X-Internal-Service-Key": "srv-secret"},
                 )
                 self.assertEqual(resp_trusted.status_code, 200)

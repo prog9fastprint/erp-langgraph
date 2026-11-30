@@ -270,26 +270,22 @@ def _build_workflow_kwargs(
     }
     if payload.company_ids is not None:
         kwargs["company_ids"] = payload.company_ids
-    if payload.authorized_company_ids is not None:
-        if service_key_verified:
+    kwargs["service_key_verified"] = service_key_verified
+    if service_key_verified:
+        if payload.authorized_company_ids is not None:
             kwargs["authorized_company_ids"] = payload.authorized_company_ids
-        else:
-            logger.warning(
-                "Stripping unverified client-supplied authorized_company_ids without verified X-Internal-Service-Key."
-            )
-            kwargs["authorized_company_ids"] = []
+        if payload.user_roles is not None:
+            kwargs["user_roles"] = payload.user_roles
+    else:
+        if payload.authorized_company_ids is not None or payload.user_roles is not None:
+            logger.warning("Stripping unverified company grants and roles without verified X-Internal-Service-Key.")
+        kwargs.update(authorized_company_ids=[], user_roles=[])
     if payload.history is not None:
         kwargs["history"] = payload.history
     if payload.auth_token is not None:
         kwargs["auth_token"] = payload.auth_token
     if payload.user_id is not None:
         kwargs["user_id"] = payload.user_id
-    if payload.user_roles is not None:
-        if service_key_verified:
-            kwargs["user_roles"] = payload.user_roles
-        else:
-            logger.warning("Stripping unverified client-supplied user_roles without verified X-Internal-Service-Key.")
-            kwargs["user_roles"] = []
     if payload.attachments is not None:
         kwargs["attachments"] = [a.model_dump() for a in payload.attachments]
     if payload.thread_attachments is not None:
@@ -359,7 +355,7 @@ def _build_agent_kwargs(request: Request, payload: ChatRequest, workflow_kwargs:
     if spec.agent_id == "fastprint_erp":
         requested, _ = resolve_requested_scope(payload.query, context, {})
         grants = context.get("authorized_company_ids")
-        if not requested or (grants is not None and not set(requested).intersection(grants)):
+        if not grants or not set(requested).intersection(grants):
             raise HTTPException(status_code=403, detail="Anda tidak memiliki akses ke cabang yang diminta.")
     return {
         "spec": spec, "query": payload.query, "user_context": context,

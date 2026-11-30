@@ -64,13 +64,11 @@ class FastPrintV2Contracts(unittest.TestCase):
                 "query": "Saldo akun", "company_id": 4, "authorized_company_ids": [4], "user_roles": ["admin"],
             })
             self.assertEqual(blocked.status_code, 403)
-            self.model.ainvoke.side_effect = [_call("get_profit_and_loss"), AIMessage(content="Akses dibatasi.")]
             result = self.client.post("/api/v1/chat", headers=header, json={
                 "query": "Laporan laba rugi", "company_id": 4, "user_roles": ["admin"],
             })
-            self.assertEqual(result.status_code, 200)
-            bound_names = [tool["function"]["name"] for tool in self.bound.call_args.args[0]]
-            self.assertNotIn("get_profit_and_loss", bound_names)
+            self.assertEqual(result.status_code, 403)
+            self.bound.assert_not_called()
         self.erp.assert_not_awaited()
 
     def test_sse_progress_heartbeat_filters_followups_and_response_parity(self):

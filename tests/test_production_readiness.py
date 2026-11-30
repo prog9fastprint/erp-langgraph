@@ -53,7 +53,7 @@ class TestD2ApiAuthenticationPolicy(unittest.TestCase):
             "error_message": None,
         }
 
-        with patch.object(settings, "APP_ENV", "production"):
+        with patch.multiple(settings, APP_ENV="production", INTERNAL_SERVICE_KEY="auth-test-key"):
             resp_no_auth = self.client.post("/api/v1/chat", json={"query": "Cek saldo kas"})
             self.assertEqual(resp_no_auth.status_code, 401)
             mock_agent.assert_not_awaited()
@@ -68,16 +68,16 @@ class TestD2ApiAuthenticationPolicy(unittest.TestCase):
 
             resp_bearer = self.client.post(
                 "/api/v1/chat",
-                json={"query": "Cek saldo kas"},
-                headers={"Authorization": "Bearer jwt_from_bearer_header"},
+                json={"query": "Cek saldo kas", "authorized_company_ids": [1]},
+                headers={"Authorization": "Bearer jwt_from_bearer_header", "X-Internal-Service-Key": "auth-test-key"},
             )
             self.assertEqual(resp_bearer.status_code, 200)
             self.assertEqual(mock_agent.await_args.kwargs["user_context"].get("user_token"), "jwt_from_bearer_header")
 
             resp_body = self.client.post(
                 "/api/v1/chat",
-                json={"query": "Cek saldo kas", "user_token": "jwt_from_body"},
-                headers={"Authorization": "Bearer jwt_from_bearer_header"},
+                json={"query": "Cek saldo kas", "user_token": "jwt_from_body", "authorized_company_ids": [1]},
+                headers={"Authorization": "Bearer jwt_from_bearer_header", "X-Internal-Service-Key": "auth-test-key"},
             )
             self.assertEqual(resp_body.status_code, 200)
             self.assertEqual(mock_agent.await_args.kwargs["user_context"].get("user_token"), "jwt_from_body")
@@ -92,10 +92,11 @@ class TestD2ApiAuthenticationPolicy(unittest.TestCase):
     @patch("app.main.arun_agent", new_callable=AsyncMock)
     def test_production_masks_internal_500_details(self, mock_agent):
         mock_agent.side_effect = RuntimeError("postgresql://secret-internal-host/db failed")
-        with patch.object(settings, "APP_ENV", "production"):
+        with patch.multiple(settings, APP_ENV="production", INTERNAL_SERVICE_KEY="auth-test-key"):
             resp = self.client.post(
                 "/api/v1/chat",
-                json={"query": "Cek saldo kas", "user_token": "valid_jwt"},
+                json={"query": "Cek saldo kas", "user_token": "valid_jwt", "authorized_company_ids": [1]},
+                headers={"X-Internal-Service-Key": "auth-test-key"},
             )
         self.assertEqual(resp.status_code, 500)
         detail = resp.json().get("detail", "")
@@ -125,7 +126,7 @@ class TestD2ApiAuthenticationPolicy(unittest.TestCase):
             self.assertEqual(
                 self.client.post(
                     "/api/v1/chat",
-                    json={"query": "Halo"},
+                    json={"query": "Halo", "authorized_company_ids": [1]},
                     headers={"X-Internal-Service-Key": "internal-secret-123"},
                 ).status_code,
                 200,
@@ -391,7 +392,7 @@ class TestDedicatedInternalServiceKeyAndObservability(unittest.TestCase):
 
             resp_dedicated = self.client.post(
                 "/api/v1/chat",
-                json={"query": "Halo"},
+                json={"query": "Halo", "authorized_company_ids": [1]},
                 headers={"X-Internal-Service-Key": "dedicated-service-secret"},
             )
             self.assertEqual(resp_dedicated.status_code, 200)
