@@ -232,6 +232,7 @@ class HTTPPreflightTests(unittest.TestCase):
             ("scoped", True, {**valid, "company_ids": [3, 0]}, 403),
             ("scoped", True, {**valid, "company_ids": [3, 4], "authorized_company_ids": [3, 4]}, 200),
             ("scoped", True, valid, 200),
+            ("scoped", True, {"company_ids": [3, 4], "authorized_company_ids": [3, 4]}, 200),
             ("roles", False, {**valid, "user_roles": ["admin"]}, 403),
             ("roles", True, valid, 403),
             ("roles", True, {**valid, "user_roles": ["hr.other"]}, 403),
@@ -261,3 +262,23 @@ class HTTPPreflightTests(unittest.TestCase):
     def test_required_roles_reject_blank_names(self):
         with self.assertRaises(ValueError):
             AgentSpec("roles", "Test", required_roles=(" ",))
+
+    def test_unscoped_access_requires_a_boolean(self):
+        with self.assertRaises(ValueError):
+            AgentSpec("public", "Test", allow_unscoped_access="false")
+
+    def test_list_only_scope_passes_an_authorized_primary_company(self):
+        registry = AgentRegistry()
+        registry.register(AgentSpec("scoped", "Test"))
+        with (
+            patch.object(app.state, "agent_registry", registry, create=True),
+            patch.multiple(settings, INTERNAL_SERVICE_KEY="test-key", REQUIRE_SERVICE_KEY=False,
+                           REQUIRE_USER_TOKEN=False, RATE_LIMIT_ENABLED=False),
+            patch("app.main.arun_agent", new_callable=AsyncMock, return_value={"final_answer": "Allowed"}) as run,
+        ):
+            response = TestClient(app).post(
+                "/api/v1/chat", headers={"X-Internal-Service-Key": "test-key"},
+                json={"agent_id": "scoped", "query": "Check", "company_ids": [3, 4], "authorized_company_ids": [3, 4]},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(run.await_args.kwargs["user_context"]["company_id"], 3)

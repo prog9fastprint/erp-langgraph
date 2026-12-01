@@ -119,6 +119,8 @@ def check_staging(
         for key in ("verification_status", "resolved_company_id", "resolved_company_ids"):
             if result.get(key) != streamed.get(key):
                 raise SmokeError("SSE parity with chat verification or company scope failed")
+        if result["final_answer"] != streamed["final_answer"]:
+            raise SmokeError("SSE and chat answer parity failed for the deterministic read")
 
 
 def main() -> int:

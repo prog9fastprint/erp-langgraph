@@ -4,7 +4,7 @@ import re
 
 _CLARIFICATION = "[[CLARIFICATION]]"
 _FOLLOWUP_FENCE = "```json:followups"
-_FOLLOWUPS = re.compile(re.escape(_FOLLOWUP_FENCE) + r"\b\s*(.*?)(?:```|\Z)", re.IGNORECASE | re.DOTALL)
+_FOLLOWUPS = re.compile(re.escape(_FOLLOWUP_FENCE) + r"\b\s*(.*?)(?:```|\Z)", re.IGNORECASE | re.DOTALL | re.ASCII)
 
 
 class _SafeTokenStreamBuffer:
@@ -49,7 +49,7 @@ class _SafeTokenStreamBuffer:
                 break
             if prefix == _FOLLOWUP_FENCE:
                 suffix = self._fence_buffer[len(_FOLLOWUP_FENCE):]
-                if not suffix or not re.match(r"\w", suffix):
+                if not suffix or not re.match(r"\w", suffix, flags=re.ASCII):
                     self._inside_followups = True
                     self._fence_buffer = suffix
                     continue

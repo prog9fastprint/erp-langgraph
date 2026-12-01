@@ -1,5 +1,6 @@
 """Exercise deployment smoke checks without contacting a live service."""
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -18,7 +19,7 @@ SHA = "a" * 40
 
 
 class StagingSmokeTests(unittest.TestCase):
-    def transport(self, *, revision=SHA, ready=True, chat_status=200, missing_key_status=403, sse_scope=3):
+    def transport(self, *, revision=SHA, ready=True, chat_status=200, missing_key_status=403, sse_scope=3, sse_answer="Fixture"):
         self.requests = []
 
         def handle(request):
@@ -37,9 +38,11 @@ class StagingSmokeTests(unittest.TestCase):
                 return httpx.Response(
                     chat_status, headers={"content-type": "text/event-stream"},
                     text=(
-                        ': ping\n\nevent: token\ndata: {"content":"Fixture"}\n\n'
-                        'event: complete\ndata: {"final_answer":"Fixture","verification_status":"VALID",'
-                        f'"resolved_company_id":{sse_scope}' + '}\n\n'
+                        ": ping\n\nevent: token\ndata: " + json.dumps({"content": sse_answer})
+                        + "\n\nevent: complete\ndata: " + json.dumps({
+                            "final_answer": sse_answer, "verification_status": "VALID",
+                            "resolved_company_id": sse_scope,
+                        }) + "\n\n"
                     ),
                 )
             return httpx.Response(chat_status, json={
@@ -89,6 +92,14 @@ class StagingSmokeTests(unittest.TestCase):
 
     def test_fails_when_sse_and_chat_disagree_on_scope(self):
         with self.transport(sse_scope=4) as client, self.assertRaisesRegex(SmokeError, "parity"):
+            check_staging(
+                client, expected_revision=SHA, service_key="test-key",
+                read_query="Cek stok", user_token="test-token", company_id=3,
+            )
+
+
+    def test_fails_when_deterministic_answers_disagree(self):
+        with self.transport(sse_answer="Different result") as client, self.assertRaisesRegex(SmokeError, "answer parity"):
             check_staging(
                 client, expected_revision=SHA, service_key="test-key",
                 read_query="Cek stok", user_token="test-token", company_id=3,

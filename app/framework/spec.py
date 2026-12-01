@@ -111,6 +111,8 @@ class AgentSpec:
             not isinstance(role, str) or not role.strip() for role in self.required_roles
         ):
             raise ValueError("Required roles must be a tuple of non-empty strings")
+        if type(self.allow_unscoped_access) is not bool:
+            raise ValueError("Unscoped access must be explicitly enabled with a boolean")
         tool_names = {tool.name for tool in self.tools}
         if len(tool_names) != len(self.tools):
             raise ValueError(f"Duplicate tool names for agent {self.agent_id}")

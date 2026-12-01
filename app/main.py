@@ -364,11 +364,13 @@ def _enforce_agent_access_policy(spec: AgentSpec, context: dict, service_key_ver
         if not service_key_verified or roles.isdisjoint({"admin", *spec.required_roles}):
             raise HTTPException(status_code=403, detail="Forbidden: missing required role for this agent.")
 
-    if spec.preflight_hooks or spec.allow_unscoped_access:
+    if spec.preflight_hooks or spec.allow_unscoped_access is True:
         return
     granted = set(_safe_company_ids(context.get("authorized_company_ids")))
     company_id = context.get("company_id")
     requested = list(context.get("company_ids") or ())
+    if requested and (company_id is None or not context.get("company_id_explicit")):
+        company_id = requested[0]
     if company_id is not None:
         requested.append(company_id)
     if (
@@ -379,6 +381,7 @@ def _enforce_agent_access_policy(spec: AgentSpec, context: dict, service_key_ver
             status_code=403,
             detail="Forbidden: agent requires verified company scope or explicit preflight policy.",
         )
+    context["company_id"] = company_id
 
 
 async def _build_agent_kwargs(request: Request, payload: ChatRequest, workflow_kwargs: dict, service_key_verified: bool):
