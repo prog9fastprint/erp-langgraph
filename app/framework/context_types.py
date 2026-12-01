@@ -38,6 +38,13 @@ class UIMetadata(TypedDict, total=False):
     needs_clarification: bool
     query_mode: str
     llm_calls: int
+    llm_elapsed_ms: float
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    payload_bytes: int
+    error_categories: list[str]
+    last_error_category: str | None
     active_model: str
     suggested_followups: list[dict[str, str]]
     entity_links: list[dict[str, Any]]

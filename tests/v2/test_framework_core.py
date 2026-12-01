@@ -137,6 +137,36 @@ class FrameworkCoreTests(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(name == "app.graph" or name.startswith("app.graph."),
                                      f"{path}:{node.lineno}: {name}")
 
+    def test_gateway_does_not_import_fastprint_plugin_directly(self):
+        path = Path(__file__).resolve().parents[2] / "app" / "main.py"
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                imports = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imports = [node.module, *(f"{node.module}.{alias.name}" for alias in node.names)]
+            else:
+                continue
+            for name in imports:
+                self.assertFalse(
+                    name == "app.agents.fastprint_erp" or name.startswith("app.agents.fastprint_erp."),
+                    f"{path}:{node.lineno}: {name}",
+                )
+
+    def test_ui_metadata_includes_step_15_and_16_telemetry_keys(self):
+        from app.framework.context_types import UIMetadata
+
+        expected = {
+            "llm_calls", "llm_elapsed_ms", "input_tokens", "output_tokens",
+            "total_tokens", "payload_bytes", "error_categories", "last_error_category",
+        }
+        self.assertTrue(expected.issubset(UIMetadata.__annotations__.keys()))
+
+    def test_graph_telemetry_module_exports_helpers_and_engine_reexports(self):
+        from app.framework.graph import engine, telemetry
+
+        self.assertIs(engine.ERROR_CATEGORIES, telemetry.ERROR_CATEGORIES)
+        self.assertIs(engine.classify_tool_error, telemetry.classify_tool_error)
+
 
 class HTTPPreflightTests(unittest.TestCase):
     def test_chat_and_stream_apply_hooks_in_order_for_any_agent(self):

@@ -17,7 +17,6 @@ from fastapi import FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.agents import register_default_agents
-from app.agents.fastprint_erp.django_client import aclose_shared_django_client
 from app.core.config import _is_test_runtime, settings
 from app.core.rate_limit import build_rate_limit_key, chat_rate_limiter
 from app.framework.graph.checkpointer import CheckpointerFactory
@@ -83,7 +82,15 @@ async def lifespan(app: FastAPI):
         await checkpointer.shutdown()
         for agent_id in app.state.agent_registry.list_agents():
             for connector in app.state.agent_registry.get(agent_id).connectors.values():
-                await connector.aclose()
+                try:
+                    await connector.aclose()
+                except Exception as exc:
+                    logger.warning(
+                        "Failed to close connector '%s' for agent '%s' during shutdown: %s",
+                        getattr(connector, "name", "unknown"),
+                        agent_id,
+                        exc,
+                    )
         pending_tasks = [task for task in list(_BACKGROUND_TASKS) if not task.done()]
         for task in pending_tasks:
             task.cancel()
@@ -95,11 +102,6 @@ async def lifespan(app: FastAPI):
             await vector_service.close_pool()
         except Exception as exc:
             logger.warning("Failed to close VectorService asyncpg pool during shutdown: %s", exc)
-
-        try:
-            await aclose_shared_django_client()
-        except Exception as exc:
-            logger.warning("Failed to close shared Django httpx client during shutdown: %s", exc)
 
 
 _is_prod_env = settings.APP_ENV.strip().lower() == "production"

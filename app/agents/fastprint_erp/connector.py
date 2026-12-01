@@ -13,7 +13,12 @@ from app.agents.fastprint_erp.branches import (
     strip_company_scope_keywords,
 )
 from app.agents.fastprint_erp.catalog import FASTPRINT_TOOL_NAMES
-from app.agents.fastprint_erp.django_client import DjangoCoreClient, DjangoCoreClientError, DjangoPermissionError
+from app.agents.fastprint_erp.django_client import (
+    DjangoCoreClient,
+    DjangoCoreClientError,
+    DjangoPermissionError,
+    aclose_shared_django_client,
+)
 from app.agents.fastprint_erp.helpers import (
     match_marketplace_accounts,
     resolve_and_execute_gl_category,
@@ -125,6 +130,11 @@ class FastPrintConnectorV2(FastPrintConnector):
 
     def get_supported_tools(self) -> list[str]:
         return [*FASTPRINT_TOOL_NAMES, KNOWLEDGE_TOOL_NAME]
+
+    async def aclose(self) -> None:
+        if self._owned_client:
+            await self.client.aclose()
+            await aclose_shared_django_client()
 
     async def execute_tool(self, tool_name: str, params: dict, context: dict | None = None) -> dict:
         ctx = context or {}
