@@ -3,6 +3,7 @@
 from typing import Any, Dict, List
 
 from app.agents.fastprint_erp.schemas import (
+    EXTERNAL_TOOL_DOMAIN_MAP,
     AccountBalanceFilterSchema,
     JournalEntriesFilterSchema,
     GeneralLedgerFilterSchema,
@@ -636,3 +637,14 @@ CORE_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
 
 
 FASTPRINT_TOOL_NAMES = tuple(tool["tool_name"] for tool in CORE_TOOL_DEFINITIONS)
+
+
+FASTPRINT_TOOL_DOMAIN_MAP: Dict[str, str] = {
+    tool["tool_name"]: tool["domain"] for tool in CORE_TOOL_DEFINITIONS
+}
+TOOL_DOMAIN_MAP: Dict[str, str] = {**FASTPRINT_TOOL_DOMAIN_MAP, **EXTERNAL_TOOL_DOMAIN_MAP}
+
+
+def register_tool_domain(tool_name: str, domain: str) -> None:
+    """Register an extension tool domain at runtime."""
+    TOOL_DOMAIN_MAP[tool_name] = domain

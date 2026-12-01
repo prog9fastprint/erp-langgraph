@@ -1383,44 +1383,7 @@ class KnowledgeSearchResponseSchema(ERPResponseEnvelope[KnowledgeSearchDataSchem
 # 3. Canonical Domain Mapping Registry
 # ==============================================================================
 
-TOOL_DOMAIN_MAP: Dict[str, str] = {
-    "fetch_vendor_invoices": "accounting",
-    "get_account_balance": "accounting",
-    "get_journal_entries": "accounting",
-    "get_general_ledger": "accounting",
-    "get_profit_and_loss": "accounting",
-    "get_balance_sheet": "accounting",
-    "get_vendor_bills": "accounting",
-    "get_bank_reconciliation_summary": "accounting",
-    "reconcile_bank_statement": "accounting",
-    "get_stock_level": "inventory",
-    "get_product_info": "inventory",
-    "get_locations": "inventory",
-    "get_stock_history": "inventory",
-    "get_transfers": "inventory",
-    "get_low_stock_alerts": "inventory",
-    "get_stock_adjustments": "inventory",
-    "get_scrap_records": "inventory",
-    "get_warehouses": "inventory",
-    "get_product_categories": "inventory",
-    "get_inventory_velocity_forecast": "inventory",
-    "get_price_history": "inventory",
-    "get_top_selling_products": "sales",
-    "get_sales_orders": "sales",
-    "get_sales_order_detail": "sales",
-    "get_sales_summary": "sales",
-    "get_contacts": "sales",
-    "get_account_health": "marketplace",
-    "get_marketplace_orders": "marketplace",
-    "get_kilat_order_diagnostics": "marketplace",
-    "get_product_mapping_status": "marketplace",
-    "get_stock_sync_simulation": "marketplace",
-    "get_sync_execution_logs": "marketplace",
-    "get_price_comparison": "marketplace",
-    "get_fee_and_escrow_anomalies": "marketplace",
-    "get_deduction_and_settlement_summary": "marketplace",
-    "get_cashflow_and_balance_summary": "marketplace",
-    "get_competitor_insights": "marketplace",
+EXTERNAL_TOOL_DOMAIN_MAP: Dict[str, str] = {
     # Odoo ERP Retail & POS Tools
     "odoo_get_stock": "retail_inventory",
     "odoo_get_products": "retail_inventory",
@@ -1433,11 +1396,6 @@ TOOL_DOMAIN_MAP: Dict[str, str] = {
     "talenta_get_attendance": "hris",
     "talenta_get_payroll_summary": "hris",
 }
-
-
-def register_tool_domain(tool_name: str, domain: str) -> None:
-    """Dynamically register a tool and its domain into the global registry at runtime."""
-    TOOL_DOMAIN_MAP[tool_name] = domain
 
 
 # ==============================================================================

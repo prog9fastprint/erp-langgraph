@@ -24,7 +24,7 @@ from app.agents.fastprint_erp.helpers import (
     resolve_and_execute_gl_category,
     resolve_relative_dates,
 )
-from app.agents.fastprint_erp.schemas import TOOL_DOMAIN_MAP
+from app.agents.fastprint_erp.catalog import TOOL_DOMAIN_MAP
 from app.connectors.fastprint import FastPrintConnector
 from app.core.config import settings
 from app.core.context import clean_product_identifier, resolve_tool_record_count

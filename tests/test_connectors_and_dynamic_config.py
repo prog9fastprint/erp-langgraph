@@ -4,9 +4,9 @@ Verifies BaseSystemConnector, FastPrintConnector, OdooConnector, TalentaConnecto
 GenericRestConnector, BranchRegistry, and dynamic tool execution via tool_node.
 """
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
-from app.core.branches import (
+from app.agents.fastprint_erp.branches import (
     BranchRegistry,
     branch_registry,
     resolve_branch_company_id,
@@ -17,13 +17,12 @@ from app.connectors.odoo import OdooConnector
 from app.connectors.talenta import TalentaConnector
 from app.connectors.generic_rest import GenericRestConnector
 from app.connectors.registry import ConnectorRegistry
-from app.schemas.tools import (
-    TOOL_DOMAIN_MAP,
+from app.agents.fastprint_erp.catalog import TOOL_DOMAIN_MAP, register_tool_domain
+from app.agents.fastprint_erp.schemas import (
     OdooStockFilterSchema,
     TalentaTimeOffFilterSchema,
-    register_tool_domain,
 )
-from app.services.tool_registry_service import get_tool_registry_service
+from app.services.tool_registry_service import ToolRegistryService
 
 
 class TestDynamicBranchRegistry(unittest.TestCase):
@@ -155,16 +154,15 @@ class TestConnectorRegistry(unittest.IsolatedAsyncioTestCase):
 
     async def test_dynamic_tool_registration(self):
         """Verify dynamic runtime tool registration in global schemas and registry service."""
-        register_tool_domain("custom_wms_scan", "logistics")
-        self.assertEqual(TOOL_DOMAIN_MAP.get("custom_wms_scan"), "logistics")
-
-        tool_registry_svc = get_tool_registry_service()
+        self.enterContext(patch.dict(TOOL_DOMAIN_MAP))
+        tool_registry_svc = ToolRegistryService()
         tool_registry_svc.register_dynamic_tool({
             "tool_name": "custom_wms_scan",
             "domain": "logistics",
             "description": "Scan barcode palet WMS",
             "keywords": ["scan barcode", "palet"],
-        })
+        }, on_register=register_tool_domain)
+        self.assertEqual(TOOL_DOMAIN_MAP.get("custom_wms_scan"), "logistics")
         tool_card = tool_registry_svc.get_tool_by_name("custom_wms_scan")
         self.assertIsNotNone(tool_card)
         self.assertEqual(tool_card["domain"], "logistics")

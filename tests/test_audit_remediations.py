@@ -14,7 +14,7 @@ from app.agents.fastprint_erp.django_client import (
     DjangoCoreClient,
     aclose_shared_django_client,
 )
-from app.agents.fastprint_erp.schemas import TOOL_DOMAIN_MAP
+from app.agents.fastprint_erp.catalog import TOOL_DOMAIN_MAP
 from app.core.config import settings
 from app.core.context import resolve_tool_record_count
 import app.main as main_module

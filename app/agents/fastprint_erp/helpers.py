@@ -7,7 +7,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.agents.fastprint_erp.branches import COMPANY_NAME_MAP, strip_company_scope_keywords
-from app.agents.fastprint_erp.schemas import TOOL_DOMAIN_MAP
+from app.agents.fastprint_erp.catalog import TOOL_DOMAIN_MAP
 from app.core.context import get_current_erp_date, sanitize_tool_params
 
 logger = logging.getLogger("fastprint_helpers")

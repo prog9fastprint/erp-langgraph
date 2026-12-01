@@ -4,7 +4,7 @@ import unittest
 
 from app.agents.fastprint_erp.agent import build_fastprint_agent
 from app.agents.fastprint_erp.catalog import CORE_TOOL_DEFINITIONS
-from app.agents.fastprint_erp.schemas import TOOL_DOMAIN_MAP
+from app.agents.fastprint_erp.catalog import TOOL_DOMAIN_MAP
 from app.agents.fastprint_erp.tools import FASTPRINT_TOOLS
 from app.framework.registry import AgentRegistry
 from app.framework.spec import KNOWLEDGE_TOOL_NAME

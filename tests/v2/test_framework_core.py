@@ -108,10 +108,13 @@ class FrameworkCoreTests(unittest.IsolatedAsyncioTestCase):
         result = await arun_agent(self.spec(post_tool_hooks=(post,)), "Both")
         self.assertEqual(result["verification_status"], "VALID")
 
-    def test_framework_does_not_import_fastprint(self):
+    def test_shared_layers_do_not_import_fastprint(self):
         forbidden = ("app.agents", "app.core.branches", "app.services.django_client", "app.schemas.tools", "app.graph")
-        root = Path(__file__).resolve().parents[2] / "app" / "framework"
-        for path in root.rglob("*.py"):
+        root = Path(__file__).resolve().parents[2] / "app"
+        paths = [root / "main.py"]
+        for layer in ("framework", "services", "schemas", "core"):
+            paths.extend((root / layer).rglob("*.py"))
+        for path in paths:
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 if isinstance(node, ast.Import):
                     imports = [alias.name for alias in node.names]
@@ -122,6 +125,11 @@ class FrameworkCoreTests(unittest.IsolatedAsyncioTestCase):
                 for name in imports:
                     self.assertFalse(any(name == item or name.startswith(f"{item}.") for item in forbidden),
                                      f"{path}:{node.lineno}: {name}")
+
+    def test_legacy_fastprint_shims_are_removed(self):
+        root = Path(__file__).resolve().parents[2] / "app"
+        for shim in ("services/django_client.py", "schemas/tools.py", "core/branches.py"):
+            self.assertFalse((root / shim).exists(), shim)
 
     def test_fastprint_plugin_does_not_import_legacy_graph(self):
         root = Path(__file__).resolve().parents[2] / "app" / "agents" / "fastprint_erp"

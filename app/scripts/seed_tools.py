@@ -11,7 +11,8 @@ import logging
 import sys
 
 from app.core.config import settings
-from app.services.tool_registry_service import get_tool_registry_service, CORE_TOOL_DEFINITIONS
+from app.agents.fastprint_erp.catalog import CORE_TOOL_DEFINITIONS
+from app.services.tool_registry_service import get_tool_registry_service
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("seed_tools")
@@ -70,7 +71,7 @@ async def main() -> int:
         logger.error("VECTOR_DB_URL is not set. Cannot connect to PostgreSQL database.")
         return 1
 
-    registry = get_tool_registry_service()
+    registry = get_tool_registry_service(tool_definitions=CORE_TOOL_DEFINITIONS)
     result = await registry.initialize_catalog(
         force_update=args.update_existing,
         domain_filter=args.domain,

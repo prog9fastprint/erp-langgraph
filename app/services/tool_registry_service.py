@@ -9,10 +9,10 @@ import logging
 import os
 import re
 import sys
-from typing import Any, Dict, List, Optional, Set, Tuple
+from threading import Lock
+from typing import Callable, Any, Dict, List, Optional, Set, Tuple
 
 from app.core.config import settings
-from app.agents.fastprint_erp.catalog import CORE_TOOL_DEFINITIONS as CORE_TOOL_DEFINITIONS
 from app.services.vector_service import VectorService, vector_service as global_vector_service
 
 logger = logging.getLogger("tool_registry_service")
@@ -188,8 +188,8 @@ class ToolRegistryService:
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", resolved_table):
             raise ValueError(f"Invalid SQL identifier for table_name: {resolved_table!r}")
         self.table_name = resolved_table
-        self.definitions = (
-            tool_definitions if tool_definitions is not None else (default_definitions or CORE_TOOL_DEFINITIONS)
+        self.definitions = list(
+            tool_definitions if tool_definitions is not None else (default_definitions or [])
         )
         self._in_memory_catalog: Dict[str, Dict[str, Any]] = {}
         self._build_in_memory_catalog()
@@ -891,10 +891,12 @@ class ToolRegistryService:
         """Retrieve tool metadata by tool_name from in-memory catalog."""
         return self._in_memory_catalog.get(tool_name)
 
-    def register_dynamic_tool(self, tool_def: Dict[str, Any]) -> None:
+    def register_dynamic_tool(
+        self, tool_def: Dict[str, Any], *,
+        on_register: Callable[[str, str], None] | None = None,
+    ) -> None:
         """
-        Dynamically register a tool metadata card into the in-memory catalog
-        and global TOOL_DOMAIN_MAP at runtime (for plugin connectors like Odoo and Talenta).
+        Register a tool card locally and notify the caller's catalog if requested.
         """
         tool_name = tool_def.get("tool_name")
         if not tool_name:
@@ -917,17 +919,30 @@ class ToolRegistryService:
             "negative_hints": str(tool_def.get("negative_hints") or "").strip(),
             "search_text": build_tool_search_text(tool_def),
         }
-        from app.agents.fastprint_erp.schemas import register_tool_domain
-        register_tool_domain(tool_name, tool_def.get("domain", "general"))
+        if on_register is not None:
+            on_register(tool_name, self._in_memory_catalog[tool_name]["domain"])
 
 
 # Global singleton instance
 _tool_registry_service: Optional[ToolRegistryService] = None
 
 
-def get_tool_registry_service() -> ToolRegistryService:
-    """Access global ToolRegistryService singleton."""
+_registry_lock = Lock()
+
+
+def get_tool_registry_service(
+    tool_definitions: Optional[List[Dict[str, Any]]] = None,
+) -> ToolRegistryService:
+    """Access the singleton and install injected defaults on first use."""
     global _tool_registry_service
-    if _tool_registry_service is None:
-        _tool_registry_service = ToolRegistryService(tool_definitions=CORE_TOOL_DEFINITIONS)
-    return _tool_registry_service
+    with _registry_lock:
+        if _tool_registry_service is None:
+            _tool_registry_service = ToolRegistryService(tool_definitions=tool_definitions)
+        elif tool_definitions and not _tool_registry_service.definitions:
+            configured = ToolRegistryService(tool_definitions=tool_definitions)
+            # Keep any extension cards registered before the defaults arrived.
+            _tool_registry_service._in_memory_catalog = {
+                **configured._in_memory_catalog, **_tool_registry_service._in_memory_catalog,
+            }
+            _tool_registry_service.definitions = configured.definitions
+        return _tool_registry_service

@@ -5,7 +5,7 @@ Validates TASK-3.1 requirements (DoD for input validation and response contracts
 import unittest
 from pydantic import ValidationError
 
-from app.schemas.tools import (
+from app.agents.fastprint_erp.schemas import (
     # Input schemas
     AccountBalanceFilterSchema,
     JournalEntriesFilterSchema,
@@ -247,10 +247,8 @@ class TestToolDomainMapRegistry(unittest.TestCase):
     """Test suite ensuring TOOL_DOMAIN_MAP is centralized and consistent across modules."""
 
     def test_tool_domain_map_centralized_definition(self):
-        from app.agents.fastprint_erp.schemas import TOOL_DOMAIN_MAP as CANONICAL_DOMAIN_MAP
-        from app.schemas.tools import TOOL_DOMAIN_MAP
+        from app.agents.fastprint_erp.catalog import TOOL_DOMAIN_MAP
 
-        self.assertIs(CANONICAL_DOMAIN_MAP, TOOL_DOMAIN_MAP)
         self.assertEqual(TOOL_DOMAIN_MAP["fetch_vendor_invoices"], "accounting")
         self.assertEqual(TOOL_DOMAIN_MAP["get_account_balance"], "accounting")
         self.assertEqual(TOOL_DOMAIN_MAP["get_journal_entries"], "accounting")

@@ -14,7 +14,7 @@ import httpx
 
 from app.core.config import settings
 from app.core.context import get_current_erp_datetime
-from app.agents.fastprint_erp.schemas import TOOL_DOMAIN_MAP
+from app.agents.fastprint_erp.catalog import TOOL_DOMAIN_MAP
 
 logger = logging.getLogger("django_client")
 

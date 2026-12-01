@@ -16,7 +16,7 @@ import uuid
 from fastapi import FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from app.agents import register_default_agents
+from app.bootstrap import initialize_default_tool_catalog, register_default_agents
 from app.core.config import _is_test_runtime, settings
 from app.core.rate_limit import build_rate_limit_key, chat_rate_limiter
 from app.framework.graph.checkpointer import CheckpointerFactory
@@ -68,9 +68,7 @@ async def lifespan(app: FastAPI):
                 init_vec_task.add_done_callback(_on_background_task_done)
 
                 if settings.DYNAMIC_TOOL_RETRIEVAL_ENABLED:
-                    from app.services.tool_registry_service import get_tool_registry_service
-                    registry = get_tool_registry_service()
-                    init_task = loop.create_task(registry.initialize_catalog(force_update=False))
+                    init_task = loop.create_task(initialize_default_tool_catalog())
                     _BACKGROUND_TASKS.add(init_task)
                     init_task.add_done_callback(_on_background_task_done)
     except Exception as exc:
