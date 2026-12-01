@@ -1,16 +1,16 @@
 # Kesiapan arsitektur AI Agent FastPrint ERP
 
-> **Re-audit 2026-12-01.** Branch `feat/agent-architecture-hardening`, kode diverifikasi hingga `0a6184c`. Pembanding terakhir adalah `a1bd938` dan baseline awal adalah `18cc9bb`.
+> **Re-audit 2026-12-01.** Branch `feat/agent-architecture-hardening`, kode diverifikasi hingga `ec7a350`. Pembanding sebelumnya adalah `a1bd938` (pasca Step 16) dan baseline awal adalah `18cc9bb`.
 
 ## 1. Ringkasan eksekutif
 
 **Keputusan untuk engineering lead: pertahankan satu aplikasi ERP modular. Status sebagai aplikasi AI Agent ERP modular naik menjadi Ready untuk verifikasi staging & rilis ERP (setelah merge ke `master` dan eksekusi checklist Gate 1–3). Status sebagai framework internal lintas tim masih Not Ready** *(fondasi kini matang untuk pilot domain kedua, tetapi belum terbukti pada penggunaan independen lintas tim)*.
 
-Perbaikan setelah Step 16 mencakup katalog tunggal, kompaksi payload model, ranking leksikal, ACL gateway, streaming aman dan TTFT, serta metrik Prometheus. Skor engineering lokal naik dari **84/120 (7,00/10)** menjadi **96/120 (8,00/10)**. Verifikasi onboarding oleh developer kedua dan pengujian operasional di staging membutuhkan bukti tersendiri di Gate 1–3.
+Perbaikan setelah Step 16 mencakup katalog tunggal, kompaksi payload model agnostik domain (`<= 32 KB` untuk seluruh list ERP), ranking leksikal berbasis IDF, ACL gateway, streaming aman dan TTFT, metrik Prometheus terproteksi, CI otomatis pada `pull_request`, Docker `HEALTHCHECK` readiness (`/health/ready`), pembersihan dead code V1 dari `app/core/context.py` (`853 → 34` LOC), serta ekstraksi `app/gateway/{security,telemetry,streaming}.py` dari `app/main.py` (`823 → 405` LOC) dengan AST guard 6-layer. Skor engineering lokal naik dari **84/120 (7,00/10)** menjadi **99/120 (8,25/10)**. Verifikasi onboarding oleh developer kedua dan pengujian operasional di staging membutuhkan bukti tersendiri di Gate 1–3.
 
 Finance dan Inventory sudah dilayani oleh agent FastPrint dengan penegakan otorisasi baca fail-closed, integritas angka/total parsial, dan label cakupan cabang yang jujur. HR tetap menjadi uji reuse paling bermakna (sumber data, audiens, dan subjek akses berbeda), namun **Step 17–19** (`hr_policy`, isolasi koleksi/audiens RAG, dan hardening `TalentaConnector` personal) masih berstatus `Deferred` menunggu kesiapan dokumen dan persetujuan pemilik HR.
 
-**Dasar keputusan.** Suite lokal lulus **327/327 tes**, Ruff lulus, AST guard mencakup lima bagian shared core, dan [evaluasi leksikal](../scripts/eval_tool_ranking.py) pada 37 tool menghasilkan **Recall@10 = 1,000** serta **MRR = 0,9685**. Gate 1–3 masih terbuka untuk uji akun BFF, snapshot ERP, onboarding developer kedua, deploy dan rollback, benchmark live, serta penelusuran error. [Runbook staging](ONBOARDING_AND_AGENT_CONTRACT.md#runbook-eksekusi-checkpoint-gate-13-di-staging)
+**Dasar keputusan.** Suite lokal lulus **331/331 tes**, Ruff lulus (`0` error), AST guard mencakup **enam bagian shared core** (`framework`, `services`, `schemas`, `core`, `gateway`, `main.py` — 0 import `app.agents.*`), dan [evaluasi leksikal](../scripts/eval_tool_ranking.py) pada 37 tool menghasilkan **Recall@10 = 1,000** serta **MRR = 0,9685**. Gate 1–3 masih terbuka untuk uji akun BFF, snapshot ERP, onboarding developer kedua, deploy dan rollback, benchmark live, serta penelusuran error. [Runbook staging](ONBOARDING_AND_AGENT_CONTRACT.md#runbook-eksekusi-checkpoint-gate-13-di-staging)
 
 **Asumsi keputusan.** Kebutuhan ERP saat ini tetap dirilis oleh satu tim melalui satu layanan, dengan Django/BFF sebagai otoritas identitas, company grants, dan roles. Bila HR wajib memiliki penyimpanan, kredensial, atau jadwal rilis terpisah, evaluasi deployment terpisah untuk HR; kebutuhan itu saja belum mengharuskan seluruh graph diekstrak menjadi framework mandiri.
 
@@ -48,27 +48,27 @@ flowchart TD
 | Model dan pencarian | `get_bound_chat_model` merangkai provider dan fallback. `ToolRegistryService` menerima `tool_definitions` terinjeksi untuk pencarian tool hybrid PGVector+FTS RRF / fallback in-memory, ranking leksikal memakai IDF, nama, kata kunci, deskripsi dan contoh query, dan [eval_tool_ranking.py](../scripts/eval_tool_ranking.py) mengukur Recall@10, MRR, dan latensi lexical vs hybrid pada katalog 37 tool. [Model](../app/services/llm.py) · [Katalog service](../app/services/tool_registry_service.py) · [Eval Ranking](../scripts/eval_tool_ranking.py) |
 | Penyelesaian | Hasil tool dapat dirender deterministik oleh post-hook atau dikirim kembali ke model. Setelah batas iterasi, engine meminta jawaban tanpa schema tool. `astream_agent_events` tetap mengirim progres node, `tool_start`, `tool_end` (kini dengan `error_category` bila gagal), serta token langsung bila schema tool kosong. Giliran dengan schema tool menahan teks hingga keputusan tool call tersedia. Potongan 64 karakter digunakan saat jawaban final tersedia tanpa token live. Prometheus mencatat request, tool, token, TTFT, dan kompaksi. [Buffer SSE](../app/framework/graph/streaming.py) · [Metrik](../app/core/metrics.py) · [Engine](../app/framework/graph/engine.py) |
 
-**Status kemampuan.** Katalog plugin memuat 37 definisi tool read-only ERP di 4 domain (`accounting`, `inventory`, `sales`, `marketplace`) ditambah tool RAG `search_knowledge_base`. Jalur baca fail-closed, preflight agnostik, validasi registrasi startup, structured redacted logging, telemetri token/payload, dependency lockfile (`requirements.in` + `requirements.txt`), deploy exact SHA, smoke check, dan rollback script sudah terimplementasi serta teruji lokal (`327/327` unit test lulus, Ruff 0 error). Spec FastPrint belum mengonfigurasi `ApprovalHook` bisnis (seluruh tool masih read-only). Contoh agent kedua (`helpdesk_http`) kini teruji melalui HTTP `/api/v1/chat` dan `/api/v1/chat/stream` dengan 2 identitas ([test_reference_agent_http.py](../tests/v2/test_reference_agent_http.py)), namun startup produksi tetap hanya mendaftarkan `fastprint_erp`. Adapter Talenta, Odoo, dan REST tetap belum dipakai di produksi. [Adapter katalog](../app/agents/fastprint_erp/tools.py) · [Reference HTTP](../tests/v2/test_reference_agent_http.py) · [Rencana enterprise](ENTERPRISE_SCALING_PLAN.md)
+**Status kemampuan.** Katalog plugin memuat 37 definisi tool read-only ERP di 4 domain (`accounting`, `inventory`, `sales`, `marketplace`) ditambah tool RAG `search_knowledge_base`. Jalur baca fail-closed, preflight agnostik, validasi registrasi startup, structured redacted logging (`llm_payload_bytes`, `compacted_tools_count`, `ttft_ms`), kompaksi payload agnostik domain (`<= 32 KB`), telemetri token/payload, `/metrics` Prometheus, dependency lockfile (`requirements.in` + `requirements.txt`), CI pada `pull_request`, Docker readiness `HEALTHCHECK`, deploy exact SHA, smoke check, dan rollback script sudah terimplementasi serta teruji lokal (`331/331` unit test lulus, Ruff 0 error). Spec FastPrint belum mengonfigurasi `ApprovalHook` bisnis (seluruh tool masih read-only). Contoh agent kedua (`helpdesk_http`) kini teruji melalui HTTP `/api/v1/chat` dan `/api/v1/chat/stream` dengan 2 identitas ([test_reference_agent_http.py](../tests/v2/test_reference_agent_http.py)), namun startup produksi tetap hanya mendaftarkan `fastprint_erp`. Adapter Talenta, Odoo, dan REST tetap belum dipakai di produksi. [Adapter katalog](../app/agents/fastprint_erp/tools.py) · [Reference HTTP](../tests/v2/test_reference_agent_http.py) · [Rencana enterprise](ENTERPRISE_SCALING_PLAN.md)
 
 ## 3. Scorecard kesiapan sebagai framework internal
 
 Skor adalah penilaian engineering terhadap kemampuan **tim lain** mengadopsi fondasi ini. Skala `0` berarti belum ada mekanisme, `5` berarti mekanisme tersedia tetapi membutuhkan pengetahuan lokal atau verifikasi manual yang material, dan `10` berarti kontrak terbukti pada penggunaan independen serta dapat dioperasikan berulang. Nilai keamanan dan integritas angka merupakan syarat keputusan tersendiri.
 
-| Dimensi | Sebelum | Sesudah | Bukti lokal dan batas penilaian |
-|---|---:|---:|---|
-| Kesederhanaan | 7 | **8** | Factory graph merangkai tiga node. Runner per request menangani model dan dispatch. Hook domain menangani aturan ERP. |
-| Maintainability | 7 | **9** | Satu katalog menghasilkan peta domain FastPrint. Tiga shim dihapus dan pengujian memakai impor kanonik. |
-| Extensibility | 7 | **8** | ACL deklaratif dan injeksi katalog tersedia bagi agent baru. Pilot domain kedua menunggu Step 18. |
-| Modularitas | 7 | **8** | AST guard memastikan nol impor plugin di lima bagian shared core. Composition root merangkai plugin. |
-| Pemisahan tanggung jawab | 7 | **8** | Runner, filter token SSE, telemetri tool, dan registry metrik berada di modul terpisah. |
-| Pengalaman developer | 8 | **9** | Katalog tunggal, field akses eksplisit, dan perintah Gate 1–3 mengurangi konfigurasi tersembunyi. |
-| Onboarding | 7 | **7** | Runbook dan contoh HTTP tersedia. Gate 2 memerlukan latihan oleh developer kedua. |
-| Testability dan reliability | 7 | **8** | 327 tes lokal lulus, termasuk ACL, token live, metrik, dan paritas SSE. Latihan VPS masih terbuka. |
-| Security dan governance | 7 | **8** | Default-deny gateway untuk agent tanpa preflight, validasi role, serta proteksi endpoint metrik. Isolasi RAG HR dan Talenta tetap Deferred. |
-| Observability dan debugging | 8 | **9** | TTFT dari chunk provider, metrik Prometheus, dan log kompaksi tersedia. Korelasi error live masih perlu diuji. |
-| Scalability | 5 | **5** | Lock, rate limiter, dan registry metrik beroperasi per proses. Step 20 tetap Deferred. |
-| Efisiensi token dan infrastruktur | 7 | **9** | JSON model maksimal 32 KB per hasil tool. Evaluasi leksikal mencatat Recall@10 1,000 dan MRR 0,9685. Benchmark live masih terbuka. |
-| **Total** | **84/120** | **96/120** | **8,00/10** berdasarkan bukti lokal. |
+| Dimensi | Baseline (`18cc9bb`) | Pasca Step 16 (`a1bd938`) | Saat ini (`ec7a350`) | Bukti lokal dan batas penilaian |
+|---|---:|---:|---:|---|
+| Kesederhanaan | 6 | 7 | **8** | Factory graph merangkai tiga node; `main.py` turun `823 → 405` LOC dan `context.py` `853 → 34` LOC. Pre/post-hook ERP & file domain >1.000 LOC (`schemas.py`, `entity_links.py`) tetap membutuhkan dokumentasi trace. |
+| Maintainability | 5 | 7 | **9** | Satu katalog menghasilkan peta domain FastPrint; 3 shim + ~800 LOC dead code V1 di `context.py` dihapus; seluruh tes memakai impor kanonik. Sisa: `ConnectorRegistry` global deprecated. |
+| Extensibility | 6 | 7 | **8** | ACL deklaratif (`required_roles`, default-deny scope) dan injeksi katalog tersedia bagi agent baru. Pilot domain kedua menunggu Step 18. |
+| Modularitas | 6 | 7 | **9** | AST guard memastikan **0 impor `app.agents.*`** di **enam bagian shared core** (`framework`, `services`, `schemas`, `core`, `gateway`, `main.py`) dan 0 helper ERP di `app/core/context.py`. Sisa 1 poin: ekstraksi paket runtime berversi (Step 20). |
+| Pemisahan tanggung jawab | 5 | 7 | **9** | Runner graph, filter token SSE, telemetri tool, registry metrik, serta `app/gateway/{security,telemetry,streaming}.py` terpisah bersih; `app/core/context.py` murni timezone. |
+| Pengalaman developer | 6 | 8 | **9** | Katalog tunggal, field akses eksplisit, CI otomatis di `pull_request`, dan runbook Gate 1–3. Sisa 1 poin: template/generator otomatis untuk tim kedua. |
+| Onboarding | 5 | 7 | **7** | Runbook dan contoh HTTP tersedia. Gate 2 tetap memerlukan latihan empiris oleh developer kedua. |
+| Testability dan reliability | 6 | 7 | **9** | **331/331 tes lokal lulus**, CI `pull_request` aktif tanpa deploy, Docker `HEALTHCHECK` memeriksa `/health/ready`, serta `smoke_staging.py` mencakup `/metrics` & paritas SSE. Sisa 1 poin: latihan deploy/rollback VPS nyata (Gate 2). |
+| Security dan governance | 4 | 7 | **8** | Default-deny gateway untuk agent tanpa preflight, validasi role, serta proteksi endpoint `/metrics`. Isolasi RAG HR (Step 17), Talenta personal (Step 19), & uji BFF non-superuser (Gate 1) masih terbuka. |
+| Observability dan debugging | 6 | 8 | **9** | TTFT dari chunk provider, metrik Prometheus monoton non-negatif, log kompaksi + `llm_payload_bytes` pada chat & SSE. Sisa 1 poin: trace insiden live (Gate 3) & distributed tracing. |
+| Scalability | 5 | 5 | **5** | Lock (`checkpointer.py`), rate limiter (`rate_limit.py`), dan registry metrik (`metrics.py`) masih in-process (single-worker). Step 20 tetap `Deferred`. |
+| Efisiensi token dan infrastruktur | 6 | 7 | **9** | Kompaksi agnostik domain (`<= 32 KB` termasuk list ERP `products`/`bills`/`orders`; formatter tetap lossless) + evaluasi leksikal `Recall@10 = 1,000` & `MRR = 0,9685`. Sisa 1 poin: benchmark live staging (Gate 3). |
+| **Total** | **66/120 (5,50)** | **84/120 (7,00)** | **99/120 (8,25)** | **8,25/10** berdasarkan bukti lokal objektif (`+33` poin dari baseline). |
 
 Rujukan tambahan untuk baris pengujian dan operasi tersedia pada [test engine](../tests/v2/test_framework_core.py), [test keamanan P0](../tests/v2/test_p0_read_access_hardening.py), [test integritas data](../tests/v2/test_p0_data_integrity.py), [test observability](../tests/v2/test_observability_logging.py), [test telemetri & ranking](../tests/v2/test_telemetry_and_ranking_eval.py), [replay](../tests/v2/test_audit_19_turns_replay.py), [rate limiter](../app/core/rate_limit.py), [benchmark](../scripts/benchmark_v2_audit.py), [smoke staging](../scripts/smoke_staging.py), dan [workflow CI/CD](../.github/workflows/deploy.yml).
 
@@ -99,14 +99,14 @@ Simulasi berikut memperkirakan pekerjaan developer yang baru mengenal repo. Nama
 
 ## 5. Kompleksitas dan utang teknis
 
-| Keputusan | Status (`0a6184c`) | Bukti dan konsekuensi |
+| Keputusan | Status (`ec7a350`) | Bukti dan konsekuensi |
 |---|---|---|
 | Pertahankan graph, kontrak kecil dan formatter domain | **Dipertahankan** | Native tool-calling, validasi argumen, dan formatter deterministik tetap menjadi inti; helper error/telemetry dipisah ke [telemetry.py](../app/framework/graph/telemetry.py) tanpa mengubah API publik. |
 | Satukan kepemilikan deklarasi tool | **Selesai** | 37 deklarasi dan peta domain FastPrint berasal dari [katalog](../app/agents/fastprint_erp/catalog.py). Service registry memuat definisi terinjeksi. |
 | Sederhanakan jalur registrasi | **Selesai (Step 9 & 11)** | `AgentSpec` & `AgentRegistry.register` memvalidasi referensi connector/tool saat startup; `ConnectorRegistry` global ditandai deprecated, dan panduan onboarding hanya mengajarkan jalur per-spec. [Registry global](../app/connectors/registry.py) · [Dispatch per-spec](../app/framework/connectors/registry.py) |
-| Batasi kontrak implisit | **Selesai (Step 12 + Hygiene)** | `UserContext`, `SessionContext`, dan `UIMetadata` (termasuk field telemetri Step 15–16) terdokumentasi eksplisit di [context_types.py](../app/framework/context_types.py); urutan hook & trace PDF terdokumentasi di [ARCHITECTURE_MAP.md](ARCHITECTURE_MAP.md). |
-| Pensiunkan alias dan opsi | **Tiga shim dihapus** | Impor schema tool, Django client, dan branch registry telah berpindah ke plugin. Registry global connector masih deprecated. |
-| Kendalikan dependency dan optimasi | **Selesai di kode, menunggu ukur staging (Step 13 & 16)** | Dependency dikunci di [requirements.in](../requirements.in) + [requirements.txt](../requirements.txt); kompaksi payload, TTFT, metrik Prometheus, dan [eval_tool_ranking.py](../scripts/eval_tool_ranking.py) tersedia; tidak ada global graph cache. Pengukuran live staging (biaya token & hybrid vs lexical PGVector) masih terbuka di Gate 3. |
+| Batasi kontrak implisit | **Selesai (Step 12 + Hygiene)** | `UserContext`, `SessionContext`, dan `UIMetadata` (termasuk field telemetri `ttft_ms`, `llm_payload_bytes`, `compacted_tools_count`) terdokumentasi eksplisit di [context_types.py](../app/framework/context_types.py); urutan hook & trace PDF terdokumentasi di [ARCHITECTURE_MAP.md](ARCHITECTURE_MAP.md). |
+| Pensiunkan alias, dead code V1, dan pecah gateway | **Selesai** | 3 shim dihapus; ~800 LOC dead code V1 dihapus dari `app/core/context.py` (`853 → 34` LOC, 5 helper ERP dipindah ke [text_utils.py](../app/agents/fastprint_erp/text_utils.py)); `app/main.py` dipecah ke `app/gateway/{security,telemetry,streaming}.py` (`823 → 405` LOC). Registry global connector tetap deprecated. |
+| Kendalikan dependency dan optimasi | **Selesai di kode, menunggu ukur staging (Step 13 & 16)** | Dependency dikunci di [requirements.in](../requirements.in) + [requirements.txt](../requirements.txt); kompaksi payload agnostik domain, TTFT, metrik Prometheus, CI `pull_request`, Docker readiness `HEALTHCHECK`, dan [eval_tool_ranking.py](../scripts/eval_tool_ranking.py) tersedia; tidak ada global graph cache. Pengukuran live staging (biaya token & hybrid vs lexical PGVector) masih terbuka di Gate 3. |
 
 ## 6. Pilihan arsitektur
 
@@ -141,15 +141,15 @@ Pembagian tanggung jawab ini tetap dijalankan dalam satu deployment. BFF menyedi
 
 ## 8. Maintainability tim dan onboarding minimum
 
-| Tugas developer baru | Kesiapan baseline (`18cc9bb`) | Kesiapan saat ini (`0a6184c`) | Catatan & pengetahuan tersisa |
+| Tugas developer baru | Kesiapan baseline (`18cc9bb`) | Kesiapan saat ini (`ec7a350`) | Catatan & pengetahuan tersisa |
 |---|---|---|---|
-| Menelusuri satu request | Cukup untuk jalur normal | **Baik** | [ARCHITECTURE_MAP.md](ARCHITECTURE_MAP.md) memuat Trace 1 (Chat ERP) & Trace 2 (Inspeksi/Rekonsiliasi PDF) dengan tautan relatif portabel. |
+| Menelusuri satu request | Cukup untuk jalur normal | **Baik** | [ARCHITECTURE_MAP.md](ARCHITECTURE_MAP.md) memuat Trace 1 (Chat ERP) & Trace 2 (Inspeksi/Rekonsiliasi PDF) dengan tautan relatif portabel; gateway dipecah bersih ke `app/gateway/`. |
 | Menambah agent | Bisa di level engine, HTTP belum terbukti | **Siap diuji developer kedua** | [ONBOARDING_AND_AGENT_CONTRACT.md](ONBOARDING_AND_AGENT_CONTRACT.md) + [test_reference_agent_http.py](../tests/v2/test_reference_agent_http.py) mencakup 2 identitas via chat & SSE, namun belum divalidasi langsung oleh developer kedua (Gate 2). |
 | Menambah tool dan business logic | Bisa dengan pendampingan domain | **Baik (dengan guard otomatis)** | Kepemilikan katalog di `fastprint_erp/catalog.py`, dijaga parity test 1-to-1 dan validasi startup `AgentRegistry.register`. |
-| Debugging | Bisa melihat node, waktu, dan tool | **Sangat baik secara lokal** | Structured JSON log berkorelasi `request_id` + 8 `error_category` + telemetri token/payload tanpa kebocoran rahasia; tinggal verifikasi 1 trace live di staging (Gate 3). |
-| Menjalankan testing | Suite unittest dan CI tersedia | **Baik** | 327 unit test, Ruff 0 error, `smoke_staging.py`, extended `benchmark_v2_audit.py`, dan `eval_tool_ranking.py`; tinggal eksekusi rutin di staging. |
-| Deployment | Compose down sebelum build, cek `/health` | **Baik di skrip, menunggu latihan VPS** | Lockfile `requirements.txt`, deploy exact tested SHA, build-before-restart, cek `/health` + `/health/ready`, serta [rollback.sh](../scripts/rollback.sh); perlu minimal 1 latihan rollback di staging (Gate 2). |
-| Memperbaiki bug tanpa regresi agent lain | Isolasi parsial | **Baik** | AST guard menjaga batas impor di lima bagian shared core; kontrak HTTP 2 identitas & 2 ID agent ERP ikut teruji di suite penuh. |
+| Debugging | Bisa melihat node, waktu, dan tool | **Sangat baik secara lokal** | Structured JSON log berkorelasi `request_id` + 8 `error_category` + telemetri token/payload (`llm_payload_bytes`, `compacted_tools_count`) & `/metrics` Prometheus tanpa kebocoran rahasia; tinggal verifikasi 1 trace live di staging (Gate 3). |
+| Menjalankan testing | Suite unittest dan CI tersedia | **Sangat baik secara lokal** | **331 unit test**, Ruff 0 error, CI otomatis di `pull_request`, `smoke_staging.py`, extended `benchmark_v2_audit.py`, dan `eval_tool_ranking.py`; tinggal eksekusi rutin di staging. |
+| Deployment | Compose down sebelum build, cek `/health` | **Baik di skrip, menunggu latihan VPS** | Lockfile `requirements.txt`, deploy exact tested SHA, build-before-restart, Docker `HEALTHCHECK` `/health/ready`, serta [rollback.sh](../scripts/rollback.sh); perlu minimal 1 latihan rollback di staging (Gate 2). |
+| Memperbaiki bug tanpa regresi agent lain | Isolasi parsial | **Sangat baik** | AST guard menjaga batas impor di **enam bagian shared core** (`framework`, `services`, `schemas`, `core`, `gateway`, `main.py`); kontrak HTTP 2 identitas & 2 ID agent ERP ikut teruji di suite penuh. |
 
 **Panduan minimum dan kontrak per agent** kini telah tersedia di [ONBOARDING_AND_AGENT_CONTRACT.md](ONBOARDING_AND_AGENT_CONTRACT.md) dan [ARCHITECTURE_MAP.md](ARCHITECTURE_MAP.md). Langkah empiris tersisa adalah meminta developer selain pembuat menjalankan tugas onboarding tersebut dan mencatat langkah yang masih perlu ditanyakan (Gate 2).
 
@@ -157,7 +157,7 @@ Pembagian tanggung jawab ini tetap dijalankan dalam satu deployment. BFF menyedi
 
 Estimasi kasar menghitung pekerjaan satu engineer yang mengenal repo. **S** sekitar 1–3 hari kerja, **M** 4–10 hari, **L** lebih dari 10 hari. Waktu menunggu pemilik ERP/HR, tenant staging dan persetujuan akses berada di luar estimasi.
 
-| Prioritas dan masalah | Status (`0a6184c`) | Bukti penyelesaian / sisa | Kriteria penerimaan tersisa |
+| Prioritas dan masalah | Status (`ec7a350`) | Bukti penyelesaian / sisa | Kriteria penerimaan tersisa |
 |---|---|---|---|
 | **P0 · Hak akses baca sensitif** | **Selesai di kode (Step 1–4), menunggu staging Gate 1** | Fail-closed penuh di `ScopedToolRetriever.eligible`, `KnowledgeSearch.execute`, PDF pre-hook, dan gateway HTTP/SSE (`test_p0_read_access_hardening.py`). | Uji 2 akun staging lewat BFF non-superuser (Finance vs non-Finance, cabang terbatas vs multi-cabang) pada chat & SSE. |
 | **P0 · Integritas angka dan label cabang** | **Selesai di kode (Step 5–6 + `9ffcb89`), menunggu staging Gate 1** | `format_scope_label`, anti-koersi nol, penahanan total parsial, serta hardening edge-case margin/saldo/per-branch (`test_p0_data_integrity.py`). | Cocokkan laporan P&L, Neraca, Top Products, dan Stok multi-cabang di staging dengan snapshot ERP aktual. |
@@ -172,7 +172,7 @@ Estimasi kasar menghitung pekerjaan satu engineer yang mengenal repo. **S** seki
 
 **Ready untuk verifikasi staging & rilis sebagai aplikasi AI Agent ERP modular** *(setelah merge `feat/agent-architecture-hardening` → `master` dan penyelesaian checklist Gate 1–3)*. **Tetap Not Ready sebagai framework internal lintas tim.**
 
-Skor engineering lokal kini **8,00/10** dengan **327 tes lulus** dan Ruff lulus. Adopsi lintas tim masih menunggu bukti berikut.
+Skor engineering lokal kini **8,25/10 (`99/120`)** dengan **331 tes lulus** dan Ruff lulus (`0` error). Adopsi lintas tim masih menunggu bukti berikut.
 
 1. **Selesaikan Gate 1–3 di staging** (merge ke `master`, uji BFF non-superuser & snapshot ERP, validasi onboarding developer kedua, latihan `deploy.sh` + `smoke_staging.py` + `rollback.sh`, serta benchmark & trace live).
 2. **Buktikan konsumen independen kedua di produksi (Step 17–19):** isolasi koleksi/audiens RAG sisi server dan pilot `hr_policy` read-only dengan owner berbeda.
