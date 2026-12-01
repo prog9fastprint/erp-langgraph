@@ -213,3 +213,51 @@ class HTTPPreflightTests(unittest.TestCase):
             self.assertEqual(events.status_code, 200)
             self.assertIn("event: complete", events.text)
             stream_run.assert_called_once()
+
+
+    def test_default_company_scope_and_agent_roles_on_chat_and_stream(self):
+        async def stream(**kwargs):
+            yield "complete", {"final_answer": "Allowed"}
+
+        registry = AgentRegistry()
+        registry.register(AgentSpec("scoped", "Test"))
+        registry.register(AgentSpec("roles", "Test", required_roles=("hr.view_policy",)))
+        registry.register(AgentSpec("public", "Test", allow_unscoped_access=True))
+        valid = {"company_id": 3, "authorized_company_ids": [3]}
+        matrix = (
+            ("scoped", False, valid, 403),
+            ("scoped", True, {"company_id": 3}, 403),
+            ("scoped", True, {**valid, "authorized_company_ids": [4]}, 403),
+            ("scoped", True, {**valid, "company_ids": [3, 4]}, 403),
+            ("scoped", True, {**valid, "company_ids": [3, 0]}, 403),
+            ("scoped", True, {**valid, "company_ids": [3, 4], "authorized_company_ids": [3, 4]}, 200),
+            ("scoped", True, valid, 200),
+            ("roles", False, {**valid, "user_roles": ["admin"]}, 403),
+            ("roles", True, valid, 403),
+            ("roles", True, {**valid, "user_roles": ["hr.other"]}, 403),
+            ("roles", True, {**valid, "user_roles": ["hr.view_policy"]}, 200),
+            ("roles", True, {**valid, "user_roles": ["admin"]}, 200),
+            ("roles", True, {"company_id": 3, "user_roles": ["admin"]}, 403),
+            ("public", False, {}, 200),
+        )
+        with (
+            patch.object(app.state, "agent_registry", registry, create=True),
+            patch.multiple(settings, INTERNAL_SERVICE_KEY="test-key", REQUIRE_SERVICE_KEY=False,
+                           REQUIRE_USER_TOKEN=False, RATE_LIMIT_ENABLED=False),
+            patch("app.main.arun_agent", new_callable=AsyncMock, return_value={"final_answer": "Allowed"}),
+            patch("app.main.astream_agent_events", side_effect=stream),
+        ):
+            client = TestClient(app)
+            for path in ("/api/v1/chat", "/api/v1/chat/stream"):
+                for agent, verified, payload, expected in matrix:
+                    with self.subTest(path=path, agent=agent, verified=verified, payload=payload):
+                        response = client.post(
+                            path,
+                            headers={"X-Internal-Service-Key": "test-key"} if verified else {},
+                            json={"agent_id": agent, "query": "Check", **payload},
+                        )
+                        self.assertEqual(response.status_code, expected, response.text)
+
+    def test_required_roles_reject_blank_names(self):
+        with self.assertRaises(ValueError):
+            AgentSpec("roles", "Test", required_roles=(" ",))

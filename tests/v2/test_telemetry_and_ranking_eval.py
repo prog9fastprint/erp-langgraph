@@ -135,7 +135,7 @@ class TokenAndPayloadTelemetryTests(unittest.IsolatedAsyncioTestCase):
 class GatewayTokenHeaderTests(unittest.TestCase):
     def test_chat_exposes_non_sensitive_token_headers_and_logs_telemetry(self):
         registry = AgentRegistry()
-        registry.register(AgentSpec("tel_agent", "Test"))
+        registry.register(AgentSpec("tel_agent", "Test", allow_unscoped_access=True))
         with patch.object(app.state, "agent_registry", registry, create=True), \
              patch.multiple(settings, INTERNAL_SERVICE_KEY="tel-key", REQUIRE_SERVICE_KEY=True,
                             REQUIRE_USER_TOKEN=True, RATE_LIMIT_ENABLED=False), \

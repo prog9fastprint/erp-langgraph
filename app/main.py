@@ -22,6 +22,7 @@ from app.core.rate_limit import build_rate_limit_key, chat_rate_limiter
 from app.framework.graph.checkpointer import CheckpointerFactory
 from app.framework.graph.engine import arun_agent, astream_agent_events
 from app.framework.registry import AgentRegistry
+from app.framework.spec import AgentSpec
 from app.schemas.chat import ChatRequest, ChatResponse
 from app.services.llm import get_default_model_name
 from app.services.vector_service import vector_service
@@ -343,6 +344,29 @@ def _get_app_agent_registry(application: FastAPI) -> AgentRegistry:
     return registry
 
 
+def _enforce_agent_access_policy(spec: AgentSpec, context: dict, service_key_verified: bool) -> None:
+    if spec.required_roles:
+        roles = set(context.get("user_roles") or ())
+        if not service_key_verified or roles.isdisjoint({"admin", *spec.required_roles}):
+            raise HTTPException(status_code=403, detail="Forbidden: missing required role for this agent.")
+
+    if spec.preflight_hooks or spec.allow_unscoped_access:
+        return
+    granted = set(_safe_company_ids(context.get("authorized_company_ids")))
+    company_id = context.get("company_id")
+    requested = list(context.get("company_ids") or ())
+    if company_id is not None:
+        requested.append(company_id)
+    if (
+        not service_key_verified or not requested
+        or any(type(item) is not int or item <= 0 or item not in granted for item in requested)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Forbidden: agent requires verified company scope or explicit preflight policy.",
+        )
+
+
 async def _build_agent_kwargs(request: Request, payload: ChatRequest, workflow_kwargs: dict, service_key_verified: bool):
     registry = _get_app_agent_registry(request.app)
     checkpointer = getattr(request.app.state, "agent_checkpointer", None)
@@ -363,6 +387,7 @@ async def _build_agent_kwargs(request: Request, payload: ChatRequest, workflow_k
     context["request_id"] = request.state.request_id
     if service_key_verified and workflow_kwargs.get("user_id"):
         context["user_id"] = workflow_kwargs["user_id"]
+    _enforce_agent_access_policy(spec, context, service_key_verified)
     for hook in spec.preflight_hooks:
         result = await hook(payload.query, context.copy())
         if not result.allowed:

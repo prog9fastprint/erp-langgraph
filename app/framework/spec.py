@@ -101,10 +101,16 @@ class AgentSpec:
     rank_tools: Callable[[str, tuple[str, ...]], Awaitable[Sequence[str]]] | None = None
     sanitize_followups: Callable[[list[dict[str, str]]], list[dict[str, str]]] | None = None
     preflight_hooks: tuple[PreflightHook, ...] = ()
+    required_roles: tuple[str, ...] = ()
+    allow_unscoped_access: bool = False
 
     def __post_init__(self):
         if not self.agent_id.strip() or len(self.agent_id) > 64:
             raise ValueError("Agent ID must contain 1 to 64 characters")
+        if not isinstance(self.required_roles, tuple) or any(
+            not isinstance(role, str) or not role.strip() for role in self.required_roles
+        ):
+            raise ValueError("Required roles must be a tuple of non-empty strings")
         tool_names = {tool.name for tool in self.tools}
         if len(tool_names) != len(self.tools):
             raise ValueError(f"Duplicate tool names for agent {self.agent_id}")

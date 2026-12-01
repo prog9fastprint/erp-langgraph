@@ -306,7 +306,7 @@ class GatewayStructuredLoggingTests(unittest.TestCase):
         secret_bank = "BCA 5120627653 LIM A TJUA MUTASI CR 189053054.72"
 
         registry = AgentRegistry()
-        registry.register(AgentSpec("obs_agent", "Test"))
+        registry.register(AgentSpec("obs_agent", "Test", allow_unscoped_access=True))
 
         with patch.object(app.state, "agent_registry", registry, create=True), \
              patch.multiple(settings, INTERNAL_SERVICE_KEY=secret_key, REQUIRE_SERVICE_KEY=True,
