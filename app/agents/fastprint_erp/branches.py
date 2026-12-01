@@ -14,7 +14,7 @@ except ImportError:
         """Fallback lightweight HumanMessage stub when langchain_core is not present."""
         pass
 
-from app.core.context import has_anaphoric_reference
+from app.agents.fastprint_erp.text_utils import has_anaphoric_reference
 
 # Canonical mapping from Indonesian branch/city names to FastPrint ERP company_id
 BRANCH_COMPANY_MAP: Dict[str, int] = {

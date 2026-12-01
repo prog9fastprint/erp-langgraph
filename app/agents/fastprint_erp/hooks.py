@@ -17,8 +17,9 @@ from app.agents.fastprint_erp.connector import DOCUMENT_NUMBER, HQ_COMPANIES, Fa
 from app.agents.fastprint_erp.entity_links import build_entity_links
 from app.agents.fastprint_erp.formatters import INCOMPLETE_TOTAL_NOTE, format_report, format_stock_by_company
 from app.agents.fastprint_erp.helpers import build_table_query_meta
+from app.agents.fastprint_erp.text_utils import is_analytical_thinking_query, resolve_tool_record_count
 from app.core.config import settings
-from app.core.context import get_current_erp_date, is_analytical_thinking_query, resolve_tool_record_count
+from app.core.context import get_current_erp_date
 from app.framework.spec import PostToolResult, PreflightResult, PreRunResult, ToolDefinition
 
 _CLARIFICATION = {"verification_status": "CLARIFICATION", "needs_clarification": True, "query_mode": "clarification"}

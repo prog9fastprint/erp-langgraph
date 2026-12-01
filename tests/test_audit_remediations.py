@@ -15,8 +15,8 @@ from app.agents.fastprint_erp.django_client import (
     aclose_shared_django_client,
 )
 from app.agents.fastprint_erp.catalog import TOOL_DOMAIN_MAP
+from app.agents.fastprint_erp.text_utils import resolve_tool_record_count
 from app.core.config import settings
-from app.core.context import resolve_tool_record_count
 import app.main as main_module
 from app.services.llm import (
     CircuitBreakerChatOpenAI,

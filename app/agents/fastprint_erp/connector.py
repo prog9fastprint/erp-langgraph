@@ -25,9 +25,9 @@ from app.agents.fastprint_erp.helpers import (
     resolve_relative_dates,
 )
 from app.agents.fastprint_erp.catalog import TOOL_DOMAIN_MAP
+from app.agents.fastprint_erp.text_utils import clean_product_identifier, resolve_tool_record_count
 from app.connectors.fastprint import FastPrintConnector
 from app.core.config import settings
-from app.core.context import clean_product_identifier, resolve_tool_record_count
 from app.framework.spec import KNOWLEDGE_TOOL_NAME
 
 logger = logging.getLogger(__name__)
