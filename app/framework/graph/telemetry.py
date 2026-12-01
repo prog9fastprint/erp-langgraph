@@ -10,6 +10,8 @@ import httpx
 from langchain_core.messages import AIMessage
 from pydantic import ValidationError
 
+from app.core.metrics import metrics
+
 _SECRET_KEYS = {
     "api_key", "access_token", "auth_token", "user_token", "refresh_token",
     "password", "authorization", "cookie", "headers", "token", "secret",
@@ -263,8 +265,14 @@ def emit_tool_log(
     status: str,
     compacted_bytes: int,
     compacted: bool,
+    registered_tool: bool = True,
 ) -> None:
     """Emit redacted JSON tool telemetry and warn when serialized ToolMessage exceeds 32 KB."""
+    metrics.record_tool(
+        agent_id, tool_name if registered_tool else "unknown", status,
+        error_category if error_category in ERROR_CATEGORIES else "none", elapsed_ms,
+        payload_bytes=payload_bytes, compacted_bytes=compacted_bytes, compacted=compacted,
+    )
     clean_req_id = sanitize_request_id(request_id)
     entry = {
         "event": "tool_execution",

@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.bootstrap import initialize_default_tool_catalog, register_default_agents
 from app.core.config import _is_test_runtime, settings
+from app.core.metrics import metrics
 from app.core.rate_limit import build_rate_limit_key, chat_rate_limiter
 from app.framework.graph.checkpointer import CheckpointerFactory
 from app.framework.graph.engine import arun_agent, astream_agent_events
@@ -190,20 +191,11 @@ def _extract_bearer_token(authorization: Optional[str]) -> Optional[str]:
     return token or None
 
 
-def _resolve_and_validate_auth(
-    payload: ChatRequest,
-    authorization: Optional[str] = None,
-    x_internal_service_key: Optional[str] = None,
-) -> Tuple[Optional[str], bool]:
-    """
-    Resolve user JWT from body user_token or Authorization Bearer header,
-    enforce dedicated INTERNAL_SERVICE_KEY trust (no ERP_API_TOKEN fallback),
-    and reject missing user tokens in production/staging or when REQUIRE_USER_TOKEN is enabled.
-    """
+def _verify_service_key(x_internal_service_key: str | None) -> bool:
     expected_key = (settings.INTERNAL_SERVICE_KEY or "").strip()
     provided_key = (x_internal_service_key or "").strip()
     service_key_verified = bool(
-        expected_key and provided_key and hmac.compare_digest(provided_key, expected_key)
+        expected_key and provided_key and hmac.compare_digest(provided_key.encode(), expected_key.encode())
     )
 
     if settings.REQUIRE_SERVICE_KEY and not service_key_verified:
@@ -215,6 +207,28 @@ def _resolve_and_validate_auth(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Forbidden: invalid or missing X-Internal-Service-Key.",
         )
+    return service_key_verified
+
+
+@app.get("/metrics", include_in_schema=False)
+async def metrics_endpoint(
+    x_internal_service_key: Annotated[str | None, Header(alias="X-Internal-Service-Key")] = None,
+) -> Response:
+    _verify_service_key(x_internal_service_key)
+    return Response(metrics.render(), media_type="text/plain; version=0.0.4; charset=utf-8")
+
+
+def _resolve_and_validate_auth(
+    payload: ChatRequest,
+    authorization: Optional[str] = None,
+    x_internal_service_key: Optional[str] = None,
+) -> Tuple[Optional[str], bool]:
+    """
+    Resolve user JWT from body user_token or Authorization Bearer header,
+    enforce dedicated INTERNAL_SERVICE_KEY trust (no ERP_API_TOKEN fallback),
+    and reject missing user tokens in production/staging or when REQUIRE_USER_TOKEN is enabled.
+    """
+    service_key_verified = _verify_service_key(x_internal_service_key)
 
     body_token = (payload.user_token or payload.auth_token or "").strip() or None
     header_token = _extract_bearer_token(authorization)
@@ -425,8 +439,16 @@ def _classify_http_status(status_code: int) -> str:
     return "http_error"
 
 
+def _registered_agent_label(request: Request, agent_id: str) -> str:
+    registry = getattr(request.app.state, "agent_registry", None)
+    if registry is not None and agent_id in registry.list_agents():
+        return agent_id
+    return "unknown"
+
+
 def _emit_request_log(
     *,
+    request: Request,
     request_id: str,
     transport: str,
     agent_id: str,
@@ -446,6 +468,10 @@ def _emit_request_log(
     exception_type: Optional[str] = None,
 ) -> None:
     """Emit a redacted JSON request log without tokens, service keys, or raw query/PDF content."""
+    metrics.record_request(
+        _registered_agent_label(request, agent_id), transport, status_label, status_code, elapsed_ms,
+        llm_calls=llm_calls, input_tokens=input_tokens, output_tokens=output_tokens, ttft_ms=ttft_ms,
+    )
     entry: Dict[str, Any] = {
         "event": "chat_request",
         "transport": transport,
@@ -523,6 +549,7 @@ async def chat_endpoint(
             response.headers["X-Orchestrator-TTFT-Ms"] = f"{ttft_ms:.2f}"
         chat_response = _build_chat_response(final_state, started_at)
         _emit_request_log(
+            request=request,
             request_id=request_id,
             transport="chat",
             agent_id=agent_id,
@@ -548,6 +575,7 @@ async def chat_endpoint(
         return chat_response
     except HTTPException as exc:
         _emit_request_log(
+            request=request,
             request_id=request_id,
             transport="chat",
             agent_id=agent_id,
@@ -560,6 +588,7 @@ async def chat_endpoint(
         raise
     except Exception as exc:
         _emit_request_log(
+            request=request,
             request_id=request_id,
             transport="chat",
             agent_id=agent_id,
@@ -626,6 +655,7 @@ async def chat_stream_endpoint(
         agent_kwargs = await _build_agent_kwargs(request, payload, workflow_kwargs, service_key_verified)
     except HTTPException as exc:
         _emit_request_log(
+            request=request,
             request_id=request_id,
             transport="sse",
             agent_id=agent_id,
@@ -638,6 +668,7 @@ async def chat_stream_endpoint(
         raise
     except Exception as exc:
         _emit_request_log(
+            request=request,
             request_id=request_id,
             transport="sse",
             agent_id=agent_id,
@@ -663,6 +694,7 @@ async def chat_stream_endpoint(
                         elif event_type == "complete":
                             chat_response = _build_chat_response(payload_data, started_at)
                             _emit_request_log(
+                                request=request,
                                 request_id=request_id,
                                 transport="sse",
                                 agent_id=agent_id,
@@ -688,6 +720,7 @@ async def chat_stream_endpoint(
                             data = chat_response.model_dump_json()
                         elif event_type == "error":
                             _emit_request_log(
+                                request=request,
                                 request_id=request_id,
                                 transport="sse",
                                 agent_id=agent_id,
@@ -708,6 +741,7 @@ async def chat_stream_endpoint(
                         await q.put(f"event: {event_type}\ndata: {data}\n\n")
             except Exception as exc:
                 _emit_request_log(
+                    request=request,
                     request_id=request_id,
                     transport="sse",
                     agent_id=agent_id,

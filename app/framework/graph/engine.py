@@ -325,7 +325,7 @@ class _GraphRequestRunner:
                 payload = serialize_tool_payload(err)
                 emit_tool_log(
                     logger,
-                    request_id=request_id, agent_id=spec.agent_id, tool_name=call["name"],
+                    request_id=request_id, agent_id=spec.agent_id, tool_name=call["name"], registered_tool=tool is not None,
                     effective_companies=base_companies, elapsed_ms=0.0, payload_bytes=payload[1],
                     compacted_bytes=payload[2], compacted=payload[3],
                     records_found=None, error_category="permission_denied", status="error",
@@ -340,7 +340,7 @@ class _GraphRequestRunner:
                 payload = serialize_tool_payload(err)
                 emit_tool_log(
                     logger,
-                    request_id=request_id, agent_id=spec.agent_id, tool_name=call["name"],
+                    request_id=request_id, agent_id=spec.agent_id, tool_name=call["name"], registered_tool=tool is not None,
                     effective_companies=base_companies, elapsed_ms=0.0, payload_bytes=payload[1],
                     compacted_bytes=payload[2], compacted=payload[3],
                     records_found=None, error_category="validation_error", status="error",
