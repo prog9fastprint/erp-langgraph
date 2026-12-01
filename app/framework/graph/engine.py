@@ -3,8 +3,8 @@
 import asyncio
 import hashlib
 import json
+import inspect
 import logging
-import re
 import time
 from collections.abc import AsyncIterator
 from contextlib import aclosing, asynccontextmanager
@@ -12,14 +12,18 @@ from copy import deepcopy
 from uuid import uuid4
 
 from langchain_core.callbacks.manager import adispatch_custom_event
-from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, SystemMessage, ToolMessage
-from langchain_core.runnables import RunnableConfig
+from langchain_core.messages import (
+    AIMessage, AIMessageChunk, HumanMessage, RemoveMessage, SystemMessage, ToolMessage,
+    message_chunk_to_message,
+)
+from langchain_core.runnables import Runnable, RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from pydantic import ValidationError
 
 from app.framework.connectors.registry import AgentConnectorRegistry
 from app.framework.graph.checkpointer import CheckpointerFactory
+from app.framework.graph.streaming import _CLARIFICATION, _FOLLOWUPS, _SafeTokenStreamBuffer
 from app.framework.graph.state import CoreAgentState, create_core_initial_state
 from app.framework.graph.telemetry import (
     ERROR_CATEGORIES as ERROR_CATEGORIES,
@@ -40,7 +44,6 @@ from app.services.llm import get_bound_chat_model
 
 logger = logging.getLogger(__name__)
 _EMPTY_ANSWER = "Belum ada jawaban yang dapat ditampilkan. Coba tambahkan detail pada pertanyaan Anda."
-_FOLLOWUPS = re.compile(r"```json:followups\b\s*(.*?)(?:```|\Z)", re.IGNORECASE | re.DOTALL)
 _PUBLIC_FILTERS = {"company_id", "company_ids", "date_from", "date_to", "as_of_date", "limit", "offset"}
 
 
@@ -70,9 +73,8 @@ def _finalize(message: AIMessage, metadata: dict, spec: AgentSpec) -> dict:
                     followups.append({"label": item["label"][:100], "query": item["query"][:500]})
     answer = _FOLLOWUPS.sub("", text).strip() or _EMPTY_ANSWER
     ui = dict(metadata)
-    marker = "[[CLARIFICATION]]"
-    if answer.startswith(marker):
-        answer = answer.removeprefix(marker).strip() or _EMPTY_ANSWER
+    if answer.startswith(_CLARIFICATION):
+        answer = answer.removeprefix(_CLARIFICATION).strip() or _EMPTY_ANSWER
         ui.update(needs_clarification=True, query_mode="clarification", verification_status="CLARIFICATION")
     ui.update(
         final_answer=answer,
@@ -113,16 +115,22 @@ def _window(messages: list, size: int = 24) -> list:
     return messages[start:]
 
 
-def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
-    retriever = ScopedToolRetriever(spec)
-    connectors = AgentConnectorRegistry(spec)
-    knowledge = KnowledgeSearch(connectors, spec.rag_fallback_connector)
-    raw_roles = context.get("user_roles")
-    roles = tuple(raw_roles) if raw_roles is not None else None
-    seen: dict[tuple[str, str], tuple[dict, str | None, tuple[str, int, int, bool]]] = {}
-    model = None
+class _GraphRequestRunner:
+    def __init__(self, spec: AgentSpec, query: str, context: dict, *, stream_tokens: bool):
+        self.spec = spec
+        self.query = query
+        self.context = context
+        self.stream_tokens = stream_tokens
+        self.retriever = ScopedToolRetriever(spec)
+        self.connectors = AgentConnectorRegistry(spec)
+        self.knowledge = KnowledgeSearch(self.connectors, spec.rag_fallback_connector)
+        raw_roles = context.get("user_roles")
+        self.roles = tuple(raw_roles) if raw_roles is not None else None
+        self.seen: dict[tuple[str, str], tuple[dict, str | None, tuple[str, int, int, bool]]] = {}
+        self.model = None
 
-    async def prepare_context(state: CoreAgentState) -> dict:
+    async def prepare_context(self, state: CoreAgentState) -> dict:
+        spec, query, context = self.spec, self.query, self.context
         session = deepcopy(state["session_context"])
         session.pop("prompt_context", None)
         session.pop("tool_context", None)
@@ -163,15 +171,46 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
         session["prompt_context"] = "\n".join(prompt_context)
         return {
             **update, "session_context": session, "ui_metadata": metadata,
-            "selected_tools": await retriever.select(query, roles, tuple(pinned), tuple(excluded)),
+            "selected_tools": await self.retriever.select(query, self.roles, tuple(pinned), tuple(excluded)),
         }
 
-    async def agent(state: CoreAgentState) -> dict:
-        nonlocal model
+    async def _invoke_model(
+        self, prompt_messages: list, config: RunnableConfig, *, tools_bound: bool,
+    ) -> tuple[AIMessage, float | None]:
+        model = self.model
+        if not self.stream_tokens or not (
+            isinstance(model, Runnable) or inspect.isasyncgenfunction(getattr(model, "astream", None))
+        ):
+            return await model.ainvoke(prompt_messages), None
+
+        started = time.perf_counter()
+        ttft_ms = None
+        combined = None
+        # A tool-capable turn can emit draft text before declaring a tool call.
+        buffer = None if tools_bound else _SafeTokenStreamBuffer()
+        async for chunk in model.astream(prompt_messages):
+            has_calls = bool(getattr(chunk, "tool_call_chunks", None) or chunk.tool_calls)
+            if ttft_ms is None and isinstance(chunk, AIMessageChunk) and (chunk.text or has_calls):
+                ttft_ms = (time.perf_counter() - started) * 1000
+            combined = chunk if combined is None else combined + chunk
+            if has_calls:
+                buffer = None
+            if buffer is not None:
+                content = buffer.consume(chunk.text)
+                if content:
+                    await adispatch_custom_event("token", {"content": content}, config=config)
+        if buffer is not None and (content := buffer.flush()):
+            await adispatch_custom_event("token", {"content": content}, config=config)
+        if combined is None:
+            return AIMessage(content=""), ttft_ms
+        return message_chunk_to_message(combined), ttft_ms
+
+    async def agent(self, state: CoreAgentState, config: RunnableConfig) -> dict:
+        spec = self.spec
         can_call = state["tool_iterations"] < spec.max_tool_iterations
-        schemas = [to_tool_schema(retriever.tools[name]) for name in state["selected_tools"]] if can_call else []
-        if model is None or not can_call:
-            model = get_bound_chat_model(
+        schemas = [to_tool_schema(self.retriever.tools[name]) for name in state["selected_tools"]] if can_call else []
+        if self.model is None or not can_call:
+            self.model = get_bound_chat_model(
                 schemas, provider=spec.provider, model_name=spec.model_name,
                 reasoning_effort=spec.reasoning_effort,
             )
@@ -179,13 +218,17 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
             spec.system_prompt, state["conversation_summary"], state["session_context"].get("prompt_context"),
         ) if part)
         llm_started = time.perf_counter()
-        response = await model.ainvoke([SystemMessage(content=prompt), *_window(state["messages"])])
+        response, ttft_ms = await self._invoke_model(
+            [SystemMessage(content=prompt), *_window(state["messages"])], config, tools_bound=bool(schemas),
+        )
         llm_elapsed_ms = round((time.perf_counter() - llm_started) * 1000, 2)
         metadata = {
             **state["ui_metadata"],
             "llm_calls": state["ui_metadata"].get("llm_calls", 0) + 1,
             "llm_elapsed_ms": round(float(state["ui_metadata"].get("llm_elapsed_ms", 0.0)) + llm_elapsed_ms, 2),
         }
+        if ttft_ms is not None and metadata.get("ttft_ms") is None:
+            metadata["ttft_ms"] = ttft_ms
         usage = extract_token_usage(response)
         if usage is not None:
             in_tok, out_tok, tot_tok = usage
@@ -204,7 +247,65 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
             return {"messages": [AIMessage(content="", tool_calls=calls)], "ui_metadata": metadata}
         return _finalize(response, metadata, spec)
 
-    async def execute_tools(state: CoreAgentState, config: RunnableConfig) -> dict:
+    async def _dispatch_single_tool(
+        self, tool, args: dict, effective: dict, request_id: str | None, config: RunnableConfig,
+    ):
+        spec = self.spec
+        if tool.is_write and (
+            spec.approval_hook is None or await spec.approval_hook(tool, deepcopy(args), deepcopy(effective)) is not True
+        ):
+            result = {"error": "Explicit human approval is required."}
+            payload = serialize_tool_payload(result)
+            emit_tool_log(
+                logger,
+                request_id=request_id, agent_id=spec.agent_id, tool_name=tool.name,
+                effective_companies=effective_company_ids(effective), elapsed_ms=0.0, payload_bytes=payload[1],
+                compacted_bytes=payload[2], compacted=payload[3],
+                records_found=None, error_category="permission_denied", status="error",
+            )
+            return result, "permission_denied", payload
+
+        filters = {key: value for key, value in args.items() if key in _PUBLIC_FILTERS}
+        await adispatch_custom_event("tool_start", {"tool": tool.name, "input": filters}, config=config)
+        started = time.perf_counter()
+        error_category = None
+        is_rag = tool is KNOWLEDGE_TOOL
+        try:
+            result = await (
+                self.knowledge.execute(args, deepcopy(effective)) if is_rag
+                else self.connectors.execute_tool(tool, deepcopy(args), deepcopy(effective))
+            )
+            if not isinstance(result, dict):
+                raise InvalidConnectorResponseError("Connector result must be a dictionary")
+            error_category = classify_tool_error(result=result, is_rag=is_rag)
+        except Exception as exc:
+            error_category = classify_tool_error(exc, is_rag=is_rag)
+            result = {"error": "The tool could not retrieve data. Check the filters or try again."}
+        elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
+        count = count_records(result)
+        status = "error" if (error_category is not None or result.get("error")) else "success"
+        if status == "error" and error_category is None:
+            error_category = "connector_exception"
+        payload = serialize_tool_payload(result)
+        emit_tool_log(
+            logger,
+            request_id=request_id, agent_id=spec.agent_id, tool_name=tool.name,
+            effective_companies=effective_company_ids(effective, result),
+            elapsed_ms=elapsed_ms, payload_bytes=payload[1],
+            compacted_bytes=payload[2], compacted=payload[3],
+            records_found=count, error_category=error_category, status=status,
+        )
+        event_payload = {
+            "tool": tool.name, "elapsed_ms": elapsed_ms,
+            "records_found": count, "status": status,
+        }
+        if error_category is not None:
+            event_payload["error_category"] = error_category
+        await adispatch_custom_event("tool_end", event_payload, config=config)
+        return result, error_category, payload
+
+    async def execute_tools(self, state: CoreAgentState, config: RunnableConfig) -> dict:
+        spec, query, context = self.spec, self.query, self.context
         session = state["session_context"]
         request_context = {key: value for key, value in context.items()
                            if key not in {"history", "attachments", "thread_attachments"}}
@@ -215,65 +316,11 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
         request_id = sanitize_request_id(context.get("request_id"))
         base_companies = effective_company_ids(effective)
 
-        async def dispatch(tool, args):
-            if tool.is_write and (
-                spec.approval_hook is None or await spec.approval_hook(tool, deepcopy(args), deepcopy(effective)) is not True
-            ):
-                result = {"error": "Explicit human approval is required."}
-                payload = serialize_tool_payload(result)
-                emit_tool_log(
-                    logger,
-                    request_id=request_id, agent_id=spec.agent_id, tool_name=tool.name,
-                    effective_companies=base_companies, elapsed_ms=0.0, payload_bytes=payload[1],
-                    compacted_bytes=payload[2], compacted=payload[3],
-                    records_found=None, error_category="permission_denied", status="error",
-                )
-                return result, "permission_denied", payload
-
-            filters = {key: value for key, value in args.items() if key in _PUBLIC_FILTERS}
-            await adispatch_custom_event("tool_start", {"tool": tool.name, "input": filters}, config=config)
-            started = time.perf_counter()
-            error_category = None
-            is_rag = tool is KNOWLEDGE_TOOL
-            try:
-                result = await (
-                    knowledge.execute(args, deepcopy(effective)) if is_rag
-                    else connectors.execute_tool(tool, deepcopy(args), deepcopy(effective))
-                )
-                if not isinstance(result, dict):
-                    raise InvalidConnectorResponseError("Connector result must be a dictionary")
-                error_category = classify_tool_error(result=result, is_rag=is_rag)
-            except Exception as exc:
-                error_category = classify_tool_error(exc, is_rag=is_rag)
-                result = {"error": "The tool could not retrieve data. Check the filters or try again."}
-            elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
-            count = count_records(result)
-            status = "error" if (error_category is not None or result.get("error")) else "success"
-            if status == "error" and error_category is None:
-                error_category = "connector_exception"
-            payload = serialize_tool_payload(result)
-            emit_tool_log(
-                logger,
-                request_id=request_id, agent_id=spec.agent_id, tool_name=tool.name,
-                effective_companies=effective_company_ids(effective, result),
-                elapsed_ms=elapsed_ms, payload_bytes=payload[1],
-                compacted_bytes=payload[2], compacted=payload[3],
-                records_found=count, error_category=error_category, status=status,
-            )
-            event_payload = {
-                "tool": tool.name, "elapsed_ms": elapsed_ms,
-                "records_found": count, "status": status,
-            }
-            if error_category is not None:
-                event_payload["error_category"] = error_category
-            await adispatch_custom_event("tool_end", event_payload, config=config)
-            return result, error_category, payload
-
         tasks = {}
         prepared = []
         for call in state["messages"][-1].tool_calls:
-            tool = retriever.tools.get(call["name"])
-            if tool is None or tool.name not in state["selected_tools"] or not retriever.eligible(tool, roles):
+            tool = self.retriever.tools.get(call["name"])
+            if tool is None or tool.name not in state["selected_tools"] or not self.retriever.eligible(tool, self.roles):
                 err = {"error": "Tool unavailable or requires explicit approval."}
                 payload = serialize_tool_payload(err)
                 emit_tool_log(
@@ -302,11 +349,14 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
                 continue
             key = (tool.name, json.dumps(args, sort_keys=True))
             prepared.append((call, tool, args, key, None))
-            if key not in seen:
+            if key not in self.seen:
                 tasks[key] = (tool, args)
         if tasks:
-            results = await asyncio.gather(*(dispatch(tool, args) for tool, args in tasks.values()))
-            seen.update(zip(tasks, results, strict=True))
+            results = await asyncio.gather(*(
+                self._dispatch_single_tool(tool, args, effective, request_id, config)
+                for tool, args in tasks.values()
+            ))
+            self.seen.update(zip(tasks, results, strict=True))
 
         messages = []
         metadata = dict(state["ui_metadata"])
@@ -314,7 +364,7 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
         answers = []
         unresolved = False
         for call, tool, args, key, error in prepared:
-            result, error_category, payload = error if error is not None else seen[key]
+            result, error_category, payload = error if error is not None else self.seen[key]
             serialized, raw_bytes, model_bytes, compacted = payload
             if error_category is not None:
                 categories = list(metadata.get("error_categories") or [])
@@ -349,13 +399,16 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
             metadata = finished["ui_metadata"]
         return {"messages": messages, "ui_metadata": metadata, "tool_iterations": state["tool_iterations"] + 1}
 
+def _build_graph(spec: AgentSpec, saver, query: str, context: dict, *, stream_tokens: bool = False):
+    runner = _GraphRequestRunner(spec, query, context, stream_tokens=stream_tokens)
+
     def after_context(state: CoreAgentState):
         return END if state["ui_metadata"].get("final_answer") else "agent"
 
     graph = StateGraph(CoreAgentState)
-    graph.add_node("prepare_context", prepare_context)
-    graph.add_node("agent", agent)
-    graph.add_node("execute_tools", execute_tools)
+    graph.add_node("prepare_context", runner.prepare_context)
+    graph.add_node("agent", runner.agent)
+    graph.add_node("execute_tools", runner.execute_tools)
     graph.add_edge(START, "prepare_context")
     graph.add_conditional_edges("prepare_context", after_context, [END, "agent"])
     graph.add_conditional_edges(
@@ -373,6 +426,7 @@ _default_checkpointer = CheckpointerFactory()
 async def _execution(
     spec: AgentSpec, query: str, *, user_context: dict | None = None, session_context: dict | None = None,
     thread_id: str | None = None, history=None, checkpointer: CheckpointerFactory = _default_checkpointer,
+    stream_tokens: bool = False,
 ):
     context = deepcopy(user_context or {})
     context["history"] = history or []
@@ -386,7 +440,7 @@ async def _execution(
         "recursion_limit": 2 * spec.max_tool_iterations + 5,
     }
     async with checkpointer.thread(effective_thread, ephemeral=not thread) as saver:
-        graph = _build_graph(spec, saver, query, context)
+        graph = _build_graph(spec, saver, query, context, stream_tokens=stream_tokens)
         previous = (await graph.aget_state(config)).values if thread else {}
         messages = [] if previous.get("messages") else _history_messages(history)
         messages.append(HumanMessage(content=query))
@@ -411,13 +465,15 @@ async def arun_agent(spec: AgentSpec, query: str, **kwargs) -> dict:
 
 
 async def astream_agent_events(spec: AgentSpec, query: str, **kwargs) -> AsyncIterator[tuple[str, dict]]:
-    """Stream progress live and publish only finalized answer text as token events."""
-    async with _execution(spec, query, **kwargs) as (graph, state, config):
+    """Stream progress and safe answer tokens, then publish the complete response."""
+    async with _execution(spec, query, stream_tokens=True, **kwargs) as (graph, state, config):
         async with aclosing(graph.astream_events(state, config, version="v2")) as events:
             started = {}
+            emitted_live_tokens = False
             async for event in events:
                 kind, name, data = event["event"], event["name"], event["data"]
-                if kind == "on_custom_event" and name in {"tool_start", "tool_end"}:
+                if kind == "on_custom_event" and name in {"tool_start", "tool_end", "token"}:
+                    emitted_live_tokens |= name == "token"
                     yield name, data
                 elif name in {"prepare_context", "agent", "execute_tools"} and event["metadata"].get("langgraph_node") == name:
                     if kind == "on_chain_start":
@@ -433,7 +489,7 @@ async def astream_agent_events(spec: AgentSpec, query: str, **kwargs) -> AsyncIt
                 elif kind == "on_chain_end" and not event["parent_ids"]:
                     final = _complete(data["output"])
                     answer = final["final_answer"]
-                    # Only the committed answer can be streamed: partial model output may contain tool calls.
-                    for offset in range(0, len(answer), 64):
-                        yield "token", {"content": answer[offset:offset + 64]}
+                    if not emitted_live_tokens:
+                        for offset in range(0, len(answer), 64):
+                            yield "token", {"content": answer[offset:offset + 64]}
                     yield "complete", final

@@ -39,6 +39,7 @@ class UIMetadata(TypedDict, total=False):
     query_mode: str
     llm_calls: int
     llm_elapsed_ms: float
+    ttft_ms: float | None
     input_tokens: int
     output_tokens: int
     total_tokens: int

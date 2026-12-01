@@ -441,6 +441,7 @@ def _emit_request_log(
     output_tokens: Optional[int] = None,
     total_tokens: Optional[int] = None,
     llm_elapsed_ms: Optional[float] = None,
+    ttft_ms: Optional[float] = None,
     payload_bytes: Optional[int] = None,
     exception_type: Optional[str] = None,
 ) -> None:
@@ -466,6 +467,8 @@ def _emit_request_log(
         entry["total_tokens"] = int(total_tokens)
     if llm_elapsed_ms is not None:
         entry["llm_elapsed_ms"] = round(float(llm_elapsed_ms), 2)
+    if ttft_ms is not None:
+        entry["ttft_ms"] = round(float(ttft_ms), 2)
     if payload_bytes is not None:
         entry["payload_bytes"] = int(payload_bytes)
     if exception_type is not None:
@@ -516,6 +519,8 @@ async def chat_endpoint(
         response.headers["X-Orchestrator-LLM-Calls"] = str(final_state.get("llm_calls", 0))
         response.headers["X-Orchestrator-Input-Tokens"] = str(final_state.get("input_tokens", 0))
         response.headers["X-Orchestrator-Output-Tokens"] = str(final_state.get("output_tokens", 0))
+        if (ttft_ms := final_state.get("ttft_ms")) is not None:
+            response.headers["X-Orchestrator-TTFT-Ms"] = f"{ttft_ms:.2f}"
         chat_response = _build_chat_response(final_state, started_at)
         _emit_request_log(
             request_id=request_id,
@@ -537,6 +542,7 @@ async def chat_endpoint(
             output_tokens=final_state.get("output_tokens", 0),
             total_tokens=final_state.get("total_tokens", 0),
             llm_elapsed_ms=final_state.get("llm_elapsed_ms", 0.0),
+            ttft_ms=final_state.get("ttft_ms"),
             payload_bytes=final_state.get("payload_bytes", 0),
         )
         return chat_response
@@ -676,6 +682,7 @@ async def chat_stream_endpoint(
                                 output_tokens=payload_data.get("output_tokens", 0),
                                 total_tokens=payload_data.get("total_tokens", 0),
                                 llm_elapsed_ms=payload_data.get("llm_elapsed_ms", 0.0),
+                                ttft_ms=payload_data.get("ttft_ms"),
                                 payload_bytes=payload_data.get("payload_bytes", 0),
                             )
                             data = chat_response.model_dump_json()
