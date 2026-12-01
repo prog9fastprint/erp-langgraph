@@ -17,14 +17,34 @@ use_docker_compose() {
   fi
 }
 
+_http_get() {
+  local url="$1"
+  local body=""
+  if command -v curl > /dev/null 2>&1; then
+    body="$(curl -fsS --max-time 5 "${url}" 2>/dev/null || true)"
+    if [ -n "${body}" ]; then
+      printf '%s\n' "${body}"
+      return 0
+    fi
+  fi
+  if command -v python3 > /dev/null 2>&1; then
+    body="$(python3 -c 'import sys, urllib.request; print(urllib.request.urlopen(sys.argv[1], timeout=5).read().decode("utf-8"))' "${url}" 2>/dev/null || true)"
+    if [ -n "${body}" ]; then
+      printf '%s\n' "${body}"
+      return 0
+    fi
+  fi
+  return 1
+}
+
 health_is_ready() {
   local expected_revision="${1:-}"
   local health_response
-  health_response="$(curl -fsS --max-time 5 "${HEALTH_BASE_URL}/health" 2>/dev/null)" || return 1
+  health_response="$(_http_get "${HEALTH_BASE_URL}/health")" || return 1
   if [ -n "${expected_revision}" ]; then
     grep -Eq "\"revision\"[[:space:]]*:[[:space:]]*\"${expected_revision}\"" <<< "${health_response}" || return 1
   fi
-  curl -fsS --max-time 5 "${HEALTH_BASE_URL}/health/ready" > /dev/null 2>&1
+  _http_get "${HEALTH_BASE_URL}/health/ready" > /dev/null
 }
 
 wait_until_ready() {
@@ -39,6 +59,8 @@ wait_until_ready() {
     sleep 2
   done
   echo "ERROR: Service did not pass liveness, readiness, or revision checks." >&2
+  echo "Diagnostics: /health=$(_http_get "${HEALTH_BASE_URL}/health" || echo 'unreachable')" >&2
+  echo "Diagnostics: /health/ready=$(_http_get "${HEALTH_BASE_URL}/health/ready" || echo 'unreachable')" >&2
   return 1
 }
 

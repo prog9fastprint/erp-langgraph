@@ -1,12 +1,14 @@
 """Exercise deployment smoke checks without contacting a live service."""
 
 import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 from pathlib import Path
 import shutil
 import stat
 import subprocess
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -130,3 +132,64 @@ class DeployCommonShellTests(unittest.TestCase):
             )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stdout.strip(), second_sha)
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "POSIX bash is required")
+    def test_health_is_ready_falls_back_to_python3_when_curl_outputs_empty(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        common = repo_root / "scripts" / "deploy_common.sh"
+        expected_sha = "c" * 40
+        ready_status = [200]
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == "/health":
+                    body = json.dumps({"status": "healthy", "revision": expected_sha}).encode("utf-8")
+                    self.send_response(200)
+                elif self.path == "/health/ready":
+                    body = json.dumps({"status": "ready" if ready_status[0] == 200 else "degraded"}).encode("utf-8")
+                    self.send_response(ready_status[0])
+                else:
+                    body = b"{}"
+                    self.send_response(404)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args):
+                return
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                fake_curl = Path(tmp) / "curl"
+                fake_curl.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+                fake_curl.chmod(fake_curl.stat().st_mode | stat.S_IXUSR)
+                env = {
+                    **os.environ,
+                    "PATH": f"{tmp}:{os.environ.get('PATH', '')}",
+                    "HEALTH_BASE_URL": f"http://127.0.0.1:{server.server_port}",
+                }
+                ok_proc = subprocess.run(
+                    ["bash", "-c", f'set -euo pipefail; source "{common}"; health_is_ready "{expected_sha}"'],
+                    env=env, capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(ok_proc.returncode, 0, ok_proc.stderr)
+
+                wrong_rev = subprocess.run(
+                    ["bash", "-c", f'set -euo pipefail; source "{common}"; health_is_ready "{"d" * 40}"'],
+                    env=env, capture_output=True, text=True, check=False,
+                )
+                self.assertNotEqual(wrong_rev.returncode, 0)
+
+                ready_status[0] = 503
+                degraded = subprocess.run(
+                    ["bash", "-c", f'set -euo pipefail; source "{common}"; health_is_ready "{expected_sha}"'],
+                    env=env, capture_output=True, text=True, check=False,
+                )
+                self.assertNotEqual(degraded.returncode, 0)
+        finally:
+            server.shutdown()
+            server.server_close()
