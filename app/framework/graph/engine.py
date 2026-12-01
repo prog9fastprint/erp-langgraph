@@ -82,6 +82,8 @@ def _finalize(message: AIMessage, metadata: dict, spec: AgentSpec) -> dict:
         total_tokens=ui.get("total_tokens", 0),
         llm_elapsed_ms=round(float(ui.get("llm_elapsed_ms", 0.0)), 2),
         payload_bytes=ui.get("payload_bytes", 0),
+        llm_payload_bytes=ui.get("llm_payload_bytes", 0),
+        compacted_tools_count=ui.get("compacted_tools_count", 0),
     )
     if followups and not ui.get("suggested_followups"):
         ui["suggested_followups"] = followups
@@ -117,7 +119,7 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
     knowledge = KnowledgeSearch(connectors, spec.rag_fallback_connector)
     raw_roles = context.get("user_roles")
     roles = tuple(raw_roles) if raw_roles is not None else None
-    seen: dict[tuple[str, str], tuple[dict, str | None, str]] = {}
+    seen: dict[tuple[str, str], tuple[dict, str | None, tuple[str, int, int, bool]]] = {}
     model = None
 
     async def prepare_context(state: CoreAgentState) -> dict:
@@ -218,14 +220,15 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
                 spec.approval_hook is None or await spec.approval_hook(tool, deepcopy(args), deepcopy(effective)) is not True
             ):
                 result = {"error": "Explicit human approval is required."}
-                _, serialized, payload_bytes = serialize_tool_payload(result)
+                payload = serialize_tool_payload(result)
                 emit_tool_log(
                     logger,
                     request_id=request_id, agent_id=spec.agent_id, tool_name=tool.name,
-                    effective_companies=base_companies, elapsed_ms=0.0, payload_bytes=payload_bytes,
+                    effective_companies=base_companies, elapsed_ms=0.0, payload_bytes=payload[1],
+                    compacted_bytes=payload[2], compacted=payload[3],
                     records_found=None, error_category="permission_denied", status="error",
                 )
-                return result, "permission_denied", serialized
+                return result, "permission_denied", payload
 
             filters = {key: value for key, value in args.items() if key in _PUBLIC_FILTERS}
             await adispatch_custom_event("tool_start", {"tool": tool.name, "input": filters}, config=config)
@@ -248,12 +251,13 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
             status = "error" if (error_category is not None or result.get("error")) else "success"
             if status == "error" and error_category is None:
                 error_category = "connector_exception"
-            _, serialized, payload_bytes = serialize_tool_payload(result)
+            payload = serialize_tool_payload(result)
             emit_tool_log(
                 logger,
                 request_id=request_id, agent_id=spec.agent_id, tool_name=tool.name,
                 effective_companies=effective_company_ids(effective, result),
-                elapsed_ms=elapsed_ms, payload_bytes=payload_bytes,
+                elapsed_ms=elapsed_ms, payload_bytes=payload[1],
+                compacted_bytes=payload[2], compacted=payload[3],
                 records_found=count, error_category=error_category, status=status,
             )
             event_payload = {
@@ -263,7 +267,7 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
             if error_category is not None:
                 event_payload["error_category"] = error_category
             await adispatch_custom_event("tool_end", event_payload, config=config)
-            return result, error_category, serialized
+            return result, error_category, payload
 
         tasks = {}
         prepared = []
@@ -271,28 +275,30 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
             tool = retriever.tools.get(call["name"])
             if tool is None or tool.name not in state["selected_tools"] or not retriever.eligible(tool, roles):
                 err = {"error": "Tool unavailable or requires explicit approval."}
-                _, serialized, payload_bytes = serialize_tool_payload(err)
+                payload = serialize_tool_payload(err)
                 emit_tool_log(
                     logger,
                     request_id=request_id, agent_id=spec.agent_id, tool_name=call["name"],
-                    effective_companies=base_companies, elapsed_ms=0.0, payload_bytes=payload_bytes,
+                    effective_companies=base_companies, elapsed_ms=0.0, payload_bytes=payload[1],
+                    compacted_bytes=payload[2], compacted=payload[3],
                     records_found=None, error_category="permission_denied", status="error",
                 )
-                prepared.append((call, None, {}, None, (err, "permission_denied", serialized)))
+                prepared.append((call, None, {}, None, (err, "permission_denied", payload)))
                 continue
             try:
                 args = tool.schema.model_validate(call["args"]).model_dump(mode="json", exclude_none=True)
             except ValidationError as exc:
                 fields = sorted({".".join(map(str, error["loc"])) for error in exc.errors()})
                 err = {"error": "Invalid tool arguments.", "fields": fields}
-                _, serialized, payload_bytes = serialize_tool_payload(err)
+                payload = serialize_tool_payload(err)
                 emit_tool_log(
                     logger,
                     request_id=request_id, agent_id=spec.agent_id, tool_name=call["name"],
-                    effective_companies=base_companies, elapsed_ms=0.0, payload_bytes=payload_bytes,
+                    effective_companies=base_companies, elapsed_ms=0.0, payload_bytes=payload[1],
+                    compacted_bytes=payload[2], compacted=payload[3],
                     records_found=None, error_category="validation_error", status="error",
                 )
-                prepared.append((call, None, {}, None, (err, "validation_error", serialized)))
+                prepared.append((call, None, {}, None, (err, "validation_error", payload)))
                 continue
             key = (tool.name, json.dumps(args, sort_keys=True))
             prepared.append((call, tool, args, key, None))
@@ -308,14 +314,17 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict):
         answers = []
         unresolved = False
         for call, tool, args, key, error in prepared:
-            result, error_category, serialized = error if error is not None else seen[key]
+            result, error_category, payload = error if error is not None else seen[key]
+            serialized, raw_bytes, model_bytes, compacted = payload
             if error_category is not None:
                 categories = list(metadata.get("error_categories") or [])
                 if error_category not in categories:
                     categories.append(error_category)
                 metadata["error_categories"] = categories
                 metadata["last_error_category"] = error_category
-            metadata["payload_bytes"] = int(metadata.get("payload_bytes", 0)) + len(serialized.encode("utf-8"))
+            metadata["payload_bytes"] = int(metadata.get("payload_bytes", 0)) + raw_bytes
+            metadata["llm_payload_bytes"] = int(metadata.get("llm_payload_bytes", 0)) + model_bytes
+            metadata["compacted_tools_count"] = int(metadata.get("compacted_tools_count", 0)) + int(compacted)
             messages.append(ToolMessage(name=call["name"], tool_call_id=call["id"], content=serialized))
             if tool is None:
                 unresolved = True

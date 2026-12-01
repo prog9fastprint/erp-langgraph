@@ -4,11 +4,13 @@ import io
 import json
 import unittest
 from contextlib import redirect_stdout
+from dataclasses import replace
+from decimal import Decimal
 from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 from fastapi.testclient import TestClient
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from pydantic import BaseModel
 
 from app.core.config import settings
@@ -91,6 +93,33 @@ class TokenAndPayloadTelemetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(parsed[0]["request_id"], "req-big-1")
         self.assertEqual(parsed[0]["tool_name"], "lookup")
         self.assertGreater(parsed[0]["payload_bytes"], 32 * 1024)
+
+    async def test_model_payload_is_bounded_and_formatter_sees_all_rows(self):
+        rows = [{"id": index, "note": "é" * 1000} for index in range(80)]
+        payload = {
+            "rows": rows, "totals": {"amount": Decimal("1234567.890")},
+            "error": "ERP returned a partial result", "status_code": 503,
+            "token": "secret-value",
+        }
+        self.connector.execute_tool.return_value = payload
+        from app.framework.spec import PostToolResult
+        hook = AsyncMock(return_value=PostToolResult())
+        self.model.ainvoke.side_effect = [
+            AIMessage(content="", tool_calls=[_call("lookup")]), AIMessage(content="Done"),
+        ]
+        result = await arun_agent(replace(self._spec(), post_tool_hooks=(hook,)), "Cek data")
+        prompt = self.model.ainvoke.await_args.args[0]
+        content = next(message.content for message in prompt if isinstance(message, ToolMessage))
+        compacted = json.loads(content)
+        self.assertLessEqual(len(content.encode()), 32768)
+        self.assertTrue(compacted["_compaction"]["truncated"])
+        self.assertEqual(compacted["totals"], {"amount": "1234567.890"})
+        self.assertEqual(compacted["status_code"], 503)
+        self.assertEqual(compacted["error"], payload["error"])
+        self.assertNotIn("token", compacted)
+        self.assertEqual(hook.await_args.args[3]["rows"], rows)
+        self.assertEqual(result["llm_payload_bytes"], len(content.encode()))
+        self.assertEqual(result["compacted_tools_count"], 1)
 
     async def test_small_tool_payload_does_not_emit_large_payload_warning(self):
         self.model.ainvoke.side_effect = [
@@ -195,8 +224,8 @@ class ToolRankingEvalTests(unittest.IsolatedAsyncioTestCase):
         lexical = await evaluate_ranker("lexical", top_k=10)
         self.assertEqual(lexical["catalog_size"], 37)
         self.assertEqual(lexical["total_cases"], len(EVAL_CASES))
-        self.assertGreater(lexical["recall_at_10"], 0.0)
-        self.assertGreater(lexical["mrr"], 0.0)
+        self.assertEqual(lexical["recall_at_10"], 1.0)
+        self.assertGreaterEqual(lexical["mrr"], 0.90)
         self.assertGreaterEqual(lexical["p95_ms"], lexical["p50_ms"])
 
         expected_by_query = {case.query: list(case.expected_tools) for case in EVAL_CASES}

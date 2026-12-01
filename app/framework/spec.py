@@ -26,6 +26,7 @@ class ToolDefinition:
     always_include: bool = False
     sample_queries: tuple[str, ...] = ()
     domain: str = ""
+    keywords: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

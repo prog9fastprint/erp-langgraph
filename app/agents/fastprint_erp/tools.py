@@ -11,6 +11,7 @@ FASTPRINT_TOOLS = tuple(
         schema=item["schema_cls"], connector="fastprint_erp",
         required_permission=item.get("required_permission"), is_write=item.get("is_write", False),
         always_include=item.get("always_include", False),
+        keywords=tuple(item.get("keywords", ())),
         sample_queries=tuple(item.get("sample_queries", ())),
     )
     for item in CORE_TOOL_DEFINITIONS

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import math
 import re
 
 import httpx
@@ -37,6 +38,8 @@ def scrub_secrets(value):
         return {str(key): scrub_secrets(item) for key, item in value.items() if str(key).casefold() not in _SECRET_KEYS}
     if isinstance(value, (list, tuple)):
         return [scrub_secrets(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
     return value
 
 
@@ -166,13 +169,84 @@ def classify_tool_error(
     return "connector_exception"
 
 
-def serialize_tool_payload(result: dict) -> tuple[dict, str, int]:
-    """Scrub a tool result, attach empty-result hint when needed, and compute UTF-8 byte length."""
+_ROW_FIELDS = {"rows", "results", "records", "items", "accounts", "entries", "data"}
+_PRIORITY_FIELDS = (
+    "status", "status_code", "error_category", "error", "totals",
+    "company_errors", "unauthorized_companies", "scope_label",
+)
+
+
+def _payload_json(payload: dict) -> tuple[str, int]:
+    text = json.dumps(payload, ensure_ascii=False, default=str, allow_nan=False)
+    if re.search(r"[\ud800-\udfff]", text):
+        text = text.encode("utf-8", errors="backslashreplace").decode("utf-8")
+    return text, len(text.encode("utf-8"))
+
+
+def _limit_payload(value, row_limit, text_limit, truncated, path="", field=""):
+    if isinstance(value, dict):
+        return {
+            key: _limit_payload(item, row_limit, text_limit, truncated, f"{path}.{key}" if path else key, key)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        if field in _ROW_FIELDS and len(value) > row_limit:
+            truncated[path] = truncated.get(path, 0) + len(value) - row_limit
+            value = value[:row_limit]
+        return [_limit_payload(item, row_limit, text_limit, truncated, f"{path}[]") for item in value]
+    if text_limit and isinstance(value, str) and len(value) > text_limit:
+        truncated[path] = truncated.get(path, 0) + 1
+        return value[:text_limit] + "...[truncated]"
+    return value
+
+
+def compact_tool_payload(
+    payload: dict, max_bytes: int = _LARGE_TOOL_PAYLOAD_BYTES,
+) -> tuple[str, int, int, bool]:
+    """Fit a scrubbed tool payload into a UTF-8 JSON budget."""
+    if max_bytes < 2:
+        raise ValueError("max_bytes must fit an empty JSON object")
+    serialized, raw_bytes = _payload_json(payload)
+    if raw_bytes <= max_bytes:
+        return serialized, raw_bytes, raw_bytes, False
+
+    marker = {
+        "truncated": True, "original_bytes": raw_bytes, "max_bytes": max_bytes,
+        "note": "Payload truncated deterministically for LLM budget; do not extrapolate omitted rows.",
+    }
+    for row_limit, text_limit in (
+        (50, None), (25, None), (10, None), (5, None), (3, None), (1, None),
+        (1, 4096), (1, 1024), (1, 512), (1, 256),
+    ):
+        truncated: dict[str, int] = {}
+        candidate = _limit_payload(payload, row_limit, text_limit, truncated)
+        candidate["_compaction"] = {**marker, "truncated_fields": truncated}
+        serialized, size = _payload_json(candidate)
+        if size <= max_bytes:
+            return serialized, raw_bytes, size, True
+
+    fallback = {"_compaction": {**marker, "truncated_fields": {"payload": "omitted"}}}
+    serialized, size = _payload_json(fallback)
+    if size > max_bytes:
+        serialized, size = _payload_json({"_compaction": {"truncated": True}})
+        return (serialized, raw_bytes, size, True) if size <= max_bytes else ("{}", raw_bytes, 2, True)
+    for field in _PRIORITY_FIELDS:
+        if field not in candidate:
+            continue
+        value = candidate[field]
+        updated = {**fallback, field: value}
+        updated_text, updated_size = _payload_json(updated)
+        if updated_size <= max_bytes:
+            fallback, serialized, size = updated, updated_text, updated_size
+    return serialized, raw_bytes, size, True
+
+
+def serialize_tool_payload(result: dict) -> tuple[str, int, int, bool]:
+    """Scrub tool output, add empty-result guidance, and bound its model-facing representation."""
     payload = scrub_secrets(result)
     if not payload or count_records(payload) == 0:
         payload["hint"] = "No matching records. Review the scope, date range or filters."
-    serialized = json.dumps(payload, ensure_ascii=False, default=str)
-    return payload, serialized, len(serialized.encode("utf-8"))
+    return compact_tool_payload(payload)
 
 
 def emit_tool_log(
@@ -187,6 +261,8 @@ def emit_tool_log(
     records_found: int | None,
     error_category: str | None,
     status: str,
+    compacted_bytes: int,
+    compacted: bool,
 ) -> None:
     """Emit redacted JSON tool telemetry and warn when serialized ToolMessage exceeds 32 KB."""
     clean_req_id = sanitize_request_id(request_id)
@@ -204,7 +280,7 @@ def emit_tool_log(
     }
     log_fn = log.warning if status == "error" else log.info
     log_fn("%s", json.dumps(entry, ensure_ascii=False, sort_keys=True))
-    if payload_bytes > _LARGE_TOOL_PAYLOAD_BYTES:
+    if compacted:
         log.warning(
             "%s",
             json.dumps(
@@ -214,6 +290,8 @@ def emit_tool_log(
                     "agent_id": str(agent_id),
                     "tool_name": str(tool_name),
                     "payload_bytes": int(payload_bytes),
+                    "compacted_bytes": compacted_bytes,
+                    "compacted": compacted,
                     "threshold_bytes": _LARGE_TOOL_PAYLOAD_BYTES,
                 },
                 ensure_ascii=False,

@@ -43,6 +43,8 @@ class UIMetadata(TypedDict, total=False):
     output_tokens: int
     total_tokens: int
     payload_bytes: int
+    llm_payload_bytes: int
+    compacted_tools_count: int
     error_categories: list[str]
     last_error_category: str | None
     active_model: str
