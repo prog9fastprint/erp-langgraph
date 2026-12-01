@@ -1,64 +1,67 @@
 # Architecture & Trace Map — `erp-langgraph`
 
 **Peta arsitektur tunggal** untuk memahami alur kode aktual `erp-langgraph` (Multi-Agent Framework V2 + Plugin FastPrint ERP).  
-**Statistik historis Phase 3 Cutover** (`app/`: **47 file / 11.749 LOC**, `tests/`: **27 file / 5.797 LOC / 258 test**, **37 tool read-only** di 4 domain + RAG `search_knowledge_base`).
+**Statistik aktual (pasca Step 1–16 + Hygiene `a1bd938`):** `app/`: **50 file / 12.975 LOC**, `tests/`: **35 file / 7.634 LOC / 316 test lulus**, **37 tool read-only** di 4 domain + RAG `search_knowledge_base`.
 
 ---
 
 ## 1. Gambaran Besar: 4 Layer Codebase (`app/`)
 
-Arsitektur V2 memisahkan **mesin orkestrasi agnostik (`app/framework/`, 703 LOC)** dari **plugin bisnis FastPrint ERP (`app/agents/fastprint_erp/`, 4.209 LOC)**, dengan **0 import FastPrint di dalam `app/framework/`** (dijaga AST test).
+Arsitektur V2 memisahkan **mesin orkestrasi agnostik (`app/framework/`, 1.157 LOC)** dari **plugin bisnis FastPrint ERP (`app/agents/fastprint_erp/`, 6.437 LOC)**, dengan **0 import FastPrint di dalam `app/framework/` maupun import langsung di `app/main.py`** (dijaga AST test).
 
 | Layer | Lokasi | Peran | File | LOC | Porsi |
 |---|---|---|---:|---:|---:|
-| **Layer 1 — Core Reusable Framework** | `app/framework/` | 3-node `StateGraph`, `AgentSpec`, `CoreAgentState`, `CheckpointerFactory`, `ScopedToolRetriever`, RAG tool | 11 | 703 | 6,0% |
-| **Layer 2 — FastPrint ERP Agent Plugin** | `app/agents/fastprint_erp/` (+ `app/agents/`) | Prompt, 37-tool adapter, `FastPrintConnectorV2`, hybrid financial formatters, pre/post hooks, 17 cabang, `DjangoCoreClient`, `entity_links`, Pydantic schemas | 13 | 4.220 | 35,9% |
-| **Layer 3 — API Gateway & Shared Infra** | `app/main.py`, `app/core/`, `app/schemas/`, `app/services/`, `app/scripts/` | FastAPI gateway, auth & rate limit, config, `llm.py` (Tier-1/2 tool binding), `vector_service.py`, `tool_registry_service.py`, thin compat shims | 16 | 5.944 | 50,6% |
-| **Layer 4 — Multi-System Connectors** | `app/connectors/` | Abstraksi `BaseSystemConnector`, `ConnectorRegistry`, adapter eksternal (`fastprint`, `generic_rest`, `odoo`, `talenta`) | 7 | 882 | 7,5% |
-| **Total `app/`** | | *(Turun dari 25.750 LOC V1 → 11.749 LOC; -54,4%)* | **47** | **11.749** | **100%** |
+| **Layer 1 — Core Reusable Framework** | `app/framework/` | 3-node `StateGraph`, `AgentSpec`, `CoreAgentState`, `CheckpointerFactory`, `ScopedToolRetriever`, RAG tool, typed context, error/token telemetry | 13 | 1.157 | 8,9% |
+| **Layer 2 — FastPrint ERP Agent Plugin** | `app/agents/fastprint_erp/` (+ `app/agents/`) | Prompt, katalog & adapter 37 tool, `FastPrintConnectorV2`, hybrid financial formatters, preflight/pre/post hooks, 17 cabang, `DjangoCoreClient`, `entity_links`, Pydantic schemas | 14 | 6.448 | 49,7% |
+| **Layer 3 — API Gateway & Shared Infra** | `app/main.py`, `app/core/`, `app/schemas/`, `app/services/`, `app/scripts/` | FastAPI gateway, auth & rate limit, structured request logs, config, `llm.py` (Tier-1/2 tool binding), `vector_service.py`, `tool_registry_service.py`, thin compat shims | 16 | 4.485 | 34,6% |
+| **Layer 4 — Multi-System Connectors** | `app/connectors/` | Abstraksi `BaseSystemConnector`, `ConnectorRegistry` (deprecated), adapter eksternal (`fastprint`, `generic_rest`, `odoo`, `talenta`) | 7 | 885 | 6,8% |
+| **Total `app/`** | | *(Turun dari 25.750 LOC V1 → 12.975 LOC; -49,6%)* | **50** | **12.975** | **100%** |
 
 ### Rincian File Utama per Layer
 
 <details>
 <summary>Klik untuk melihat rincian file inti dan fungsinya</summary>
 
-#### Layer 1 — Core Reusable Framework (`app/framework/`, 703 LOC, 0 import FastPrint)
+#### Layer 1 — Core Reusable Framework (`app/framework/`, 1.157 LOC, 0 import FastPrint)
 | File | LOC | Fungsi Utama |
 |---|---:|---|
-| [app/framework/spec.py](../app/framework/spec.py) | 90 | Kontrak `AgentSpec`, `ToolDefinition`, `PreRunResult` (termasuk `excluded_tools`), `PostToolResult`, protokol `PreflightHook`, `PreRunHook`, `PostToolHook`, `ApprovalHook` |
-| [app/framework/graph/state.py](../app/framework/graph/state.py) | 38 | `CoreAgentState` (8 field minimal) & `create_core_initial_state()` |
+| [app/framework/spec.py](../app/framework/spec.py) | 121 | Kontrak `AgentSpec` (validasi startup connector/RAG/pinned tools), `ToolDefinition`, `PreflightResult`, `PreRunResult`, `PostToolResult`, protokol `PreflightHook`, `PreRunHook`, `PostToolHook`, `ApprovalHook` |
+| [app/framework/context_types.py](../app/framework/context_types.py) | 51 | `TypedDict` non-breaking untuk `UserContext`, `SessionContext`, dan `UIMetadata` (termasuk field telemetri token, payload, dan `error_categories`) |
+| [app/framework/graph/state.py](../app/framework/graph/state.py) | 40 | `CoreAgentState` (8 field minimal) & `create_core_initial_state()` |
 | [app/framework/graph/checkpointer.py](../app/framework/graph/checkpointer.py) | 73 | `CheckpointerFactory` (`MemorySaver` default dengan LRU cleanup; auto `AsyncPostgresSaver` saat `CHECKPOINT_DB_URL` diset) |
-| [app/framework/graph/engine.py](../app/framework/graph/engine.py) | 374 | 3-node `StateGraph` (`prepare_context` → `agent` → `execute_tools`), call deduplication, loop guard, fail-closed `is_write` guard, hybrid short-circuit, `arun_agent`, SSE `astream_agent_events` |
-| [app/framework/tool_registry.py](../app/framework/tool_registry.py) | 75 | `ScopedToolRetriever`: RBAC filtering, menyembunyikan `is_write=True` tanpa approval hook, threshold retrieval (PGVector+FTS RRF / keyword fallback), OpenAI tool schema conversion |
-| [app/framework/rag.py](../app/framework/rag.py) | 45 | Tool standar `search_knowledge_base` (`VectorService` + optional connector fallback) |
-| [app/framework/registry.py](../app/framework/registry.py) | 29 | `AgentRegistry` (`register`, `get`, `list_agents`) |
+| [app/framework/graph/engine.py](../app/framework/graph/engine.py) | 430 | 3-node `StateGraph` (`prepare_context` → `agent` → `execute_tools`), call deduplication, loop guard, fail-closed `is_write` guard, akumulasi token/payload, hybrid short-circuit, `arun_agent`, SSE `astream_agent_events` |
+| [app/framework/graph/telemetry.py](../app/framework/graph/telemetry.py) | 259 | Klasifikasi 8 `error_category`, secret scrubbing, structured JSON logging teredaksi (`tool_execution`, `tool_payload_large` > 32 KB), dan ekstraksi `usage_metadata` provider |
+| [app/framework/tool_registry.py](../app/framework/tool_registry.py) | 75 | `ScopedToolRetriever`: fail-closed RBAC filtering, menyembunyikan `is_write=True` tanpa approval hook, threshold retrieval (PGVector+FTS RRF / keyword fallback), OpenAI tool schema conversion |
+| [app/framework/rag.py](../app/framework/rag.py) | 54 | Tool standar `search_knowledge_base` fail-closed (`authorized_company_ids` wajib sah) ke `VectorService` + optional connector fallback |
+| [app/framework/registry.py](../app/framework/registry.py) | 35 | `AgentRegistry` (`register` dengan validasi `get_supported_tools()`, `get`, `list_agents`) |
 | [app/framework/connectors/registry.py](../app/framework/connectors/registry.py) | 16 | `AgentConnectorRegistry` agnostik per `AgentSpec` |
 
-#### Layer 2 — FastPrint ERP Agent Plugin (`app/agents/fastprint_erp/`, 4.209 LOC, 0 import `app.graph`)
+#### Layer 2 — FastPrint ERP Agent Plugin (`app/agents/fastprint_erp/`, 6.437 LOC, 0 import `app.graph`)
 | File | LOC | Fungsi Utama |
 |---|---:|---|
-| [app/agents/fastprint_erp/agent.py](../app/agents/fastprint_erp/agent.py) | 31 | Perakitan `build_fastprint_agent()` → `AgentSpec` (`ENABLE_RAG` efektif dan `max_tool_iterations=3`) |
-| [app/agents/fastprint_erp/prompts.py](../app/agents/fastprint_erp/prompts.py) | 43 | System prompt ERP Bahasa Indonesia (numeric grounding ketat, kode COA, anti-fabrikasi) |
-| [app/agents/fastprint_erp/tools.py](../app/agents/fastprint_erp/tools.py) | 24 | Adapter 37 `ToolDefinition` dari `CORE_TOOL_DEFINITIONS` + `schemas.py` |
-| [app/agents/fastprint_erp/connector.py](../app/agents/fastprint_erp/connector.py) | 341 | `FastPrintConnectorV2`: strict `user_token`, `authorized_company_ids` clamping, multi-company native/fan-out + isolasi 403, proteksi COA sintetis, 2-step location/GL lookup, HQ auto-probe (sales, jurnal, marketplace) |
-| [app/agents/fastprint_erp/hooks.py](../app/agents/fastprint_erp/hooks.py) | 249 | `fastprint_branch_scope_pre_hook` (17 cabang sticky + reset dokumen), `fastprint_attachment_pre_hook` (PDF auto-inspect & hide `reconcile_bank_statement` tanpa PDF), `fastprint_post_tool_hook` (hybrid formatter, `entity_links`, `table_query_meta`, chip sanitizer) |
-| [app/agents/fastprint_erp/formatters.py](../app/agents/fastprint_erp/formatters.py) | 232 | Hybrid deterministic renderers untuk laporan finansial kritis (P&L, Balance Sheet, Multi-Company Rollup, Bank Reconciliation single & multi-company, PDF Reconciliation) |
+| [app/agents/fastprint_erp/agent.py](../app/agents/fastprint_erp/agent.py) | 34 | Perakitan `build_fastprint_agent()` → `AgentSpec` (`ENABLE_RAG` efektif, `fastprint_erp_preflight_hook`, `max_tool_iterations=3`) |
+| [app/agents/fastprint_erp/catalog.py](../app/agents/fastprint_erp/catalog.py) | 638 | Pemilik kanonik deklarasi 37 tool ERP FastPrint (deskripsi, permission, keywords, sample queries, schema) |
+| [app/agents/fastprint_erp/prompts.py](../app/agents/fastprint_erp/prompts.py) | 48 | System prompt ERP Bahasa Indonesia (numeric grounding ketat, kode COA, anti-fabrikasi) |
+| [app/agents/fastprint_erp/tools.py](../app/agents/fastprint_erp/tools.py) | 25 | Adapter 37 `ToolDefinition` dari `catalog.py` + hybrid ranker `rank_fastprint_tools` |
+| [app/agents/fastprint_erp/connector.py](../app/agents/fastprint_erp/connector.py) | 509 | `FastPrintConnectorV2`: strict `user_token`, `authorized_company_ids` clamping, multi-company native/fan-out + isolasi 403, proteksi COA sintetis, 2-step location/GL lookup, HQ auto-probe, dan cleanup `aclose()` |
+| [app/agents/fastprint_erp/hooks.py](../app/agents/fastprint_erp/hooks.py) | 301 | `fastprint_erp_preflight_hook`, `fastprint_branch_scope_pre_hook` (17 cabang sticky + metadata cakupan), `fastprint_attachment_pre_hook` (fail-closed trust/role/grant PDF auto-inspect), `fastprint_post_tool_hook` (hybrid formatter, `entity_links`, `table_query_meta`, chip sanitizer) |
+| [app/agents/fastprint_erp/formatters.py](../app/agents/fastprint_erp/formatters.py) | 539 | Hybrid deterministic renderers untuk laporan finansial & stok kritis (nol sah vs `—`, penahanan Total parsial, `format_scope_label`) |
 | [app/agents/fastprint_erp/helpers.py](../app/agents/fastprint_erp/helpers.py) | 487 | Resolusi tanggal relatif WIB, ekstraksi hint akun GL, pencocokan marketplace, `build_table_query_meta` |
-| [app/agents/fastprint_erp/branches.py](../app/agents/fastprint_erp/branches.py) | 412 | Registry 17 cabang FastPrint (`COMPANY_NAME_MAP`), deteksi multi-cabang & sticky branch |
+| [app/agents/fastprint_erp/branches.py](../app/agents/fastprint_erp/branches.py) | 443 | Registry 17 cabang FastPrint (`COMPANY_NAME_MAP`), `format_scope_label`, deteksi multi-cabang & sticky branch |
 | [app/agents/fastprint_erp/django_client.py](../app/agents/fastprint_erp/django_client.py) | 601 | `DjangoCoreClient` asinkron (`httpx.AsyncClient` shared per event loop), strict `require_user_token`, auto-login, retry 401 |
-| [app/agents/fastprint_erp/entity_links.py](../app/agents/fastprint_erp/entity_links.py) | 1.305 | Generator tautan entitas ERP aman (`is_safe_erp_path`) lintas 4 domain |
-| [app/agents/fastprint_erp/schemas.py](../app/agents/fastprint_erp/schemas.py) | 1.484 | 37 Pydantic filter schema, `TOOL_DOMAIN_MAP`, `ERPResponseEnvelope` |
+| [app/agents/fastprint_erp/entity_links.py](../app/agents/fastprint_erp/entity_links.py) | 1.315 | Generator tautan entitas ERP aman (`is_safe_erp_path`) lintas 4 domain |
+| [app/agents/fastprint_erp/schemas.py](../app/agents/fastprint_erp/schemas.py) | 1.496 | 37 Pydantic filter schema, `TOOL_DOMAIN_MAP`, `ERPResponseEnvelope` |
 
-#### Layer 3 — API Gateway & Shared Infrastructure
+#### Layer 3 — API Gateway & Shared Infrastructure (`4.485` LOC)
 | File | LOC | Fungsi Utama |
 |---|---:|---|
-| [app/main.py](../app/main.py) | 542 | FastAPI gateway, `lifespan` (`AgentRegistry` + `CheckpointerFactory`), auth & rate limit, `/health`, `/health/ready`, `/api/v1/chat`, `/api/v1/chat/stream` |
+| [app/main.py](../app/main.py) | 744 | FastAPI gateway agnostik (0 import langsung `fastprint_erp`), `lifespan` (`AgentRegistry` + `CheckpointerFactory` + cleanup connector resilien), auth fail-closed & rate limit, structured request logs, header token non-sensitif, `/health` (`revision`), `/health/ready`, `/api/v1/chat`, `/api/v1/chat/stream` |
 | [app/core/config.py](../app/core/config.py) | 220 | `Settings` (`pydantic-settings`), `ORCHESTRATOR_ENGINE="v2"`, `V2_AGENT_PROVIDER/MODEL/REASONING_EFFORT`, `CHECKPOINT_DB_URL` |
 | [app/core/context.py](../app/core/context.py) | 853 | Trimming pesan, `sanitize_erp_payload`, `resolve_tool_record_count`, tanggal WIB `get_current_erp_date` |
 | [app/core/rate_limit.py](../app/core/rate_limit.py) | 116 | Sliding-window rate limiter in-process (LRU 10.000 bucket) |
-| [app/schemas/chat.py](../app/schemas/chat.py) | 161 | `ChatRequest` (termasuk `agent_id`, `attachments`, `thread_attachments`), `ChatResponse`, `FollowupSuggestion` |
+| [app/schemas/chat.py](../app/schemas/chat.py) | 161 | `ChatRequest` (strict int validation, `agent_id`, `attachments`, `thread_attachments`), `ChatResponse`, `FollowupSuggestion` |
 | [app/services/llm.py](../app/services/llm.py) | 910 | `get_bound_chat_model()` (Tier-1/2 `OpenAI <-> Gemini multi-key`, `.bind_tools()` sebelum `.with_fallbacks()`), `sanitize_json_schema_for_tool_calling()`, `CircuitBreakerChatOpenAI` |
-| [app/services/tool_registry_service.py](../app/services/tool_registry_service.py) | 1.559 | Konsumsi katalog terinjeksi, hybrid search PGVector+FTS RRF, Conditional RBAC |
+| [app/services/tool_registry_service.py](../app/services/tool_registry_service.py) | 933 | Konsumsi katalog terinjeksi, hybrid search PGVector+FTS RRF, Conditional RBAC, fallback in-memory |
 | [app/services/vector_service.py](../app/services/vector_service.py) | 351 | Pool `asyncpg` per loop, embedding Gemini 768-dim (`asyncio.to_thread`), pencarian cosine `ai_knowledge_chunks` |
 
 </details>
@@ -124,8 +127,9 @@ Tipe dalam [`context_types.py`](../app/framework/context_types.py) mendokumentas
 
 ## 4. Invarian Keamanan & Batas Arsitektur
 
-1. **Zero FastPrint Coupling di Framework:** `tests/v2/test_framework_core.py` menjalankan AST check yang menjamin:
+1. **Zero FastPrint Coupling di Framework & Gateway:** `tests/v2/test_framework_core.py` menjalankan AST check yang menjamin:
    - `app/framework/` memiliki **0 import** dari `app.agents`, `app.core.branches`, `app.services.django_client`, `app.schemas.tools`, maupun `app.graph`.
+   - `app/main.py` memiliki **0 import langsung** dari `app.agents.fastprint_erp.*` (hanya memakai composition root `app.agents`).
    - `app/agents/fastprint_erp/` memiliki **0 import** dari `app.graph`.
 2. **Fail-Closed Auth & Company Scoping:**
    - Tanpa `X-Internal-Service-Key` valid, `authorized_company_ids` & `user_roles` di-strip menjadi `[]`; permintaan ke cabang di luar izin ditolak HTTP `403` sebelum menyentuh LLM (`app/main.py`).
@@ -143,14 +147,14 @@ Tipe dalam [`context_types.py`](../app/framework/context_types.py) mendokumentas
 | Gejala / Kebutuhan | File yang Dibuka Pertama |
 |---|---|
 | HTTP 401/403, 422 payload, 429 rate limit, SSE frame | [app/main.py](../app/main.py), [app/schemas/chat.py](../app/schemas/chat.py), [app/core/rate_limit.py](../app/core/rate_limit.py) |
-| Loop 3-node, dedupe, write guard, SSE token buffer | [app/framework/graph/engine.py](../app/framework/graph/engine.py), [app/framework/tool_registry.py](../app/framework/tool_registry.py) |
+| Loop 3-node, dedupe, write guard, SSE token buffer, error/token telemetry | [app/framework/graph/engine.py](../app/framework/graph/engine.py), [app/framework/graph/telemetry.py](../app/framework/graph/telemetry.py), [app/framework/tool_registry.py](../app/framework/tool_registry.py) |
 | Salah cabang (`company_id` / `company_ids`), PDF attachment | [app/agents/fastprint_erp/branches.py](../app/agents/fastprint_erp/branches.py), [app/agents/fastprint_erp/hooks.py](../app/agents/fastprint_erp/hooks.py) |
 | Salah parameter / HQ probe / 2-step lookup / HTTP Django | [app/agents/fastprint_erp/connector.py](../app/agents/fastprint_erp/connector.py), [app/agents/fastprint_erp/django_client.py](../app/agents/fastprint_erp/django_client.py), [app/agents/fastprint_erp/schemas.py](../app/agents/fastprint_erp/schemas.py) |
 | Format laporan finansial, `entity_links`, `table_query_meta` | [app/agents/fastprint_erp/formatters.py](../app/agents/fastprint_erp/formatters.py), [app/agents/fastprint_erp/entity_links.py](../app/agents/fastprint_erp/entity_links.py), [app/agents/fastprint_erp/helpers.py](../app/agents/fastprint_erp/helpers.py) |
 | Perilaku prompt, klarifikasi, atau follow-up chip | [app/agents/fastprint_erp/prompts.py](../app/agents/fastprint_erp/prompts.py), [app/agents/fastprint_erp/hooks.py](../app/agents/fastprint_erp/hooks.py) |
 | Latensi, failover `OpenAI <-> Gemini`, schema sanitizer | [app/services/llm.py](../app/services/llm.py), [app/core/config.py](../app/core/config.py) |
 | RAG SOP kosong / error koneksi PGVector | [app/services/vector_service.py](../app/services/vector_service.py), [app/framework/rag.py](../app/framework/rag.py) |
-| Menambah plugin agent baru (mis. Talenta HR / Odoo POS) | [app/framework/spec.py](../app/framework/spec.py), [app/agents/__init__.py](../app/agents/__init__.py), [tests/v2/test_reference_agent_litmus.py](../tests/v2/test_reference_agent_litmus.py) |
+| Menambah plugin agent baru (mis. Talenta HR / Odoo POS) | [app/framework/spec.py](../app/framework/spec.py), [app/agents/__init__.py](../app/agents/__init__.py), [tests/v2/test_reference_agent_http.py](../tests/v2/test_reference_agent_http.py), [ONBOARDING_AND_AGENT_CONTRACT.md](ONBOARDING_AND_AGENT_CONTRACT.md) |
 
 ### Indeks Dokumen Repository
 
