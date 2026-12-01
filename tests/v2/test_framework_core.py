@@ -112,8 +112,10 @@ class FrameworkCoreTests(unittest.IsolatedAsyncioTestCase):
         forbidden = ("app.agents", "app.core.branches", "app.services.django_client", "app.schemas.tools", "app.graph")
         root = Path(__file__).resolve().parents[2] / "app"
         paths = [root / "main.py"]
-        for layer in ("framework", "services", "schemas", "core"):
-            paths.extend((root / layer).rglob("*.py"))
+        for layer in ("framework", "services", "schemas", "core", "gateway"):
+            layer_dir = root / layer
+            self.assertTrue(layer_dir.is_dir(), f"Missing shared layer: app/{layer}")
+            paths.extend(layer_dir.rglob("*.py"))
         for path in paths:
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 if isinstance(node, ast.Import):
@@ -125,6 +127,24 @@ class FrameworkCoreTests(unittest.IsolatedAsyncioTestCase):
                 for name in imports:
                     self.assertFalse(any(name == item or name.startswith(f"{item}.") for item in forbidden),
                                      f"{path}:{node.lineno}: {name}")
+
+    def test_gateway_security_and_telemetry_modules_are_extracted(self):
+        from app.gateway import security, telemetry
+
+        for fn in (
+            "extract_bearer_token",
+            "verify_service_key",
+            "resolve_and_validate_auth",
+            "enforce_chat_rate_limit",
+            "build_workflow_kwargs",
+            "safe_company_ids",
+            "enforce_agent_access_policy",
+        ):
+            self.assertTrue(callable(getattr(security, fn, None)), fn)
+        for fn in ("classify_http_status", "registered_agent_label", "emit_request_log", "build_chat_response"):
+            self.assertTrue(callable(getattr(telemetry, fn, None)), fn)
+        main_loc = len((Path(__file__).resolve().parents[2] / "app" / "main.py").read_text(encoding="utf-8").splitlines())
+        self.assertLess(main_loc, 450)
 
     def test_legacy_fastprint_shims_are_removed(self):
         root = Path(__file__).resolve().parents[2] / "app"

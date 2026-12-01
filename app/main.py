@@ -2,15 +2,13 @@
 Main FastAPI application entry point for ERP AI Orchestrator.
 """
 import asyncio
-from contextlib import aclosing, asynccontextmanager
-import hmac
-import json
+from contextlib import asynccontextmanager
 import logging
 import os
 import re
 import sys
 import time
-from typing import Annotated, Any, Dict, Optional, Set, Tuple
+from typing import Annotated, Any, Optional, Set
 import uuid
 
 from fastapi import FastAPI, Header, HTTPException, Request, Response, status
@@ -19,13 +17,24 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from app.bootstrap import initialize_default_tool_catalog, register_default_agents
 from app.core.config import _is_test_runtime, settings
 from app.core.metrics import metrics
-from app.core.rate_limit import build_rate_limit_key, chat_rate_limiter
 from app.framework.graph.checkpointer import CheckpointerFactory
 from app.framework.graph.engine import arun_agent, astream_agent_events
 from app.framework.registry import AgentRegistry
-from app.framework.spec import AgentSpec
+from app.gateway.security import (
+    build_workflow_kwargs as _build_workflow_kwargs,
+    enforce_agent_access_policy as _enforce_agent_access_policy,
+    enforce_chat_rate_limit as _enforce_chat_rate_limit,
+    resolve_and_validate_auth as _resolve_and_validate_auth,
+    safe_company_ids as _safe_company_ids,
+    verify_service_key as _verify_service_key,
+)
+from app.gateway.streaming import build_sse_event_generator
+from app.gateway.telemetry import (
+    build_chat_response as _build_chat_response,
+    classify_http_status as _classify_http_status,
+    emit_request_log as _emit_gateway_request_log,
+)
 from app.schemas.chat import ChatRequest, ChatResponse
-from app.services.llm import get_default_model_name
 from app.services.vector_service import vector_service
 
 _LOG_LEVEL_NAME = (settings.LOG_LEVEL or "info").strip().upper()
@@ -133,9 +142,7 @@ async def add_observability_headers(request: Request, call_next):
 
 @app.get("/health", summary="Health check", tags=["System"])
 async def health_check():
-    """
-    Health check endpoint returning system status.
-    """
+    """Health check endpoint returning liveness status and deployed revision."""
     revision = os.getenv("APP_GIT_SHA", "")
     return {
         "status": "healthy",
@@ -145,10 +152,7 @@ async def health_check():
 
 @app.get("/health/ready", summary="Readiness check", tags=["System"])
 async def readiness_check(request: Request):
-    """
-    Report boolean readiness status for LLM provider, ERP connection config, and Vector DB
-    without exposing URLs, credentials, or internal environment details.
-    """
+    """Report boolean readiness status for LLM provider, ERP connection config, and Vector DB."""
     provider = (settings.V2_AGENT_PROVIDER or "openai").strip().lower()
     if provider == "openai":
         llm_configured = bool((settings.OPENAI_API_KEY or "").strip())
@@ -180,174 +184,12 @@ async def readiness_check(request: Request):
     )
 
 
-def _extract_bearer_token(authorization: Optional[str]) -> Optional[str]:
-    """Extract JWT token from an Authorization: Bearer <token> header."""
-    if not authorization or not isinstance(authorization, str):
-        return None
-    match = re.match(r"^\s*Bearer\s+(.+?)\s*$", authorization, re.IGNORECASE)
-    if not match:
-        return None
-    token = match.group(1).strip()
-    return token or None
-
-
-def _verify_service_key(x_internal_service_key: str | None) -> bool:
-    expected_key = (settings.INTERNAL_SERVICE_KEY or "").strip()
-    provided_key = (x_internal_service_key or "").strip()
-    service_key_verified = bool(
-        expected_key and provided_key and hmac.compare_digest(provided_key.encode(), expected_key.encode())
-    )
-
-    if settings.REQUIRE_SERVICE_KEY and not service_key_verified:
-        if not expected_key:
-            logger.error(
-                "REQUIRE_SERVICE_KEY is enabled but INTERNAL_SERVICE_KEY is not configured; denying request."
-            )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Forbidden: invalid or missing X-Internal-Service-Key.",
-        )
-    return service_key_verified
-
-
 @app.get("/metrics", include_in_schema=False)
 async def metrics_endpoint(
     x_internal_service_key: Annotated[str | None, Header(alias="X-Internal-Service-Key")] = None,
 ) -> Response:
     _verify_service_key(x_internal_service_key)
     return Response(metrics.render(), media_type="text/plain; version=0.0.4; charset=utf-8")
-
-
-def _resolve_and_validate_auth(
-    payload: ChatRequest,
-    authorization: Optional[str] = None,
-    x_internal_service_key: Optional[str] = None,
-) -> Tuple[Optional[str], bool]:
-    """
-    Resolve user JWT from body user_token or Authorization Bearer header,
-    enforce dedicated INTERNAL_SERVICE_KEY trust (no ERP_API_TOKEN fallback),
-    and reject missing user tokens in production/staging or when REQUIRE_USER_TOKEN is enabled.
-    """
-    service_key_verified = _verify_service_key(x_internal_service_key)
-
-    body_token = (payload.user_token or payload.auth_token or "").strip() or None
-    header_token = _extract_bearer_token(authorization)
-    effective_token = body_token or header_token
-
-    if settings.is_strict_user_token_required() and not effective_token:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication required: valid user_token or Authorization Bearer header must be provided.",
-        )
-
-    return effective_token, service_key_verified
-
-
-def _enforce_chat_rate_limit(
-    request: Request,
-    payload: ChatRequest,
-    effective_token: Optional[str],
-    service_key_verified: bool,
-) -> None:
-    """Enforce per-user/token/IP sliding-window rate limit on chat endpoints."""
-    if not settings.RATE_LIMIT_ENABLED:
-        return
-
-    client_host = request.client.host if request.client else None
-    forwarded_for = request.headers.get("X-Forwarded-For")
-    bucket_key = build_rate_limit_key(
-        user_id=payload.user_id,
-        effective_token=effective_token,
-        client_host=client_host,
-        forwarded_for=forwarded_for,
-        service_key_verified=service_key_verified,
-        trust_proxy_headers=bool(settings.TRUST_PROXY_HEADERS),
-    )
-    allowed, retry_after = chat_rate_limiter.check(
-        key=bucket_key,
-        limit=settings.RATE_LIMIT_MAX_REQUESTS,
-        window_seconds=settings.RATE_LIMIT_WINDOW_SECONDS,
-    )
-    if not allowed:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Rate limit exceeded. Please retry later.",
-            headers={"Retry-After": str(retry_after)},
-        )
-
-
-def _build_workflow_kwargs(
-    payload: ChatRequest,
-    effective_token: Optional[str],
-    service_key_verified: bool = False,
-) -> Dict[str, Any]:
-    """Construct keyword arguments forwarded to arun_workflow and astream_workflow_steps."""
-    kwargs: Dict[str, Any] = {
-        "user_query": payload.query,
-        "user_token": effective_token,
-        "company_id": payload.company_id,
-        "thread_id": payload.thread_id,
-        "company_id_explicit": ("company_id" in payload.model_fields_set),
-    }
-    if payload.company_ids is not None:
-        kwargs["company_ids"] = payload.company_ids
-    kwargs["service_key_verified"] = service_key_verified
-    if service_key_verified:
-        if payload.authorized_company_ids is not None:
-            kwargs["authorized_company_ids"] = payload.authorized_company_ids
-        if payload.user_roles is not None:
-            kwargs["user_roles"] = payload.user_roles
-    else:
-        if payload.authorized_company_ids is not None or payload.user_roles is not None:
-            logger.warning("Stripping unverified company grants and roles without verified X-Internal-Service-Key.")
-        kwargs.update(authorized_company_ids=[], user_roles=[])
-    if payload.history is not None:
-        kwargs["history"] = payload.history
-    if payload.auth_token is not None:
-        kwargs["auth_token"] = payload.auth_token
-    if payload.user_id is not None:
-        kwargs["user_id"] = payload.user_id
-    if payload.attachments is not None:
-        kwargs["attachments"] = [a.model_dump() for a in payload.attachments]
-    if payload.thread_attachments is not None:
-        kwargs["thread_attachments"] = [a.model_dump() for a in payload.thread_attachments]
-    return kwargs
-
-
-def _build_chat_response(final_state: Dict[str, Any], started_at: float) -> ChatResponse:
-    """Serialize final AgentState into ChatResponse with resolved_company_id and timing."""
-    raw_status = final_state.get("verification_status")
-    if raw_status is not None:
-        verification_status_str = str(raw_status.value) if hasattr(raw_status, "value") else str(raw_status)
-    else:
-        verification_status_str = None
-
-    raw_company_id = final_state.get("company_id")
-    resolved_company_id = int(raw_company_id) if raw_company_id is not None else None
-    raw_company_ids = final_state.get("company_ids")
-    resolved_company_ids = [int(c) for c in raw_company_ids] if raw_company_ids else None
-    execution_time_ms = round((time.perf_counter() - started_at) * 1000.0, 2)
-    model_used = final_state.get("active_model") or get_default_model_name()
-    query_mode = final_state.get("query_mode")
-    needs_clarification = bool(
-        final_state.get("needs_clarification") or query_mode == "clarification"
-    )
-
-    return ChatResponse(
-        final_answer=final_state.get("final_answer"),
-        detected_domain=final_state.get("detected_domain"),
-        verification_status=verification_status_str,
-        error_message=final_state.get("error_message"),
-        suggested_followups=final_state.get("suggested_followups") or [],
-        resolved_company_id=resolved_company_id,
-        resolved_company_ids=resolved_company_ids,
-        execution_time_ms=execution_time_ms,
-        model_used=model_used,
-        table_query_meta=final_state.get("table_query_meta"),
-        entity_links=final_state.get("entity_links") or [],
-        needs_clarification=needs_clarification,
-        query_mode=query_mode,
-    )
 
 
 def _get_app_agent_registry(application: FastAPI) -> AgentRegistry:
@@ -358,30 +200,8 @@ def _get_app_agent_registry(application: FastAPI) -> AgentRegistry:
     return registry
 
 
-def _enforce_agent_access_policy(spec: AgentSpec, context: dict, service_key_verified: bool) -> None:
-    if spec.required_roles:
-        roles = set(context.get("user_roles") or ())
-        if not service_key_verified or roles.isdisjoint({"admin", *spec.required_roles}):
-            raise HTTPException(status_code=403, detail="Forbidden: missing required role for this agent.")
-
-    if spec.preflight_hooks or spec.allow_unscoped_access is True:
-        return
-    granted = set(_safe_company_ids(context.get("authorized_company_ids")))
-    company_id = context.get("company_id")
-    requested = list(context.get("company_ids") or ())
-    if requested and (company_id is None or not context.get("company_id_explicit")):
-        company_id = requested[0]
-    if company_id is not None:
-        requested.append(company_id)
-    if (
-        not service_key_verified or not requested
-        or any(type(item) is not int or item <= 0 or item not in granted for item in requested)
-    ):
-        raise HTTPException(
-            status_code=403,
-            detail="Forbidden: agent requires verified company scope or explicit preflight policy.",
-        )
-    context["company_id"] = company_id
+def _emit_request_log(**kwargs: Any) -> None:
+    _emit_gateway_request_log(**kwargs, metrics_registry=metrics)
 
 
 async def _build_agent_kwargs(request: Request, payload: ChatRequest, workflow_kwargs: dict, service_key_verified: bool):
@@ -418,98 +238,10 @@ async def _build_agent_kwargs(request: Request, payload: ChatRequest, workflow_k
     }
 
 
-def _safe_company_ids(*sources: Any) -> list[int]:
-    """Return deduplicated positive integer company IDs from the first populated source."""
-    for source in sources:
-        if isinstance(source, (list, tuple)):
-            ids = list(dict.fromkeys(v for v in source if type(v) is int and v > 0))
-            if ids:
-                return ids
-        elif type(source) is int and source > 0:
-            return [source]
-    return []
-
-
-def _classify_http_status(status_code: int) -> str:
-    if status_code in (401, 403):
-        return "permission_denied"
-    if status_code == 429:
-        return "rate_limited"
-    if 400 <= status_code < 500:
-        return "validation_error"
-    if 500 <= status_code < 600:
-        return "internal_error"
-    return "http_error"
-
-
-def _registered_agent_label(request: Request, agent_id: str) -> str:
-    registry = getattr(request.app.state, "agent_registry", None)
-    if registry is not None and agent_id in registry.list_agents():
-        return agent_id
-    return "unknown"
-
-
-def _emit_request_log(
-    *,
-    request: Request,
-    request_id: str,
-    transport: str,
-    agent_id: str,
-    effective_company_ids: list[int],
-    elapsed_ms: float,
-    status_code: int,
-    status_label: str,
-    error_category: Optional[str] = None,
-    tool_error_categories: Optional[list[str]] = None,
-    llm_calls: Optional[int] = None,
-    input_tokens: Optional[int] = None,
-    output_tokens: Optional[int] = None,
-    total_tokens: Optional[int] = None,
-    llm_elapsed_ms: Optional[float] = None,
-    ttft_ms: Optional[float] = None,
-    payload_bytes: Optional[int] = None,
-    llm_payload_bytes: Optional[int] = None,
-    compacted_tools_count: Optional[int] = None,
-    exception_type: Optional[str] = None,
-) -> None:
-    """Emit a redacted JSON request log without tokens, service keys, or raw query/PDF content."""
-    metrics.record_request(
-        _registered_agent_label(request, agent_id), transport, status_label, status_code, elapsed_ms,
-        llm_calls=llm_calls, input_tokens=input_tokens, output_tokens=output_tokens, ttft_ms=ttft_ms,
-    )
-    entry: Dict[str, Any] = {
-        "event": "chat_request",
-        "transport": transport,
-        "request_id": request_id,
-        "agent_id": str(agent_id),
-        "effective_company_ids": list(effective_company_ids),
-        "elapsed_ms": round(float(elapsed_ms), 2),
-        "status_code": int(status_code),
-        "status": status_label,
-        "error_category": error_category,
-        "tool_error_categories": list(tool_error_categories or []),
-        "llm_calls": llm_calls,
-    }
-    if input_tokens is not None:
-        entry["input_tokens"] = int(input_tokens)
-    if output_tokens is not None:
-        entry["output_tokens"] = int(output_tokens)
-    if total_tokens is not None:
-        entry["total_tokens"] = int(total_tokens)
-    if llm_elapsed_ms is not None:
-        entry["llm_elapsed_ms"] = round(float(llm_elapsed_ms), 2)
-    if ttft_ms is not None:
-        entry["ttft_ms"] = round(float(ttft_ms), 2)
-    if payload_bytes is not None:
-        entry["payload_bytes"] = int(payload_bytes)
-    if llm_payload_bytes is not None:
-        entry["llm_payload_bytes"] = int(llm_payload_bytes)
-    if compacted_tools_count is not None:
-        entry["compacted_tools_count"] = int(compacted_tools_count)
-    if exception_type is not None:
-        entry["exception_type"] = exception_type
-    log_fn = logger.warning if status_label == "error" else logger.info
-    log_fn("%s", json.dumps(entry, ensure_ascii=False, sort_keys=True))
+def _safe_error_detail(exc: Any) -> str:
+    if settings.APP_ENV.strip().lower() == "production":
+        return "Chat workflow failed due to an internal server error."
+    return f"Chat workflow failed: {exc}"
 
 
 @app.post(
@@ -526,29 +258,19 @@ async def chat_endpoint(
     authorization: Annotated[Optional[str], Header()] = None,
     x_internal_service_key: Annotated[Optional[str], Header(alias="X-Internal-Service-Key")] = None,
 ) -> ChatResponse:
-    """
-    Handle natural language ERP inquiries via LangGraph StateGraph pipeline.
-    """
+    """Handle natural language ERP inquiries via LangGraph StateGraph pipeline."""
     started_at = time.perf_counter()
     request_id = getattr(request.state, "request_id", None) or uuid.uuid4().hex
     agent_id = payload.agent_id if payload.agent_id is not None else settings.DEFAULT_AGENT_ID
     try:
         effective_token, service_key_verified = _resolve_and_validate_auth(
-            payload=payload,
-            authorization=authorization,
-            x_internal_service_key=x_internal_service_key,
+            payload=payload, authorization=authorization, x_internal_service_key=x_internal_service_key,
         )
         _enforce_chat_rate_limit(
-            request=request,
-            payload=payload,
-            effective_token=effective_token,
-            service_key_verified=service_key_verified,
+            request=request, payload=payload,
+            effective_token=effective_token, service_key_verified=service_key_verified,
         )
-        workflow_kwargs = _build_workflow_kwargs(
-            payload,
-            effective_token,
-            service_key_verified=service_key_verified,
-        )
+        workflow_kwargs = _build_workflow_kwargs(payload, effective_token, service_key_verified=service_key_verified)
         agent_kwargs = await _build_agent_kwargs(request, payload, workflow_kwargs, service_key_verified)
         final_state = await arun_agent(**agent_kwargs)
         response.headers["X-Orchestrator-LLM-Calls"] = str(final_state.get("llm_calls", 0))
@@ -558,15 +280,10 @@ async def chat_endpoint(
             response.headers["X-Orchestrator-TTFT-Ms"] = f"{ttft_ms:.2f}"
         chat_response = _build_chat_response(final_state, started_at)
         _emit_request_log(
-            request=request,
-            request_id=request_id,
-            transport="chat",
-            agent_id=agent_id,
+            request=request, request_id=request_id, transport="chat", agent_id=agent_id,
             effective_company_ids=_safe_company_ids(
-                final_state.get("company_ids"),
-                final_state.get("company_id"),
-                payload.company_ids,
-                payload.company_id,
+                final_state.get("company_ids"), final_state.get("company_id"),
+                payload.company_ids, payload.company_id,
             ),
             elapsed_ms=chat_response.execution_time_ms or (time.perf_counter() - started_at) * 1000.0,
             status_code=status.HTTP_200_OK,
@@ -586,38 +303,24 @@ async def chat_endpoint(
         return chat_response
     except HTTPException as exc:
         _emit_request_log(
-            request=request,
-            request_id=request_id,
-            transport="chat",
-            agent_id=agent_id,
+            request=request, request_id=request_id, transport="chat", agent_id=agent_id,
             effective_company_ids=_safe_company_ids(payload.company_ids, payload.company_id),
             elapsed_ms=(time.perf_counter() - started_at) * 1000.0,
-            status_code=exc.status_code,
-            status_label="error",
+            status_code=exc.status_code, status_label="error",
             error_category=_classify_http_status(exc.status_code),
         )
         raise
     except Exception as exc:
         _emit_request_log(
-            request=request,
-            request_id=request_id,
-            transport="chat",
-            agent_id=agent_id,
+            request=request, request_id=request_id, transport="chat", agent_id=agent_id,
             effective_company_ids=_safe_company_ids(payload.company_ids, payload.company_id),
             elapsed_ms=(time.perf_counter() - started_at) * 1000.0,
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            status_label="error",
-            error_category="internal_error",
-            exception_type=type(exc).__name__,
-        )
-        detail = (
-            "Chat workflow failed due to an internal server error."
-            if settings.APP_ENV.strip().lower() == "production"
-            else f"Chat workflow failed: {str(exc)}"
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, status_label="error",
+            error_category="internal_error", exception_type=type(exc).__name__,
         )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=detail,
+            detail=_safe_error_detail(str(exc)),
         )
 
 
@@ -633,172 +336,52 @@ async def chat_stream_endpoint(
     authorization: Annotated[Optional[str], Header()] = None,
     x_internal_service_key: Annotated[Optional[str], Header(alias="X-Internal-Service-Key")] = None,
 ) -> StreamingResponse:
-    """
-    Execute LangGraph StateGraph pipeline and stream real-time events via Server-Sent Events (SSE):
-      - event: step (node progress updates)
-      - event: tool_start (sanitized ERP tool name and input filters)
-      - event: tool_end (tool duration, execution status, and record counts)
-      - event: token (synthesizer text chunks for typing effect)
-      - event: complete (final ChatResponse payload)
-      - : ping (heartbeat comment every 15s to keep proxy connections alive)
-      - event: error (pipeline failure diagnostics)
-    """
+    """Execute LangGraph StateGraph pipeline and stream real-time events via Server-Sent Events (SSE)."""
     started_at = time.perf_counter()
     request_id = getattr(request.state, "request_id", None) or uuid.uuid4().hex
     agent_id = payload.agent_id if payload.agent_id is not None else settings.DEFAULT_AGENT_ID
     try:
         effective_token, service_key_verified = _resolve_and_validate_auth(
-            payload=payload,
-            authorization=authorization,
-            x_internal_service_key=x_internal_service_key,
+            payload=payload, authorization=authorization, x_internal_service_key=x_internal_service_key,
         )
         _enforce_chat_rate_limit(
-            request=request,
-            payload=payload,
-            effective_token=effective_token,
-            service_key_verified=service_key_verified,
+            request=request, payload=payload,
+            effective_token=effective_token, service_key_verified=service_key_verified,
         )
-        workflow_kwargs = _build_workflow_kwargs(
-            payload,
-            effective_token,
-            service_key_verified=service_key_verified,
-        )
+        workflow_kwargs = _build_workflow_kwargs(payload, effective_token, service_key_verified=service_key_verified)
         agent_kwargs = await _build_agent_kwargs(request, payload, workflow_kwargs, service_key_verified)
     except HTTPException as exc:
         _emit_request_log(
-            request=request,
-            request_id=request_id,
-            transport="sse",
-            agent_id=agent_id,
+            request=request, request_id=request_id, transport="sse", agent_id=agent_id,
             effective_company_ids=_safe_company_ids(payload.company_ids, payload.company_id),
             elapsed_ms=(time.perf_counter() - started_at) * 1000.0,
-            status_code=exc.status_code,
-            status_label="error",
+            status_code=exc.status_code, status_label="error",
             error_category=_classify_http_status(exc.status_code),
         )
         raise
     except Exception as exc:
         _emit_request_log(
-            request=request,
-            request_id=request_id,
-            transport="sse",
-            agent_id=agent_id,
+            request=request, request_id=request_id, transport="sse", agent_id=agent_id,
             effective_company_ids=_safe_company_ids(payload.company_ids, payload.company_id),
             elapsed_ms=(time.perf_counter() - started_at) * 1000.0,
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            status_label="error",
-            error_category="internal_error",
-            exception_type=type(exc).__name__,
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, status_label="error",
+            error_category="internal_error", exception_type=type(exc).__name__,
         )
         raise
 
-    async def _event_generator():
-        q: asyncio.Queue[Optional[str]] = asyncio.Queue(maxsize=256)
-
-        async def _producer():
-            try:
-                events = astream_agent_events(**agent_kwargs)
-                async with aclosing(events):
-                    async for event_type, payload_data in events:
-                        if event_type in {"step", "tool_start", "tool_end", "token"}:
-                            data = json.dumps(payload_data, ensure_ascii=False)
-                        elif event_type == "complete":
-                            chat_response = _build_chat_response(payload_data, started_at)
-                            _emit_request_log(
-                                request=request,
-                                request_id=request_id,
-                                transport="sse",
-                                agent_id=agent_id,
-                                effective_company_ids=_safe_company_ids(
-                                    payload_data.get("company_ids"),
-                                    payload_data.get("company_id"),
-                                    payload.company_ids,
-                                    payload.company_id,
-                                ),
-                                elapsed_ms=chat_response.execution_time_ms or (time.perf_counter() - started_at) * 1000.0,
-                                status_code=status.HTTP_200_OK,
-                                status_label="error" if chat_response.verification_status == "ERROR" else "success",
-                                error_category=payload_data.get("last_error_category"),
-                                tool_error_categories=payload_data.get("error_categories"),
-                                llm_calls=payload_data.get("llm_calls", 0),
-                                input_tokens=payload_data.get("input_tokens", 0),
-                                output_tokens=payload_data.get("output_tokens", 0),
-                                total_tokens=payload_data.get("total_tokens", 0),
-                                llm_elapsed_ms=payload_data.get("llm_elapsed_ms", 0.0),
-                                ttft_ms=payload_data.get("ttft_ms"),
-                                payload_bytes=payload_data.get("payload_bytes", 0),
-                                llm_payload_bytes=payload_data.get(
-                                    "llm_payload_bytes", payload_data.get("payload_bytes", 0),
-                                ),
-                                compacted_tools_count=payload_data.get("compacted_tools_count", 0),
-                            )
-                            data = chat_response.model_dump_json()
-                        elif event_type == "error":
-                            _emit_request_log(
-                                request=request,
-                                request_id=request_id,
-                                transport="sse",
-                                agent_id=agent_id,
-                                effective_company_ids=_safe_company_ids(payload.company_ids, payload.company_id),
-                                elapsed_ms=(time.perf_counter() - started_at) * 1000.0,
-                                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                                status_label="error",
-                                error_category=payload_data.get("error_category") or "internal_error",
-                            )
-                            detail = (
-                                "Chat workflow failed due to an internal server error."
-                                if settings.APP_ENV.strip().lower() == "production"
-                                else f"Chat workflow failed: {payload_data.get('detail', 'Unknown error')}"
-                            )
-                            data = json.dumps({"detail": detail}, ensure_ascii=False)
-                        else:
-                            continue
-                        await q.put(f"event: {event_type}\ndata: {data}\n\n")
-            except Exception as exc:
-                _emit_request_log(
-                    request=request,
-                    request_id=request_id,
-                    transport="sse",
-                    agent_id=agent_id,
-                    effective_company_ids=_safe_company_ids(payload.company_ids, payload.company_id),
-                    elapsed_ms=(time.perf_counter() - started_at) * 1000.0,
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    status_label="error",
-                    error_category="internal_error",
-                    exception_type=type(exc).__name__,
-                )
-                detail = (
-                    "Chat workflow failed due to an internal server error."
-                    if settings.APP_ENV.strip().lower() == "production"
-                    else f"Chat workflow failed: {str(exc)}"
-                )
-                await q.put(f"event: error\ndata: {json.dumps({'detail': detail}, ensure_ascii=False)}\n\n")
-            finally:
-                if not asyncio.current_task().cancelling():
-                    await q.put(None)
-
-        producer_task = asyncio.create_task(_producer())
-        heartbeat_sec = float(getattr(settings, "SSE_HEARTBEAT_SECONDS", 15.0))
-
-        try:
-            while True:
-                try:
-                    frame = await asyncio.wait_for(q.get(), timeout=heartbeat_sec)
-                    if frame is None:
-                        break
-                    yield frame
-                except asyncio.TimeoutError:
-                    yield ": ping\n\n"
-        finally:
-            if not producer_task.done():
-                producer_task.cancel()
-                try:
-                    await producer_task
-                except (asyncio.CancelledError, Exception):
-                    pass
-
     return StreamingResponse(
-        _event_generator(),
+        build_sse_event_generator(
+            request=request,
+            payload=payload,
+            agent_id=agent_id,
+            request_id=request_id,
+            started_at=started_at,
+            agent_kwargs=agent_kwargs,
+            stream_events=astream_agent_events,
+            build_response=_build_chat_response,
+            emit_log=_emit_request_log,
+            safe_error_detail=_safe_error_detail,
+        ),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -820,4 +403,3 @@ if __name__ == "__main__":
         port=settings.APP_PORT,
         reload=(settings.APP_ENV.strip().lower() == "development"),
     )
-
