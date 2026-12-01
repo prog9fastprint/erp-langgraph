@@ -13,16 +13,23 @@ from app.agents.fastprint_erp.branches import (
     resolve_all_branch_company_ids,
     strip_company_scope_keywords,
 )
-from app.agents.fastprint_erp.django_client import DjangoCoreClient, DjangoCoreClientError, DjangoPermissionError
+from app.agents.fastprint_erp.catalog import FASTPRINT_TOOL_NAMES
+from app.agents.fastprint_erp.django_client import (
+    DjangoCoreClient,
+    DjangoCoreClientError,
+    DjangoPermissionError,
+    aclose_shared_django_client,
+)
 from app.agents.fastprint_erp.helpers import (
     match_marketplace_accounts,
     resolve_and_execute_gl_category,
     resolve_relative_dates,
 )
-from app.agents.fastprint_erp.schemas import TOOL_DOMAIN_MAP
+from app.agents.fastprint_erp.catalog import TOOL_DOMAIN_MAP
+from app.agents.fastprint_erp.text_utils import clean_product_identifier, resolve_tool_record_count
 from app.connectors.fastprint import FastPrintConnector
 from app.core.config import settings
-from app.core.context import clean_product_identifier, resolve_tool_record_count
+from app.framework.spec import KNOWLEDGE_TOOL_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +130,12 @@ class FastPrintConnectorV2(FastPrintConnector):
         self._owned_client = client is None
 
     def get_supported_tools(self) -> list[str]:
-        return [*TOOL_DOMAIN_MAP, "search_knowledge_base"]
+        return [*FASTPRINT_TOOL_NAMES, KNOWLEDGE_TOOL_NAME]
+
+    async def aclose(self) -> None:
+        if self._owned_client:
+            await self.client.aclose()
+            await aclose_shared_django_client()
 
     async def execute_tool(self, tool_name: str, params: dict, context: dict | None = None) -> dict:
         ctx = context or {}
@@ -141,7 +153,7 @@ class FastPrintConnectorV2(FastPrintConnector):
             *(ctx.get("scope_denied") or []), *(cid for cid in requested if cid not in targets),
         ])
 
-        if tool_name not in TOOL_DOMAIN_MAP and tool_name != "search_knowledge_base":
+        if tool_name not in FASTPRINT_TOOL_NAMES and tool_name != KNOWLEDGE_TOOL_NAME:
             return {"error": "Tool FastPrint tidak tersedia."}
         args = {key: value for key, value in params.items() if value is not None and key not in {
             "company_id", "company_ids", "confirm", "user_token", "auth_token", "pdf_path", "attachment_id",

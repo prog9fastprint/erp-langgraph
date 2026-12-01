@@ -8,10 +8,9 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock
 
 from app.schemas.chat import ChatRequest
-from app.schemas.tools import TOOL_DOMAIN_MAP
+from app.agents.fastprint_erp.catalog import CORE_TOOL_DEFINITIONS, TOOL_DOMAIN_MAP
 from app.services.tool_registry_service import (
     ToolRegistryService,
-    CORE_TOOL_DEFINITIONS,
     build_tool_search_text,
     merge_rrf_candidates,
 )
@@ -21,7 +20,7 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
     """Test suite for ToolRegistryService catalog, retrieval, and RBAC filtering."""
 
     def setUp(self):
-        self.registry = ToolRegistryService()
+        self.registry = ToolRegistryService(tool_definitions=CORE_TOOL_DEFINITIONS)
 
     def test_in_memory_catalog_initialization(self):
         """In-memory catalog must register all 19 core ERP tools with schema definitions."""
@@ -164,7 +163,7 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
 
         mock_vec_service.get_pool = AsyncMock(return_value=mock_pool)
 
-        service = ToolRegistryService(vector_service=mock_vec_service)
+        service = ToolRegistryService(vector_service=mock_vec_service, tool_definitions=CORE_TOOL_DEFINITIONS)
 
         results = await service.search_tools(
             query="cek stok barang",
@@ -194,7 +193,7 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
 
         mock_vec_service.get_pool = AsyncMock(return_value=mock_pool)
 
-        service = ToolRegistryService(vector_service=mock_vec_service)
+        service = ToolRegistryService(vector_service=mock_vec_service, tool_definitions=CORE_TOOL_DEFINITIONS)
 
         results = await service.search_tools(
             query="siapa penemu mesin uap?",
@@ -230,7 +229,7 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
 
         mock_vec_service.get_pool = AsyncMock(return_value=mock_pool)
 
-        service = ToolRegistryService(vector_service=mock_vec_service)
+        service = ToolRegistryService(vector_service=mock_vec_service, tool_definitions=CORE_TOOL_DEFINITIONS)
 
         # Run without force update
         result = await service.initialize_catalog(force_update=False)
@@ -268,7 +267,7 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
 
         mock_vec_service.get_pool = AsyncMock(return_value=mock_pool)
 
-        service = ToolRegistryService(vector_service=mock_vec_service)
+        service = ToolRegistryService(vector_service=mock_vec_service, tool_definitions=CORE_TOOL_DEFINITIONS)
 
         result = await service.initialize_catalog(force_update=False)
 
@@ -467,7 +466,7 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
         mock_pool.acquire.return_value = mock_acquire
         mock_vec_service.get_pool = AsyncMock(return_value=mock_pool)
 
-        service = ToolRegistryService(vector_service=mock_vec_service)
+        service = ToolRegistryService(vector_service=mock_vec_service, tool_definitions=CORE_TOOL_DEFINITIONS)
 
         # 1. Empty roles -> enforce_rbac=False
         results = await service.search_tools_hybrid(query="cek gl akun kas", user_roles=[])
@@ -498,7 +497,7 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
         mock_vec_service = MagicMock()
         mock_vec_service.get_pool = AsyncMock(return_value=None)
 
-        service = ToolRegistryService(vector_service=mock_vec_service)
+        service = ToolRegistryService(vector_service=mock_vec_service, tool_definitions=CORE_TOOL_DEFINITIONS)
         res = await service.search_tools_hybrid(query="cek pesanan kilat shopee nyangkut", user_roles=None)
         self.assertIn("get_kilat_order_diagnostics", [t["tool_name"] for t in res])
 

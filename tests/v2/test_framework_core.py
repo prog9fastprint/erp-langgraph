@@ -3,11 +3,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
+from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from pydantic import BaseModel
 
+from app.core.config import settings
+from app.framework.registry import AgentRegistry
+from app.main import app
 from app.framework.graph.engine import arun_agent, astream_agent_events
-from app.framework.spec import AgentSpec, PostToolResult, PreRunResult, ToolDefinition
+from app.framework.spec import AgentSpec, PostToolResult, PreflightResult, PreRunResult, ToolDefinition
 
 
 class Lookup(BaseModel):
@@ -104,10 +108,15 @@ class FrameworkCoreTests(unittest.IsolatedAsyncioTestCase):
         result = await arun_agent(self.spec(post_tool_hooks=(post,)), "Both")
         self.assertEqual(result["verification_status"], "VALID")
 
-    def test_framework_does_not_import_fastprint(self):
+    def test_shared_layers_do_not_import_fastprint(self):
         forbidden = ("app.agents", "app.core.branches", "app.services.django_client", "app.schemas.tools", "app.graph")
-        root = Path(__file__).resolve().parents[2] / "app" / "framework"
-        for path in root.rglob("*.py"):
+        root = Path(__file__).resolve().parents[2] / "app"
+        paths = [root / "main.py"]
+        for layer in ("framework", "services", "schemas", "core", "gateway"):
+            layer_dir = root / layer
+            self.assertTrue(layer_dir.is_dir(), f"Missing shared layer: app/{layer}")
+            paths.extend(layer_dir.rglob("*.py"))
+        for path in paths:
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 if isinstance(node, ast.Import):
                     imports = [alias.name for alias in node.names]
@@ -118,6 +127,29 @@ class FrameworkCoreTests(unittest.IsolatedAsyncioTestCase):
                 for name in imports:
                     self.assertFalse(any(name == item or name.startswith(f"{item}.") for item in forbidden),
                                      f"{path}:{node.lineno}: {name}")
+
+    def test_gateway_security_and_telemetry_modules_are_extracted(self):
+        from app.gateway import security, telemetry
+
+        for fn in (
+            "extract_bearer_token",
+            "verify_service_key",
+            "resolve_and_validate_auth",
+            "enforce_chat_rate_limit",
+            "build_workflow_kwargs",
+            "safe_company_ids",
+            "enforce_agent_access_policy",
+        ):
+            self.assertTrue(callable(getattr(security, fn, None)), fn)
+        for fn in ("classify_http_status", "registered_agent_label", "emit_request_log", "build_chat_response"):
+            self.assertTrue(callable(getattr(telemetry, fn, None)), fn)
+        main_loc = len((Path(__file__).resolve().parents[2] / "app" / "main.py").read_text(encoding="utf-8").splitlines())
+        self.assertLess(main_loc, 450)
+
+    def test_legacy_fastprint_shims_are_removed(self):
+        root = Path(__file__).resolve().parents[2] / "app"
+        for shim in ("services/django_client.py", "schemas/tools.py", "core/branches.py"):
+            self.assertFalse((root / shim).exists(), shim)
 
     def test_fastprint_plugin_does_not_import_legacy_graph(self):
         root = Path(__file__).resolve().parents[2] / "app" / "agents" / "fastprint_erp"
@@ -132,3 +164,142 @@ class FrameworkCoreTests(unittest.IsolatedAsyncioTestCase):
                 for name in imports:
                     self.assertFalse(name == "app.graph" or name.startswith("app.graph."),
                                      f"{path}:{node.lineno}: {name}")
+
+    def test_gateway_does_not_import_fastprint_plugin_directly(self):
+        path = Path(__file__).resolve().parents[2] / "app" / "main.py"
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                imports = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imports = [node.module, *(f"{node.module}.{alias.name}" for alias in node.names)]
+            else:
+                continue
+            for name in imports:
+                self.assertFalse(
+                    name == "app.agents.fastprint_erp" or name.startswith("app.agents.fastprint_erp."),
+                    f"{path}:{node.lineno}: {name}",
+                )
+
+    def test_ui_metadata_includes_step_15_and_16_telemetry_keys(self):
+        from app.framework.context_types import UIMetadata
+
+        expected = {
+            "llm_calls", "llm_elapsed_ms", "ttft_ms", "input_tokens", "output_tokens",
+            "total_tokens", "payload_bytes", "llm_payload_bytes", "compacted_tools_count",
+            "error_categories", "last_error_category",
+        }
+        self.assertTrue(expected.issubset(UIMetadata.__annotations__.keys()))
+
+    def test_graph_telemetry_module_exports_helpers_and_engine_reexports(self):
+        from app.framework.graph import engine, telemetry
+
+        self.assertIs(engine.ERROR_CATEGORIES, telemetry.ERROR_CATEGORIES)
+        self.assertIs(engine.classify_tool_error, telemetry.classify_tool_error)
+
+
+class HTTPPreflightTests(unittest.TestCase):
+    def test_chat_and_stream_apply_hooks_in_order_for_any_agent(self):
+        async def annotate(query, context):
+            return PreflightResult(context_updates={"scope_checked": context["service_key_verified"]})
+
+        async def authorize(query, context):
+            if not context["scope_checked"] or query == "Blocked":
+                return PreflightResult(allowed=False, status_code=403, detail="Scope unavailable")
+            return PreflightResult(context_updates={"scope_check_result": "allowed"})
+
+        async def stream(**kwargs):
+            self.assertEqual(kwargs["user_context"]["scope_check_result"], "allowed")
+            yield "complete", {"final_answer": "Allowed"}
+
+        registry = AgentRegistry()
+        registry.register(AgentSpec("custom", "Test", preflight_hooks=(annotate, authorize)))
+        with patch.object(app.state, "agent_registry", registry, create=True), \
+             patch.multiple(settings, INTERNAL_SERVICE_KEY="test-key", RATE_LIMIT_ENABLED=False), \
+             patch("app.main.arun_agent", new_callable=AsyncMock, return_value={"final_answer": "Allowed"}) as run, \
+             patch("app.main.astream_agent_events", side_effect=stream) as stream_run:
+            client = TestClient(app, headers={"X-Internal-Service-Key": "test-key"})
+            for path in ("/api/v1/chat", "/api/v1/chat/stream"):
+                with self.subTest(path=path):
+                    blocked = client.post(path, json={"agent_id": "custom", "query": "Blocked"})
+                    self.assertEqual(blocked.status_code, 403)
+                    self.assertEqual(blocked.json()["detail"], "Scope unavailable")
+            run.assert_not_awaited()
+            stream_run.assert_not_called()
+
+            chat = client.post("/api/v1/chat", json={"agent_id": "custom", "query": "Allowed"})
+            self.assertEqual(chat.status_code, 200)
+            self.assertEqual(run.await_args.kwargs["user_context"]["scope_check_result"], "allowed")
+
+            events = client.post("/api/v1/chat/stream", json={"agent_id": "custom", "query": "Allowed"})
+            self.assertEqual(events.status_code, 200)
+            self.assertIn("event: complete", events.text)
+            stream_run.assert_called_once()
+
+
+    def test_default_company_scope_and_agent_roles_on_chat_and_stream(self):
+        async def stream(**kwargs):
+            yield "complete", {"final_answer": "Allowed"}
+
+        registry = AgentRegistry()
+        registry.register(AgentSpec("scoped", "Test"))
+        registry.register(AgentSpec("roles", "Test", required_roles=("hr.view_policy",)))
+        registry.register(AgentSpec("public", "Test", allow_unscoped_access=True))
+        valid = {"company_id": 3, "authorized_company_ids": [3]}
+        matrix = (
+            ("scoped", False, valid, 403),
+            ("scoped", True, {"company_id": 3}, 403),
+            ("scoped", True, {**valid, "authorized_company_ids": [4]}, 403),
+            ("scoped", True, {**valid, "company_ids": [3, 4]}, 403),
+            ("scoped", True, {**valid, "company_ids": [3, 0]}, 403),
+            ("scoped", True, {**valid, "company_ids": [3, 4], "authorized_company_ids": [3, 4]}, 200),
+            ("scoped", True, valid, 200),
+            ("scoped", True, {"company_ids": [3, 4], "authorized_company_ids": [3, 4]}, 200),
+            ("roles", False, {**valid, "user_roles": ["admin"]}, 403),
+            ("roles", True, valid, 403),
+            ("roles", True, {**valid, "user_roles": ["hr.other"]}, 403),
+            ("roles", True, {**valid, "user_roles": ["hr.view_policy"]}, 200),
+            ("roles", True, {**valid, "user_roles": ["admin"]}, 200),
+            ("roles", True, {"company_id": 3, "user_roles": ["admin"]}, 403),
+            ("public", False, {}, 200),
+        )
+        with (
+            patch.object(app.state, "agent_registry", registry, create=True),
+            patch.multiple(settings, INTERNAL_SERVICE_KEY="test-key", REQUIRE_SERVICE_KEY=False,
+                           REQUIRE_USER_TOKEN=False, RATE_LIMIT_ENABLED=False),
+            patch("app.main.arun_agent", new_callable=AsyncMock, return_value={"final_answer": "Allowed"}),
+            patch("app.main.astream_agent_events", side_effect=stream),
+        ):
+            client = TestClient(app)
+            for path in ("/api/v1/chat", "/api/v1/chat/stream"):
+                for agent, verified, payload, expected in matrix:
+                    with self.subTest(path=path, agent=agent, verified=verified, payload=payload):
+                        response = client.post(
+                            path,
+                            headers={"X-Internal-Service-Key": "test-key"} if verified else {},
+                            json={"agent_id": agent, "query": "Check", **payload},
+                        )
+                        self.assertEqual(response.status_code, expected, response.text)
+
+    def test_required_roles_reject_blank_names(self):
+        with self.assertRaises(ValueError):
+            AgentSpec("roles", "Test", required_roles=(" ",))
+
+    def test_unscoped_access_requires_a_boolean(self):
+        with self.assertRaises(ValueError):
+            AgentSpec("public", "Test", allow_unscoped_access="false")
+
+    def test_list_only_scope_passes_an_authorized_primary_company(self):
+        registry = AgentRegistry()
+        registry.register(AgentSpec("scoped", "Test"))
+        with (
+            patch.object(app.state, "agent_registry", registry, create=True),
+            patch.multiple(settings, INTERNAL_SERVICE_KEY="test-key", REQUIRE_SERVICE_KEY=False,
+                           REQUIRE_USER_TOKEN=False, RATE_LIMIT_ENABLED=False),
+            patch("app.main.arun_agent", new_callable=AsyncMock, return_value={"final_answer": "Allowed"}) as run,
+        ):
+            response = TestClient(app).post(
+                "/api/v1/chat", headers={"X-Internal-Service-Key": "test-key"},
+                json={"agent_id": "scoped", "query": "Check", "company_ids": [3, 4], "authorized_company_ids": [3, 4]},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(run.await_args.kwargs["user_context"]["company_id"], 3)

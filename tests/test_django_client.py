@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch, MagicMock
 import httpx
 
 from app.core.config import settings
-from app.services.django_client import (
+from app.agents.fastprint_erp.django_client import (
     DjangoCoreClient,
     AsyncERPClient,
     DjangoCoreClientError,
@@ -17,7 +17,7 @@ from app.services.django_client import (
     DjangoNotFoundError,
     DjangoServerError,
 )
-from app.schemas.tools import (
+from app.agents.fastprint_erp.schemas import (
     AccountBalanceFilterSchema,
     JournalEntriesFilterSchema,
     StockLevelFilterSchema,
@@ -285,7 +285,7 @@ class TestStructuredErrorHandling(unittest.IsolatedAsyncioTestCase):
         resp.text = ""
         self.mock_client.request = AsyncMock(return_value=resp)
 
-        from app.services.django_client import DjangoAuthError
+        from app.agents.fastprint_erp.django_client import DjangoAuthError
         with self.assertRaises(DjangoAuthError) as ctx:
             await self.client.execute_tool(domain="inventory", tool_name="get_stock_level")
         self.assertIn("halaman login web", str(ctx.exception))

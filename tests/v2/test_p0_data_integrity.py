@@ -118,3 +118,71 @@ class P0DataIntegrityTests(unittest.TestCase):
         self.assertNotIn("KLOP 100%", report)
         self.assertIn("| Uang masuk | — | — | — |", report)
         self.assertIn(NOTE, report)
+
+    def test_multi_company_pnl_keeps_total_when_only_percent_metric_is_none(self):
+        report = format_report("get_profit_and_loss", {
+            "is_multi_company": True,
+            "company_ids": [3, 4],
+            "multi_company_results": {
+                3: {"summary": {
+                    "total_revenue": 1000, "cogs": 400, "gross_profit": 600,
+                    "gross_margin_percent": 60.0, "operating_expenses": 200,
+                    "operating_profit": 400, "other_net": 0, "net_profit": 400,
+                }},
+                4: {"summary": {
+                    "total_revenue": 0, "cogs": 0, "gross_profit": 0,
+                    "gross_margin_percent": None, "operating_expenses": 100,
+                    "operating_profit": -100, "other_net": 0, "net_profit": -100,
+                }},
+            },
+        })
+        self.assertIn("| Total | Rp 1.000,00 | Rp 400,00 | Rp 600,00 | — | Rp 300,00 | Rp 300,00 | Rp 0,00 | Rp 300,00 |", report)
+        self.assertNotIn(NOTE, report)
+
+    def test_multi_company_account_balance_keeps_total_for_populated_balance_column(self):
+        report = format_report("get_account_balance", {
+            "is_multi_company": True,
+            "company_ids": [3, 4],
+            "multi_company_results": {
+                3: {"summary": {"ending_balance": 500000}},
+                4: {"summary": {"ending_balance": 300000}},
+            },
+        })
+        self.assertIn("| Total | Rp 800.000,00 | — |", report)
+        self.assertNotIn(NOTE, report)
+
+        incomplete = format_report("get_account_balance", {
+            "is_multi_company": True,
+            "company_ids": [3, 4],
+            "multi_company_results": {
+                3: {"summary": {"ending_balance": 500000}},
+                4: {"summary": {"ending_balance": None}},
+            },
+        })
+        self.assertNotIn("| Total |", incomplete)
+        self.assertIn(NOTE, incomplete)
+
+    def test_native_sales_omitted_optional_metric_keeps_valid_metrics_and_monthly_breakdown(self):
+        report = format_report("get_sales_summary", {
+            "is_multi_company": True,
+            "company_ids": [3, 4],
+            "confirmed_metrics": {"realized_revenue": 9000},
+            "by_branch": [{"company_id": 4, "order_count": 2, "total_revenue": 3000}],
+            "monthly_breakdown": [{"month": "2026-10", "order_count": 2, "total_revenue": 9000}],
+        })
+        self.assertIn("| Pesanan | — |", report)
+        self.assertIn("| Omzet Terealisasi | Rp 9.000,00 |", report)
+        self.assertIn("| 2026-10 | 2 | Rp 9.000,00 |", report)
+        self.assertNotIn(NOTE, report)
+
+    def test_per_branch_top_products_shows_empty_note_for_succeeded_branch_on_partial_scope(self):
+        report = format_report("get_top_selling_products", {
+            "is_multi_company": True,
+            "group_by": "per_branch",
+            "company_ids": [4],
+            "unauthorized_companies": [5],
+            "multi_company_results": {4: {"products": []}},
+        })
+        self.assertIn("#### Main Store\n\nTidak ada penjualan produk pada periode dan cakupan ini.", report)
+        self.assertIn("#### Makassar\nAkses ke cabang ini tidak tersedia.", report)
+        self.assertIn(NOTE, report)

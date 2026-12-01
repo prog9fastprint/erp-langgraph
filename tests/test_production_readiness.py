@@ -251,7 +251,7 @@ class TestLifespanCleanupAndSharedHttpPool(unittest.IsolatedAsyncioTestCase):
 
     def test_fastapi_lifespan_initializes_v2_state_and_closes_all_resources(self):
         with patch("app.main.vector_service.close_pool", new_callable=AsyncMock) as mock_close_pool, \
-             patch("app.main.aclose_shared_django_client", new_callable=AsyncMock) as mock_aclose_http:
+             patch("app.agents.fastprint_erp.connector.aclose_shared_django_client", new_callable=AsyncMock) as mock_aclose_http:
             with TestClient(app) as test_client:
                 self.assertEqual(test_client.get("/health").status_code, 200)
                 self.assertIn("fastprint_erp", app.state.agent_registry.list_agents())
@@ -261,12 +261,19 @@ class TestLifespanCleanupAndSharedHttpPool(unittest.IsolatedAsyncioTestCase):
             mock_aclose_http.assert_awaited_once()
             self.assertEqual(len(main_module._BACKGROUND_TASKS), 0)
 
-        # Shutdown resilience: failure in close_pool still closes shared Django httpx client
+        # Shutdown resilience: failure in close_pool still closes shared Django httpx client via connector.aclose()
         with patch("app.main.vector_service.close_pool", new_callable=AsyncMock, side_effect=RuntimeError("pg boom")), \
-             patch("app.main.aclose_shared_django_client", new_callable=AsyncMock) as mock_aclose_http:
+             patch("app.agents.fastprint_erp.connector.aclose_shared_django_client", new_callable=AsyncMock) as mock_aclose_http:
             with TestClient(app) as test_client:
                 self.assertEqual(test_client.get("/health").status_code, 200)
             mock_aclose_http.assert_awaited_once()
+
+        # Shutdown resilience: failure in one connector.aclose() still closes remaining resources
+        with patch("app.main.vector_service.close_pool", new_callable=AsyncMock) as mock_close_pool, \
+             patch("app.agents.fastprint_erp.connector.aclose_shared_django_client", new_callable=AsyncMock, side_effect=RuntimeError("http boom")):
+            with TestClient(app) as test_client:
+                self.assertEqual(test_client.get("/health").status_code, 200)
+            mock_close_pool.assert_awaited_once()
 
 
 class TestTimezoneWibConsistency(unittest.TestCase):
@@ -421,6 +428,7 @@ class TestDedicatedInternalServiceKeyAndObservability(unittest.TestCase):
             self.assertTrue(body["checks"]["llm_configured"])
             self.assertTrue(body["checks"]["erp_configured"])
             self.assertTrue(body["checks"]["vector_db_configured"])
+            self.assertIn("fastprint_erp", body["checks"]["agents_registered"])
             raw_text = resp_ready.text
             self.assertNotIn("supersecret", raw_text)
             self.assertNotIn("sk-secret-key", raw_text)

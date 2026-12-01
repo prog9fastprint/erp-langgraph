@@ -18,7 +18,7 @@ class FastPrintReadAccessTests(unittest.TestCase):
             REQUIRE_USER_TOKEN=False, RATE_LIMIT_ENABLED=False, DYNAMIC_TOOL_RETRIEVAL_ENABLED=False,
         ))
         self.erp = self.enterContext(patch(
-            "app.services.django_client.DjangoCoreClient.execute_tool", new_callable=AsyncMock,
+            "app.agents.fastprint_erp.django_client.DjangoCoreClient.execute_tool", new_callable=AsyncMock,
         ))
         self.vector = self.enterContext(patch(
             "app.services.vector_service.VectorService.search_knowledge", new_callable=AsyncMock,

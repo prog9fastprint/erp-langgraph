@@ -92,9 +92,14 @@ class TestChatEndpoint(unittest.TestCase):
         })
 
     def test_health_check_endpoint(self):
-        response = self.client.get("/health")
+        with patch.dict("os.environ", {"APP_GIT_SHA": "private-value"}):
+            response = self.client.get("/health")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"status": "healthy"})
+        self.assertEqual(response.json(), {"status": "healthy", "revision": "unknown"})
+
+        with patch.dict("os.environ", {"APP_GIT_SHA": "a" * 40}):
+            deployed = self.client.get("/health")
+        self.assertEqual(deployed.json()["revision"], "a" * 40)
 
     @patch("app.main.arun_agent", new_callable=AsyncMock)
     def test_chat_success(self, mock_agent):

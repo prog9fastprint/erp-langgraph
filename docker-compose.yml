@@ -1,8 +1,11 @@
 services:
   erp-ai-orchestrator:
+    image: erp-ai-orchestrator:current
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        APP_GIT_SHA: ${APP_GIT_SHA:-unknown}
     container_name: erp-ai-orchestrator
     restart: unless-stopped
     network_mode: "host"
@@ -12,7 +15,7 @@ services:
       - APP_HOST=0.0.0.0
       - APP_PORT=8002
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://127.0.0.1:8002/health"]
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8002/health/ready"]
       interval: 30s
       timeout: 5s
       retries: 3

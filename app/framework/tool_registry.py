@@ -1,6 +1,8 @@
 """Filter and rank the tools exposed by an agent."""
 
 import logging
+import math
+from collections import Counter
 import re
 
 from app.framework.rag import KNOWLEDGE_TOOL
@@ -21,8 +23,42 @@ def to_tool_schema(tool: ToolDefinition) -> dict:
     }
 
 
+_STOP_WORDS = frozenset(
+    "di ke dari dan yang untuk berapa apa ada ini itu the of in and for to".split()
+)
+
+
 def _tokens(text: str) -> set[str]:
-    return set(re.findall(r"[^\W_]+", text.casefold()))
+    return set(re.findall(r"[^\W_]+", text.casefold())) - _STOP_WORDS
+
+
+def _lexical_rank(query: str, tools: dict[str, ToolDefinition]) -> list[str]:
+    words = _tokens(query)
+    query_text = " ".join(re.findall(r"[^\W_]+", query.casefold()))
+    fields = {
+        name: (
+            _tokens(name),
+            _tokens(" ".join(tool.keywords)),
+            _tokens(" ".join((tool.description, *tool.sample_queries))),
+        )
+        for name, tool in tools.items()
+    }
+    frequency = Counter(token for groups in fields.values() for token in set.union(*groups))
+    idf = {word: math.log((len(tools) + 1) / (frequency[word] + 1)) + 1.0 for word in words}
+    scores = {}
+    for name, groups in fields.items():
+        score = sum(
+            boost * sum(idf[word] for word in sorted(words & group))
+            for boost, group in zip((3.0, 2.5, 1.0), groups, strict=True)
+        )
+        for keyword in tools[name].keywords:
+            phrase = " ".join(re.findall(r"[^\W_]+", keyword.casefold()))
+            if phrase and f" {phrase} " in f" {query_text} ":
+                matches = sorted(words & _tokens(keyword))
+                if matches:
+                    score += 2.0 * sum(idf[word] for word in matches) / len(matches)
+        scores[name] = score
+    return sorted(tools, key=lambda name: -scores[name])
 
 
 class ScopedToolRetriever:
@@ -66,10 +102,6 @@ class ScopedToolRetriever:
                 ranked = [name for name in await self._spec.rank_tools(query, tuple(eligible)) if name in eligible]
             except Exception:
                 logger.warning("Hybrid tool ranking unavailable for agent %s", self._spec.agent_id)
-        words = _tokens(query)
-        lexical = sorted(
-            eligible.values(),
-            key=lambda tool: -len(words & _tokens(" ".join((tool.name, tool.description, *tool.sample_queries)))),
-        )
-        candidates = list(dict.fromkeys([*ranked, *(tool.name for tool in lexical)]))
+        lexical = _lexical_rank(query, eligible)
+        candidates = list(dict.fromkeys([*ranked, *lexical]))
         return list(dict.fromkeys([*pinned, *always, *candidates[:self._spec.tool_retrieval_top_k]]))

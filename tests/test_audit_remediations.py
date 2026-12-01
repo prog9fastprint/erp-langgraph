@@ -14,9 +14,9 @@ from app.agents.fastprint_erp.django_client import (
     DjangoCoreClient,
     aclose_shared_django_client,
 )
-from app.agents.fastprint_erp.schemas import TOOL_DOMAIN_MAP
+from app.agents.fastprint_erp.catalog import TOOL_DOMAIN_MAP
+from app.agents.fastprint_erp.text_utils import resolve_tool_record_count
 from app.core.config import settings
-from app.core.context import resolve_tool_record_count
 import app.main as main_module
 from app.services.llm import (
     CircuitBreakerChatOpenAI,
@@ -76,6 +76,17 @@ class TestCriticalBugFixes(unittest.TestCase):
         self.assertTrue((root / "pyproject.toml").exists())
         ci_txt = (root / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
         self.assertIn("ruff check", ci_txt)
+
+    def test_ci_runs_on_pull_request_and_docker_checks_readiness(self):
+        """CI lint-and-test triggers on pull_request without deploying, and Docker checks /health/ready."""
+        root = Path(__file__).resolve().parent.parent
+        ci_txt = (root / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
+        self.assertIn("pull_request:", ci_txt)
+        self.assertIn("github.event_name == 'push'", ci_txt)
+        dockerfile_txt = (root / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("http://localhost:8002/health/ready", dockerfile_txt)
+        compose_txt = (root / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("http://127.0.0.1:8002/health/ready", compose_txt)
 
     def test_17_unified_record_counter_handles_errors(self):
         """#17: Error envelopes count 0 in resolve_tool_record_count."""

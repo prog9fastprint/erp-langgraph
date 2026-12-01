@@ -12,14 +12,15 @@ from app.agents.fastprint_erp.branches import (
     resolve_all_branch_company_ids,
     resolve_sticky_branch_from_history,
 )
+from app.agents.fastprint_erp.catalog import CORE_TOOL_DEFINITIONS
 from app.agents.fastprint_erp.connector import DOCUMENT_NUMBER, HQ_COMPANIES, FastPrintConnectorV2, company_ids
 from app.agents.fastprint_erp.entity_links import build_entity_links
 from app.agents.fastprint_erp.formatters import INCOMPLETE_TOTAL_NOTE, format_report, format_stock_by_company
 from app.agents.fastprint_erp.helpers import build_table_query_meta
+from app.agents.fastprint_erp.text_utils import is_analytical_thinking_query, resolve_tool_record_count
 from app.core.config import settings
-from app.core.context import get_current_erp_date, is_analytical_thinking_query, resolve_tool_record_count
-from app.framework.spec import PostToolResult, PreRunResult, ToolDefinition
-from app.services.tool_registry_service import CORE_TOOL_DEFINITIONS
+from app.core.context import get_current_erp_date
+from app.framework.spec import PostToolResult, PreflightResult, PreRunResult, ToolDefinition
 
 _CLARIFICATION = {"verification_status": "CLARIFICATION", "needs_clarification": True, "query_mode": "clarification"}
 _PDF_INTENT = re.compile(r"\b(?:rekonsiliasi|rekening koran|cocokkan|mutasi|selisih|audit|gl)\b", re.IGNORECASE)
@@ -89,6 +90,17 @@ def resolve_requested_scope(query, user_context, session_context):
                 payload_id = allowed[0]
             requested = [sticky or payload_id]
     return company_ids(requested), bool(named or all_branches or payload_ids)
+
+
+async def fastprint_erp_preflight_hook(query: str, user_context: dict) -> PreflightResult:
+    grants = user_context.get("authorized_company_ids")
+    if grants:
+        requested, _ = resolve_requested_scope(query, user_context, {})
+        if set(requested).intersection(grants):
+            return PreflightResult()
+    return PreflightResult(
+        allowed=False, status_code=403, detail="Anda tidak memiliki akses ke cabang yang diminta.",
+    )
 
 
 async def fastprint_branch_scope_pre_hook(query, user_context, session_context):

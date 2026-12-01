@@ -15,7 +15,7 @@ Shared guidance for Codex and Antigravity. Keep this file focused on rules that 
 - Every ERP tool request must preserve valid `company_id` scoping. Never invent financial or inventory values; ground them in tool results or explicit calculations.
 - Write operations require explicit human confirmation before dispatch.
 - Preserve existing docstrings, module headers, and `TASK-*` tags.
-- See `docs/ARCHITECTURE_MAP.md` for architecture and `app/schemas/tools.py` for tool contracts. Treat source code as authoritative when documentation conflicts.
+- See `docs/ARCHITECTURE_MAP.md` for architecture and `app/agents/fastprint_erp/schemas.py` for tool contracts. Treat source code as authoritative when documentation conflicts.
 
 ## Verify changes
 

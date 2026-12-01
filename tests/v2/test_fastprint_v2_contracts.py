@@ -36,7 +36,7 @@ class FastPrintV2Contracts(unittest.TestCase):
         self.model = Mock(ainvoke=AsyncMock())
         self.bound = self.enterContext(patch("app.framework.graph.engine.get_bound_chat_model", return_value=self.model))
         self.erp = self.enterContext(patch(
-            "app.services.django_client.DjangoCoreClient.execute_tool", new_callable=AsyncMock,
+            "app.agents.fastprint_erp.django_client.DjangoCoreClient.execute_tool", new_callable=AsyncMock,
         ))
         self.client = self.enterContext(TestClient(app))
         self.headers = {"X-Internal-Service-Key": "contract-key", "Authorization": "Bearer jwt-user"}

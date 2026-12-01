@@ -12,6 +12,8 @@ ENV/
 # Environment variables & secrets
 .env
 .env.local
+.previous_sha
+.deployed_sha
 
 # IDE & Editor files
 .vscode/

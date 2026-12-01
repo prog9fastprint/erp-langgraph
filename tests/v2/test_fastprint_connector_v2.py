@@ -5,7 +5,7 @@ from app.agents.fastprint_erp.branches import COMPANY_NAME_MAP, format_scope_lab
 from app.agents.fastprint_erp.connector import FastPrintConnectorV2
 from app.agents.fastprint_erp.hooks import fastprint_branch_scope_pre_hook, fastprint_post_tool_hook
 from app.agents.fastprint_erp.tools import FASTPRINT_TOOLS
-from app.services.django_client import DjangoCoreClientError, DjangoPermissionError
+from app.agents.fastprint_erp.django_client import DjangoCoreClientError, DjangoPermissionError
 
 
 class FastPrintConnectorTests(unittest.IsolatedAsyncioTestCase):

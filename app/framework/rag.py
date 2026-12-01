@@ -5,7 +5,7 @@ from collections.abc import Collection, Mapping
 from pydantic import BaseModel, Field
 
 from app.framework.connectors.registry import AgentConnectorRegistry
-from app.framework.spec import ToolDefinition
+from app.framework.spec import KNOWLEDGE_TOOL_NAME, ToolDefinition
 from app.services.vector_service import VectorService, vector_service
 
 
@@ -16,7 +16,7 @@ class KnowledgeSearchSchema(BaseModel):
 
 
 KNOWLEDGE_TOOL = ToolDefinition(
-    name="search_knowledge_base",
+    name=KNOWLEDGE_TOOL_NAME,
     description="Search company knowledge for procedures, documentation, and product specifications.",
     schema=KnowledgeSearchSchema,
     sample_queries=("SOP, prosedur, kebijakan dan spesifikasi produk",),

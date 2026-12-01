@@ -82,7 +82,7 @@ Plugin `fastprint_erp` mencakup **37 tool operasional read-only** lintas 4 domai
 FastAPI berjalan secara default pada port `8002`.
 
 ### Health & Monitoring
-- `GET /health` — Liveness probe (`{"status": "healthy"}`).
+- `GET /health` — Liveness probe yang menampilkan `status` dan `revision` (SHA commit deployment atau `"unknown"`).
 - `GET /health/ready` — Readiness probe yang memverifikasi provider `V2_AGENT_PROVIDER`, URL ERP Django, status RAG, dan konfigurasi Vector DB tanpa mengekspos kredensial.
 
 ### Chat & Streaming
