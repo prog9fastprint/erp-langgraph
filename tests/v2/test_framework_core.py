@@ -164,8 +164,9 @@ class FrameworkCoreTests(unittest.IsolatedAsyncioTestCase):
         from app.framework.context_types import UIMetadata
 
         expected = {
-            "llm_calls", "llm_elapsed_ms", "input_tokens", "output_tokens",
-            "total_tokens", "payload_bytes", "error_categories", "last_error_category",
+            "llm_calls", "llm_elapsed_ms", "ttft_ms", "input_tokens", "output_tokens",
+            "total_tokens", "payload_bytes", "llm_payload_bytes", "compacted_tools_count",
+            "error_categories", "last_error_category",
         }
         self.assertTrue(expected.issubset(UIMetadata.__annotations__.keys()))
 

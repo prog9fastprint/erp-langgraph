@@ -121,6 +121,38 @@ class TokenAndPayloadTelemetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["llm_payload_bytes"], len(content.encode()))
         self.assertEqual(result["compacted_tools_count"], 1)
 
+    async def test_domain_list_payload_compacts_rows_and_preserves_scope_metadata(self):
+        products = [{"sku": f"FP-{idx:04d}", "name": f"Tinta Sublimation {idx} " + ("A" * 160), "qty": idx} for idx in range(200)]
+        payload = {
+            "company_id": 3,
+            "company_ids": [1, 3, 4],
+            "scope_label": "Sebagian Cabang (2/3 berhasil)",
+            "records_found": 200,
+            "company_errors": [{"company_id": 4, "error": "timeout"}],
+            "products": products,
+        }
+        self.connector.execute_tool.return_value = payload
+        from app.framework.spec import PostToolResult
+        hook = AsyncMock(return_value=PostToolResult())
+        self.model.ainvoke.side_effect = [
+            AIMessage(content="", tool_calls=[_call("lookup")]), AIMessage(content="Ringkasan stok."),
+        ]
+        result = await arun_agent(replace(self._spec(), post_tool_hooks=(hook,)), "Cek semua produk")
+        prompt = self.model.ainvoke.await_args.args[0]
+        content = next(message.content for message in prompt if isinstance(message, ToolMessage))
+        compacted = json.loads(content)
+        self.assertLessEqual(len(content.encode()), 32768)
+        self.assertTrue(compacted["_compaction"]["truncated"])
+        self.assertIn("products", compacted)
+        self.assertGreater(len(compacted["products"]), 0)
+        self.assertLess(len(compacted["products"]), len(products))
+        self.assertEqual(compacted["company_id"], 3)
+        self.assertEqual(compacted["company_ids"], [1, 3, 4])
+        self.assertEqual(compacted["company_errors"], [{"company_id": 4, "error": "timeout"}])
+        self.assertEqual(compacted["records_found"], 200)
+        self.assertEqual(len(hook.await_args.args[3]["products"]), 200)
+        self.assertEqual(result["compacted_tools_count"], 1)
+
     async def test_small_tool_payload_does_not_emit_large_payload_warning(self):
         self.model.ainvoke.side_effect = [
             AIMessage(content="", tool_calls=[_call("lookup", q="small")]),
@@ -147,7 +179,9 @@ class GatewayTokenHeaderTests(unittest.TestCase):
                  "output_tokens": 88,
                  "total_tokens": 498,
                  "llm_elapsed_ms": 123.45,
-                 "payload_bytes": 2048,
+                 "payload_bytes": 40960,
+                 "llm_payload_bytes": 20480,
+                 "compacted_tools_count": 1,
              }), \
              self.assertLogs("api_main", level="INFO") as cm:
             client = TestClient(app)
@@ -169,7 +203,49 @@ class GatewayTokenHeaderTests(unittest.TestCase):
         self.assertEqual(entries[0]["input_tokens"], 410)
         self.assertEqual(entries[0]["output_tokens"], 88)
         self.assertEqual(entries[0]["total_tokens"], 498)
-        self.assertEqual(entries[0]["payload_bytes"], 2048)
+        self.assertEqual(entries[0]["payload_bytes"], 40960)
+        self.assertEqual(entries[0]["llm_payload_bytes"], 20480)
+        self.assertEqual(entries[0]["compacted_tools_count"], 1)
+
+    def test_stream_logs_compacted_payload_telemetry_with_request_id(self):
+        registry = AgentRegistry()
+        registry.register(AgentSpec("tel_agent", "Test", allow_unscoped_access=True))
+
+        async def fake_stream(**kwargs):
+            yield "complete", {
+                "final_answer": "OK",
+                "company_id": 3,
+                "llm_calls": 1,
+                "input_tokens": 90,
+                "output_tokens": 12,
+                "total_tokens": 102,
+                "llm_elapsed_ms": 50.0,
+                "payload_bytes": 50000,
+                "llm_payload_bytes": 18000,
+                "compacted_tools_count": 1,
+            }
+
+        with patch.object(app.state, "agent_registry", registry, create=True), \
+             patch.multiple(settings, INTERNAL_SERVICE_KEY="tel-key", REQUIRE_SERVICE_KEY=True,
+                            REQUIRE_USER_TOKEN=True, RATE_LIMIT_ENABLED=False), \
+             patch("app.main.astream_agent_events", side_effect=fake_stream), \
+             self.assertLogs("api_main", level="INFO") as cm:
+            resp = TestClient(app).post(
+                "/api/v1/chat/stream",
+                headers={
+                    "X-Request-ID": "req-sse-1",
+                    "X-Internal-Service-Key": "tel-key",
+                    "Authorization": "Bearer jwt-tok",
+                },
+                json={"agent_id": "tel_agent", "query": "Halo", "company_id": 3},
+            )
+        self.assertEqual(resp.status_code, 200)
+        entries = [json.loads(r.getMessage()) for r in cm.records if "chat_request" in r.getMessage()]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["request_id"], "req-sse-1")
+        self.assertEqual(entries[0]["payload_bytes"], 50000)
+        self.assertEqual(entries[0]["llm_payload_bytes"], 18000)
+        self.assertEqual(entries[0]["compacted_tools_count"], 1)
 
 
 class ExtendedBenchmarkTests(unittest.TestCase):

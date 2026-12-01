@@ -71,3 +71,29 @@ class MetricsEndpointTests(unittest.TestCase):
             self.assertIn(sample, body)
         for value in ("fixture-secret-key", "private-correlation", "private-user-name", "company_id", "user_id"):
             self.assertNotIn(value, body)
+
+    def test_negative_counter_deltas_never_decrement_prometheus_counters(self):
+        from app.core.metrics import MetricsRegistry
+
+        registry = MetricsRegistry()
+        registry.record_request(
+            "demo", "chat", "success", 200, 100.0,
+            llm_calls=2, input_tokens=10, output_tokens=5, ttft_ms=None,
+        )
+        registry.record_request(
+            "demo", "chat", "success", 200, 100.0,
+            llm_calls=-3, input_tokens=-20, output_tokens=-8, ttft_ms=None,
+        )
+        registry.record_tool(
+            "demo", "lookup", "success", "none", 50.0,
+            payload_bytes=500, compacted_bytes=100, compacted=True,
+        )
+        registry.record_tool(
+            "demo", "lookup", "success", "none", 50.0,
+            payload_bytes=100, compacted_bytes=500, compacted=True,
+        )
+        body = registry.render()
+        self.assertIn('erp_orchestrator_llm_calls_total{agent_id="demo"} 2', body)
+        self.assertIn('erp_orchestrator_llm_tokens_total{agent_id="demo",direction="input"} 10', body)
+        self.assertIn('erp_orchestrator_llm_tokens_total{agent_id="demo",direction="output"} 5', body)
+        self.assertIn('erp_orchestrator_tool_payload_bytes_saved_total{agent_id="demo",tool_name="lookup"} 400', body)

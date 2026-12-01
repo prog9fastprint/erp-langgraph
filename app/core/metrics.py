@@ -70,10 +70,10 @@ class MetricsRegistry:
         with self._lock:
             self._counters["requests_total"][(*agent, transport, status, str(status_code))] += 1
             self._observe("request_duration_seconds", (*agent, transport), elapsed_ms / 1000)
-            if llm_calls is not None:
+            if llm_calls is not None and llm_calls >= 0:
                 self._counters["llm_calls_total"][agent] += llm_calls
             for direction, count in (("input", input_tokens), ("output", output_tokens)):
-                if count is not None:
+                if count is not None and count >= 0:
                     self._counters["llm_tokens_total"][(*agent, direction)] += count
             if ttft_ms is not None:
                 self._observe("llm_ttft_seconds", agent, ttft_ms / 1000)
@@ -88,7 +88,7 @@ class MetricsRegistry:
             self._observe("tool_duration_seconds", tool, elapsed_ms / 1000)
             if compacted:
                 self._counters["tool_payload_compactions_total"][tool] += 1
-                self._counters["tool_payload_bytes_saved_total"][tool] += payload_bytes - compacted_bytes
+                self._counters["tool_payload_bytes_saved_total"][tool] += max(0, payload_bytes - compacted_bytes)
 
     def render(self) -> str:
         lines = []

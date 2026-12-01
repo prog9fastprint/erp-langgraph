@@ -171,10 +171,14 @@ def classify_tool_error(
     return "connector_exception"
 
 
-_ROW_FIELDS = {"rows", "results", "records", "items", "accounts", "entries", "data"}
+_PROTECTED_LIST_FIELDS = frozenset({
+    "company_ids", "authorized_company_ids", "company_errors",
+    "unauthorized_companies", "error_categories", "fields",
+})
 _PRIORITY_FIELDS = (
+    "company_id", "company_ids", "scope_label", "records_found", "total_count",
     "status", "status_code", "error_category", "error", "totals",
-    "company_errors", "unauthorized_companies", "scope_label",
+    "company_errors", "unauthorized_companies",
 )
 
 
@@ -192,8 +196,8 @@ def _limit_payload(value, row_limit, text_limit, truncated, path="", field=""):
             for key, item in value.items()
         }
     if isinstance(value, list):
-        if field in _ROW_FIELDS and len(value) > row_limit:
-            truncated[path] = truncated.get(path, 0) + len(value) - row_limit
+        if field not in _PROTECTED_LIST_FIELDS and len(value) > row_limit:
+            truncated[path or "list"] = truncated.get(path or "list", 0) + len(value) - row_limit
             value = value[:row_limit]
         return [_limit_payload(item, row_limit, text_limit, truncated, f"{path}[]") for item in value]
     if text_limit and isinstance(value, str) and len(value) > text_limit:

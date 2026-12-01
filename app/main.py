@@ -468,6 +468,8 @@ def _emit_request_log(
     llm_elapsed_ms: Optional[float] = None,
     ttft_ms: Optional[float] = None,
     payload_bytes: Optional[int] = None,
+    llm_payload_bytes: Optional[int] = None,
+    compacted_tools_count: Optional[int] = None,
     exception_type: Optional[str] = None,
 ) -> None:
     """Emit a redacted JSON request log without tokens, service keys, or raw query/PDF content."""
@@ -500,6 +502,10 @@ def _emit_request_log(
         entry["ttft_ms"] = round(float(ttft_ms), 2)
     if payload_bytes is not None:
         entry["payload_bytes"] = int(payload_bytes)
+    if llm_payload_bytes is not None:
+        entry["llm_payload_bytes"] = int(llm_payload_bytes)
+    if compacted_tools_count is not None:
+        entry["compacted_tools_count"] = int(compacted_tools_count)
     if exception_type is not None:
         entry["exception_type"] = exception_type
     log_fn = logger.warning if status_label == "error" else logger.info
@@ -574,6 +580,8 @@ async def chat_endpoint(
             llm_elapsed_ms=final_state.get("llm_elapsed_ms", 0.0),
             ttft_ms=final_state.get("ttft_ms"),
             payload_bytes=final_state.get("payload_bytes", 0),
+            llm_payload_bytes=final_state.get("llm_payload_bytes", final_state.get("payload_bytes", 0)),
+            compacted_tools_count=final_state.get("compacted_tools_count", 0),
         )
         return chat_response
     except HTTPException as exc:
@@ -719,6 +727,10 @@ async def chat_stream_endpoint(
                                 llm_elapsed_ms=payload_data.get("llm_elapsed_ms", 0.0),
                                 ttft_ms=payload_data.get("ttft_ms"),
                                 payload_bytes=payload_data.get("payload_bytes", 0),
+                                llm_payload_bytes=payload_data.get(
+                                    "llm_payload_bytes", payload_data.get("payload_bytes", 0),
+                                ),
+                                compacted_tools_count=payload_data.get("compacted_tools_count", 0),
                             )
                             data = chat_response.model_dump_json()
                         elif event_type == "error":
