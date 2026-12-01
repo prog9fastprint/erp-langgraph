@@ -5,6 +5,10 @@ on:
     branches:
       - master
       - main
+  pull_request:
+    branches:
+      - master
+      - main
   workflow_dispatch:
 
 jobs:
@@ -46,7 +50,7 @@ jobs:
     needs: lint-and-test
     runs-on: ubuntu-latest
     environment: CI_CD
-    if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
     concurrency:
       group: erp-vps-deploy
       cancel-in-progress: false
