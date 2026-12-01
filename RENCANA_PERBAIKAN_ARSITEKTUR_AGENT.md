@@ -44,7 +44,7 @@ Rencana ini **TIDAK BOLEH dikerjakan sekaligus bersamaan dalam satu batch besar*
    - **Gate 3 (setelah Step 16 — seluruh Scope Aktif P0–P2 selesai):** review metrik token/payload/ranking & kesiapan merge ke `master`.
    - **Step 17–20 (`Deferred`):** tidak dikerjakan sampai user membuka kembali scope HR (Phase 7) atau Scale-out/Ekstraksi (Phase 8).
 7. **Jaga Invarian Inti Repository pada Setiap Step.**
-   - `app/framework/` memiliki **0 import** dari `app.agents`, `app.core.branches`, `app.services.django_client`, `app.schemas.tools`, atau `app.graph` (dijaga AST test).
+   - AST guard melarang impor `app.agents` dari `app/services/`, `app/schemas/`, `app/core/`, `app/framework/`, dan `app/main.py`.
    - Valid `company_id` / `authorized_company_ids` scoping selalu ditegakkan secara deterministik di sisi server pada ERP dan RAG.
    - Tidak boleh mengarang nilai finansial/inventori; bedakan dengan tegas antara nilai `0` ERP yang sah, data hilang/rusak, dan hasil cabang parsial.
    - Operasi tulis (`is_write=True`) wajib memerlukan konfirmasi manusia eksplisit (`ApprovalHook`).
@@ -442,8 +442,8 @@ flowchart TD
 #### Step 11: Audit & Deprecation `ConnectorRegistry` Global + Compatibility Shims
 - **Target Files:**
   - `[MODIFY]` [app/connectors/registry.py](app/connectors/registry.py)
-  - `[MODIFY]` [app/schemas/tools.py](app/schemas/tools.py)
-  - `[MODIFY]` [app/services/django_client.py](app/services/django_client.py)
+  - `[MODIFY]` `app/schemas/tools.py`
+  - `[MODIFY]` `app/services/django_client.py`
   - `[MODIFY]` [tests/v2/test_fastprint_connector_v2.py](tests/v2/test_fastprint_connector_v2.py), [tests/v2/test_fastprint_v2_contracts.py](tests/v2/test_fastprint_v2_contracts.py)
   - `[MODIFY]` [RENCANA_PERBAIKAN_ARSITEKTUR_AGENT.md](RENCANA_PERBAIKAN_ARSITEKTUR_AGENT.md)
 - **Lingkup Perubahan:**
@@ -475,14 +475,14 @@ flowchart TD
 - **Lingkup Perubahan:**
   1. Tambah `app/framework/context_types.py` (`TypedDict` non-breaking untuk `UserContext`, `SessionContext`, `UIMetadata`).
   2. Buat `tests/v2/test_reference_agent_http.py`: contoh agent baca kedua terdaftar di `app.state.agent_registry` dengan fake connector, diuji melalui `POST /api/v1/chat` & `POST /api/v1/chat/stream` dengan 2 identitas berbeda + akses negatif (401/403/404, salah company, role tidak cukup, isolasi thread).
-  3. Perbarui `docs/ARCHITECTURE_MAP.md`: ganti semua path absolut lokal (`file:///D:/erp-fastprint/erp-langgraph/...`) dengan link relatif portabel, tambah **Trace 1 (Chat ERP Normal)** & **Trace 2 (Inspeksi PDF + Rekonsiliasi)**, dan dokumentasikan kontrak kunci dict + urutan `pre_run_hooks`.
+  3. Perbarui `docs/ARCHITECTURE_MAP.md`: ganti semua path absolut lokal dengan link relatif portabel, tambah **Trace 1 (Chat ERP Normal)** & **Trace 2 (Inspeksi PDF + Rekonsiliasi)**, dan dokumentasikan kontrak kunci dict + urutan `pre_run_hooks`.
   4. Buat `docs/ONBOARDING_AND_AGENT_CONTRACT.md`: panduan cepat checkout → test → demo agent → HTTP chat/stream → regression suite → staging deploy & rollback, plus template **Kontrak Minimum per Agent** & checklist PR review.
 - **Definition of Done:** 0 path absolut lokal di `docs/ARCHITECTURE_MAP.md`; reference agent HTTP 2 identitas lulus; panduan onboarding & kontrak minimum lengkap.
 - **Verifikasi Step 12:**
   ```bash
   .venv/bin/python -m unittest tests.v2.test_reference_agent_http tests.v2.test_framework_core
   ruff check app/framework/context_types.py tests/v2/test_reference_agent_http.py
-  grep -n "file:///D:" docs/ARCHITECTURE_MAP.md || echo "OK: no developer absolute paths"
+  grep -n "file://" docs/ARCHITECTURE_MAP.md || echo "OK: no developer absolute paths"
   ```
 - **Commit & Tracking Step 12:**
   - Update status Step 12 → `Done` di Bagian 3 & Bagian 7.
@@ -634,6 +634,8 @@ flowchart TD
 
 ## 6. Checklist Checkpoint Gates (Staging & Operasional)
 
+Perintah dan bukti yang perlu dikumpulkan tersedia di [runbook staging](docs/ONBOARDING_AND_AGENT_CONTRACT.md#runbook-eksekusi-checkpoint-gate-13-di-staging).
+
 ### Gate 1 — Setelah Step 6 (Seluruh P0 Selesai)
 - [x] `unittest discover tests` lulus 100% & `ruff check app cli.py scripts tests` mengembalikan 0 error. Verifikasi lokal 2026-11-30: 281 tes lulus.
 - [ ] Uji 2 akun staging melalui Django BFF (Finance vs non-Finance, cabang terbatas vs multi-cabang) pada chat & SSE: akses sah berjalan normal, akses negatif ditolak tanpa membaca PGVector/ERP.
@@ -674,3 +676,11 @@ flowchart TD
 - **2026-11-30 — Step 15:** Dispatch engine mengklasifikasikan 8 kategori error tool dan mencatat structured JSON log teredaksi di engine serta gateway chat/SSE berkorelasi `request_id` tanpa membocorkan token/key/PDF (15 tes terfokus dan suite penuh 306 tes lulus, Ruff 0 error).
 - **2026-11-30 — Step 16:** Engine mengakumulasi token provider (`usage_metadata`), `llm_elapsed_ms`, dan `payload_bytes` ToolMessage (+ warning log >32 KB); gateway mengekspor header `X-Orchestrator-Input-Tokens`/`X-Orchestrator-Output-Tokens`; `benchmark_v2_audit.py` diperluas dengan token, `llm_calls`, p50/p95, dan breakdown skenario; `eval_tool_ranking.py` mengukur Recall@10, MRR, dan latensi lexical vs hybrid pada 37 tool (9 tes terfokus, `--dry-run`, `--mode lexical`, suite penuh 313 tes lulus, Ruff 0 error).
 - **2026-12-01 — Post-Step-16 Hygiene & Re-Audit:** Menyinkronkan field telemetri `UIMetadata` di `context_types.py`, memindahkan cleanup shared Django client dari `app/main.py` ke `FastPrintConnectorV2.aclose()` (+ AST guard gateway 0 direct import `fastprint_erp`), mengekstrak helper observability ke `app/framework/graph/telemetry.py` (`a1bd938`, 316 tes lulus, Ruff 0 error), lalu memperbarui re-audit scorecard 12 dimensi di `docs/ASSESSMENT_ARSITEKTUR_AGENT.md` (rata-rata 5,50 → 7,00/10; 11/12 naik, Scalability tetap 5/10) dan sinkronisasi `docs/ARCHITECTURE_MAP.md`.
+
+- **2026-12-01 · Fase lanjutan 1 (`d03cc9c`)**. Katalog tunggal, penghapusan tiga shim, dan AST guard lima bagian shared core. 95 tes terfokus lulus.
+- **Fase lanjutan 2 (`d7d6c78`)**. JSON model maksimal 32 KB dan formatter memakai hasil utuh. Ranking 37 tool menghasilkan Recall@10 1,000 dan MRR 0,9685. 19 tes terfokus lulus.
+- **Fase lanjutan 3 (`0b658cc`)**. ACL gateway menegakkan role dan grant perusahaan untuk chat dan SSE. 37 tes terfokus lulus.
+- **Fase lanjutan 4 (`811f47d`)**. Runner per request mengukur TTFT provider. Token SSE dikirim live saat schema tool kosong. 44 tes terfokus lulus.
+- **Fase lanjutan 5 (`d6099e9`)**. `/metrics` berformat Prometheus dan smoke staging memeriksa autentikasi serta SSE. 23 tes terfokus lulus.
+- **Perbaikan review (`0a6184c`)**. Validasi opt-out ACL, cakupan daftar company, penyaringan marker, dan paritas jawaban deterministik.
+- **Fase lanjutan 6**. Runbook Gate 1–3 dan re-audit 12 dimensi diperbarui. Suite lokal 327 tes, Ruff, benchmark dry-run, dan ranking leksikal lulus. Gate staging masih terbuka.
