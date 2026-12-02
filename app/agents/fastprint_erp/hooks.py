@@ -12,9 +12,14 @@ from app.agents.fastprint_erp.branches import (
     resolve_all_branch_company_ids,
     resolve_sticky_branch_from_history,
 )
-from app.agents.fastprint_erp.catalog import CORE_TOOL_DEFINITIONS
 from app.agents.fastprint_erp.connector import DOCUMENT_NUMBER, HQ_COMPANIES, FastPrintConnectorV2, company_ids
 from app.agents.fastprint_erp.entity_links import build_entity_links
+from app.agents.fastprint_erp.followups import (
+    build_fastprint_followups,
+    build_hook_followup_context,
+    make_followup_chip,
+    sanitize_fastprint_followups,
+)
 from app.agents.fastprint_erp.formatters import INCOMPLETE_TOTAL_NOTE, format_report, format_stock_by_company
 from app.agents.fastprint_erp.helpers import build_table_query_meta
 from app.agents.fastprint_erp.text_utils import is_analytical_thinking_query, resolve_tool_record_count
@@ -24,33 +29,8 @@ from app.framework.spec import PostToolResult, PreflightResult, PreRunResult, To
 
 _CLARIFICATION = {"verification_status": "CLARIFICATION", "needs_clarification": True, "query_mode": "clarification"}
 _PDF_INTENT = re.compile(r"\b(?:rekonsiliasi|rekening koran|cocokkan|mutasi|selisih|audit|gl)\b", re.IGNORECASE)
-_INVALID_CHIP = re.compile(r"\b\w+_ID\b|\b\w+\s*=\s*[A-Za-z_]+\b", re.IGNORECASE)
-_RAW_TOOL = re.compile(r"\b(?:get|fetch|search|reconcile)_[a-z_]+\b", re.IGNORECASE)
 _BRANCH_SWITCH = re.compile(r"^(?:coba\s+)?(?:cek\s+)?(?:untuk|di|ke)\s+cabang\s+[a-z -]+[?.!]*$", re.I)
 _REUSE_FILTERS = {"date_from", "date_to", "as_of_date", "status", "due_status", "search", "entry_number"}
-_SAMPLES = {
-    definition["tool_name"]: definition["sample_queries"][0]
-    for definition in CORE_TOOL_DEFINITIONS if definition.get("sample_queries")
-}
-
-
-def sanitize_fastprint_followups(items):
-    """Replace tool identifiers with natural-language examples and drop placeholder filters."""
-    clean = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        label, query = (str(item.get(key) or "").strip() for key in ("label", "query"))
-        if not label or not query or _INVALID_CHIP.search(f"{label} {query}"):
-            continue
-        hits = _RAW_TOOL.findall(query)
-        if hits:
-            query = _SAMPLES.get(hits[0].lower(), "") if len(hits) == 1 else ""
-        if _RAW_TOOL.search(label):
-            label = query[:60]
-        if query and all(existing["query"].casefold() != query.casefold() for existing in clean):
-            clean.append({"label": label[:100], "query": query[:500], "icon": item.get("icon") or "fa-arrow-right"})
-    return clean[:4]
 
 
 def _history(messages):
@@ -155,15 +135,34 @@ def _pdf(item):
     return any(str(item.get(key) or "").casefold().endswith(".pdf") for key in ("filename", "ext"))
 
 
-def _pdf_choices(payload, scope, grants):
-    chips = sanitize_fastprint_followups(payload.get("suggested_clarifications") or [])
+def _pdf_choices(payload, scope, grants, user_context=None):
+    ctx = build_hook_followup_context(
+        "",
+        user_context if user_context is not None else ({"authorized_company_ids": grants} if grants is not None else {}),
+        {"company_id": scope} if type(scope) is int else {},
+    )
+    chips = sanitize_fastprint_followups(payload.get("suggested_clarifications") or [], ctx)
     if chips:
         return chips
     label = COMPANY_NAME_MAP.get(scope, f"cabang {scope}")
-    suggestions = [{"label": f"Rekonsiliasi {label}", "query": f"Rekonsiliasi rekening koran untuk cabang {label}"}]
+    suggestions = [
+        make_followup_chip(
+            f"Rekonsiliasi {label}",
+            f"Rekonsiliasi rekening koran untuk cabang {label}",
+            target_tool="reconcile_bank_statement",
+            company_ids=(scope,) if type(scope) is int else (),
+        )
+    ]
     if len(grants or ()) > 1:
-        suggestions.append({"label": "Semua cabang", "query": "Rekonsiliasi rekening koran untuk semua cabang"})
-    return sanitize_fastprint_followups(suggestions)
+        suggestions.append(
+            make_followup_chip(
+                "Semua cabang",
+                "Rekonsiliasi rekening koran untuk semua cabang",
+                target_tool="reconcile_bank_statement",
+                multi_company=True,
+            )
+        )
+    return sanitize_fastprint_followups(suggestions, ctx)
 
 
 async def fastprint_attachment_pre_hook(query, user_context, session_context, *, connector: FastPrintConnectorV2):
@@ -238,8 +237,13 @@ async def fastprint_attachment_pre_hook(query, user_context, session_context, *,
     return PreRunResult(
         session_context=updates,
         short_circuit_answer=format_report("reconcile_bank_statement", {**result, "mode": "inspect"}),
-        ui_metadata={**_CLARIFICATION, "detected_domain": "accounting",
-                     "suggested_followups": _pdf_choices(result, company_id, user_context.get("authorized_company_ids"))},
+        ui_metadata={
+            **_CLARIFICATION,
+            "detected_domain": "accounting",
+            "suggested_followups": _pdf_choices(
+                result, company_id, user_context.get("authorized_company_ids"), user_context,
+            ),
+        },
     )
 
 
@@ -253,7 +257,20 @@ async def fastprint_post_tool_hook(
     if result.get("error") == "DUPLICATE_DOCUMENT_BRANCHES":
         number = result["entry_number"]
         branches = [COMPANY_NAME_MAP.get(cid, f"Cabang {cid}") for cid in result["matching_company_ids"]]
-        chips = [{"label": branch, "query": f"Cek jurnal {number} di cabang {branch}"} for branch in branches]
+        raw_chips = [
+            make_followup_chip(
+                branch,
+                f"Cek jurnal {number} di cabang {branch}",
+                target_tool="get_journal_entries",
+                company_ids=(cid,) if type(cid) is int else (),
+                entities=(number,),
+            )
+            for cid, branch in zip(result["matching_company_ids"], branches, strict=False)
+        ]
+        ctx = build_hook_followup_context(
+            query, user_context, session_context, tool_name=tool.name, args=args, result=result,
+        )
+        chips = sanitize_fastprint_followups(raw_chips, ctx)
         return PostToolResult(
             {**_CLARIFICATION, "suggested_followups": chips},
             f"Jurnal `{number}` ditemukan di {', '.join(branches)}. Pilih cabang untuk melihat detailnya.",
@@ -316,10 +333,17 @@ async def fastprint_post_tool_hook(
     if stock_report:
         answer, status = format_stock_by_company(result)
         metadata["verification_status"] = status
+        followups = build_fastprint_followups(
+            query, tool.name, args, result, user_context, session_context, entity_links=metadata["entity_links"],
+        )
+        if followups:
+            metadata["suggested_followups"] = followups
         return PostToolResult(metadata, answer)
     if tool.name == "reconcile_bank_statement" and result.get("mode") == "inspect":
         metadata.update(_CLARIFICATION)
-        metadata["suggested_followups"] = _pdf_choices(result, cid, user_context.get("authorized_company_ids"))
+        metadata["suggested_followups"] = _pdf_choices(
+            result, cid, user_context.get("authorized_company_ids"), user_context,
+        )
     analytical = is_analytical_thinking_query(query)
     sales_matrix = tool.name == "get_sales_summary" and bool(
         re.search(r"\bcabang\s*\|\s*(?:jan|feb|mar|apr|mei|jun|jul|agu|sep|okt|nov|des)", query, re.I)
@@ -339,4 +363,10 @@ async def fastprint_post_tool_hook(
         answer = prefix + (answer or "")
     if (analytical or sales_matrix) and not (unbalanced or pdf or (answer and answer.endswith(INCOMPLETE_TOTAL_NOTE))):
         answer = None
+    if "suggested_followups" not in metadata:
+        followups = build_fastprint_followups(
+            query, tool.name, args, result, user_context, session_context, entity_links=metadata["entity_links"],
+        )
+        if followups:
+            metadata["suggested_followups"] = followups
     return PostToolResult(metadata, answer)

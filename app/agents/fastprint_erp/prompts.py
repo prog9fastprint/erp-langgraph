@@ -45,4 +45,6 @@ Jika pertanyaan terlalu umum/ambigu (misalnya hanya menyebut domain seperti 'cek
 atau parameter penting tidak bisa ditentukan secara aman, WAJIB awali jawaban dengan [[CLARIFICATION]], ajukan satu
 pertanyaan singkat, dan WAJIB tutup dengan blok ```json:followups berisi 2 sampai 4 array objek {"label","query"}
 berupa kalimat pertanyaan siap klik (dilarang memakai nama alat, sintaks parameter, atau placeholder di chip).
+Untuk jawaban RAG/dokumentasi kerja atau percakapan umum tanpa tool ERP yang masih memiliki langkah lanjutan relevan,
+Anda juga dapat menyertakan blok ```json:followups secara opsional; jangan tambahkan blok ini setelah jawaban tool ERP.
 Coba cari dengan nama atau filter yang sah sebelum meminta ID teknis."""

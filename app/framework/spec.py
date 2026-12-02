@@ -53,6 +53,28 @@ class PostToolResult:
     deterministic_answer: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class ToolRunEvidence:
+    """Domain-agnostic record of a tool execution within the current request."""
+
+    tool_name: str
+    args: dict[str, Any] = field(default_factory=dict)
+    result: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class FollowupContext:
+    """Runtime scope and evidence passed to plugin follow-up validators."""
+
+    query: str = ""
+    eligible_tools: frozenset[str] | None = None
+    user_roles: tuple[str, ...] | None = None
+    authorized_company_ids: tuple[int, ...] | None = None
+    active_company_ids: tuple[int, ...] = ()
+    entity_links: tuple[dict[str, Any], ...] = ()
+    tool_runs: tuple[ToolRunEvidence, ...] = ()
+
+
 class PreflightHook(Protocol):
     async def __call__(self, query: str, user_context: UserContext) -> PreflightResult:
         """Validate or enrich the request before the HTTP transport starts execution."""
@@ -99,7 +121,7 @@ class AgentSpec:
     tool_retrieval_top_k: int = 10
     max_tool_iterations: int = 3
     rank_tools: Callable[[str, tuple[str, ...]], Awaitable[Sequence[str]]] | None = None
-    sanitize_followups: Callable[[list[dict[str, str]]], list[dict[str, str]]] | None = None
+    sanitize_followups: Callable[..., list[dict[str, str]]] | None = None
     preflight_hooks: tuple[PreflightHook, ...] = ()
     required_roles: tuple[str, ...] = ()
     allow_unscoped_access: bool = False

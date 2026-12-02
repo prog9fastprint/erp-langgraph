@@ -38,7 +38,7 @@ from app.framework.graph.telemetry import (
     serialize_tool_payload,
 )
 from app.framework.rag import KNOWLEDGE_TOOL, KnowledgeSearch
-from app.framework.spec import AgentSpec
+from app.framework.spec import AgentSpec, FollowupContext, ToolRunEvidence
 from app.framework.tool_registry import ScopedToolRetriever, to_tool_schema
 from app.services.llm import get_bound_chat_model
 
@@ -57,7 +57,35 @@ def _merge_metadata(current: dict, update: dict) -> dict:
     return merged
 
 
-def _finalize(message: AIMessage, metadata: dict, spec: AgentSpec) -> dict:
+def _accepts_followup_context(sanitizer) -> bool:
+    if getattr(sanitizer, "accepts_followup_context", False):
+        return True
+    try:
+        params = inspect.signature(sanitizer).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    positional = [
+        param for param in params
+        if param.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    ]
+    return len(positional) >= 2
+
+
+def _invoke_followup_sanitizer(sanitizer, items: list, context: FollowupContext | None, agent_id: str) -> list:
+    try:
+        result = sanitizer(items, context) if _accepts_followup_context(sanitizer) else sanitizer(items)
+        return list(result) if isinstance(result, list) else []
+    except Exception:
+        logger.warning("Follow-up sanitization failed for agent %s", agent_id, exc_info=True)
+        return []
+
+
+def _finalize(
+    message: AIMessage,
+    metadata: dict,
+    spec: AgentSpec,
+    followup_context: FollowupContext | None = None,
+) -> dict:
     text = message.text
     match = _FOLLOWUPS.search(text)
     followups = []
@@ -90,7 +118,9 @@ def _finalize(message: AIMessage, metadata: dict, spec: AgentSpec) -> dict:
     if followups and not ui.get("suggested_followups"):
         ui["suggested_followups"] = followups
     if spec.sanitize_followups and ui.get("suggested_followups"):
-        ui["suggested_followups"] = spec.sanitize_followups(ui["suggested_followups"])
+        ui["suggested_followups"] = _invoke_followup_sanitizer(
+            spec.sanitize_followups, ui["suggested_followups"], followup_context, spec.agent_id,
+        )
     return {"messages": [AIMessage(content=answer)], "ui_metadata": ui}
 
 
@@ -129,6 +159,39 @@ class _GraphRequestRunner:
         self.seen: dict[tuple[str, str], tuple[dict, str | None, tuple[str, int, int, bool]]] = {}
         self.model = None
 
+    def _followup_context(self, metadata: dict, session: dict) -> FollowupContext:
+        eligible = frozenset(
+            name for name, tool in self.retriever.tools.items() if self.retriever.eligible(tool, self.roles)
+        )
+        raw_authorized = self.context.get("authorized_company_ids")
+        authorized = (
+            tuple(cid for cid in raw_authorized if type(cid) is int and cid > 0)
+            if isinstance(raw_authorized, (list, tuple, set, frozenset))
+            else None
+        )
+        raw_active = metadata.get("company_ids") or session.get("company_ids")
+        if isinstance(raw_active, (list, tuple, set, frozenset)):
+            active = tuple(cid for cid in raw_active if type(cid) is int and cid > 0)
+        else:
+            cid = metadata.get("company_id") if type(metadata.get("company_id")) is int else session.get("company_id")
+            active = (cid,) if type(cid) is int and cid > 0 else ()
+        runs = []
+        for (tool_name, args_json), (result, _err, _payload) in self.seen.items():
+            try:
+                parsed_args = json.loads(args_json)
+            except ValueError:
+                parsed_args = {}
+            runs.append(ToolRunEvidence(tool_name=tool_name, args=parsed_args, result=result))
+        return FollowupContext(
+            query=self.query,
+            eligible_tools=eligible,
+            user_roles=self.roles,
+            authorized_company_ids=authorized,
+            active_company_ids=active,
+            entity_links=tuple(metadata.get("entity_links") or ()),
+            tool_runs=tuple(runs),
+        )
+
     async def prepare_context(self, state: CoreAgentState) -> dict:
         spec, query, context = self.spec, self.query, self.context
         session = deepcopy(state["session_context"])
@@ -165,7 +228,12 @@ class _GraphRequestRunner:
             if result.prompt_context:
                 prompt_context.append(result.prompt_context)
             if result.short_circuit_answer:
-                answer = _finalize(AIMessage(content=result.short_circuit_answer), metadata, spec)
+                answer = _finalize(
+                    AIMessage(content=result.short_circuit_answer),
+                    metadata,
+                    spec,
+                    self._followup_context(metadata, session),
+                )
                 answer["messages"] = [*update.get("messages", []), *answer["messages"]]
                 return {**answer, "session_context": session}
         session["prompt_context"] = "\n".join(prompt_context)
@@ -245,7 +313,7 @@ class _GraphRequestRunner:
                 for call in response.tool_calls
             ]
             return {"messages": [AIMessage(content="", tool_calls=calls)], "ui_metadata": metadata}
-        return _finalize(response, metadata, spec)
+        return _finalize(response, metadata, spec, self._followup_context(metadata, state["session_context"]))
 
     async def _dispatch_single_tool(
         self, tool, args: dict, effective: dict, request_id: str | None, config: RunnableConfig,
@@ -394,7 +462,12 @@ class _GraphRequestRunner:
             else:
                 unresolved = True
         if answers and (not unresolved or metadata.get("needs_clarification")):
-            finished = _finalize(AIMessage(content="\n\n".join(answers)), metadata, spec)
+            finished = _finalize(
+                AIMessage(content="\n\n".join(answers)),
+                metadata,
+                spec,
+                self._followup_context(metadata, session),
+            )
             messages.extend(finished["messages"])
             metadata = finished["ui_metadata"]
         return {"messages": messages, "ui_metadata": metadata, "tool_iterations": state["tool_iterations"] + 1}

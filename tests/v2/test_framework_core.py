@@ -108,6 +108,66 @@ class FrameworkCoreTests(unittest.IsolatedAsyncioTestCase):
         result = await arun_agent(self.spec(post_tool_hooks=(post,)), "Both")
         self.assertEqual(result["verification_status"], "VALID")
 
+    async def test_followup_sanitizer_supports_context_and_legacy_signatures(self):
+        seen_contexts = []
+
+        def context_aware(items, context=None):
+            seen_contexts.append(context)
+            return items
+
+        self.model.ainvoke.side_effect = [
+            AIMessage(content="", tool_calls=[call("lookup", value=42)]),
+            AIMessage(content='OK.\n```json:followups\n[{"label":"Next","query":"Check next"}]\n```'),
+        ]
+        result = await arun_agent(
+            self.spec(sanitize_followups=context_aware),
+            "Inspect lookup",
+            user_context={"authorized_company_ids": [3, 4], "user_roles": ["viewer"]},
+            session_context={"company_id": 3},
+        )
+        self.assertEqual(result["suggested_followups"], [{"label": "Next", "query": "Check next"}])
+        ctx = seen_contexts[0]
+        self.assertIsNotNone(ctx)
+        self.assertEqual(ctx.query, "Inspect lookup")
+        self.assertEqual(ctx.authorized_company_ids, (3, 4))
+        self.assertEqual(ctx.active_company_ids, (3,))
+        self.assertIn("lookup", ctx.eligible_tools)
+        self.assertNotIn("change", ctx.eligible_tools)
+        self.assertEqual(ctx.tool_runs[0].tool_name, "lookup")
+        self.assertEqual(ctx.tool_runs[0].args, {"value": 42})
+
+        legacy_calls = []
+
+        def legacy(items):
+            legacy_calls.append(items)
+            return items[:1]
+
+        self.model.ainvoke.side_effect = [
+            AIMessage(content='Hi.\n```json:followups\n[{"label":"A","query":"QA"},{"label":"B","query":"QB"}]\n```'),
+        ]
+        legacy_result = await arun_agent(self.spec(sanitize_followups=legacy), "Hi")
+        self.assertEqual(len(legacy_result["suggested_followups"]), 1)
+        self.assertEqual(len(legacy_calls), 1)
+
+    async def test_followup_sanitizer_exception_does_not_fail_primary_answer(self):
+        def broken_sanitizer(_items, _context=None):
+            raise RuntimeError("boom")
+
+        self.model.ainvoke.return_value = AIMessage(
+            content='Primary answer.\n```json:followups\n[{"label":"Next","query":"Check next"}]\n```',
+        )
+        result = await arun_agent(self.spec(sanitize_followups=broken_sanitizer), "Check")
+        self.assertEqual(result["final_answer"], "Primary answer.")
+        self.assertEqual(result["suggested_followups"], [])
+
+        pre = AsyncMock(return_value=PreRunResult(
+            short_circuit_answer="Short circuit",
+            ui_metadata={"suggested_followups": [{"label": "One", "query": "Do one"}]},
+        ))
+        short = await arun_agent(self.spec(pre_run_hooks=(pre,), sanitize_followups=broken_sanitizer), "Pre")
+        self.assertEqual(short["final_answer"], "Short circuit")
+        self.assertEqual(short["suggested_followups"], [])
+
     def test_shared_layers_do_not_import_fastprint(self):
         forbidden = ("app.agents", "app.core.branches", "app.services.django_client", "app.schemas.tools", "app.graph")
         root = Path(__file__).resolve().parents[2] / "app"
