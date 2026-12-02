@@ -121,6 +121,16 @@ class TokenAndPayloadTelemetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["llm_payload_bytes"], len(content.encode()))
         self.assertEqual(result["compacted_tools_count"], 1)
 
+    async def test_compaction_preserves_reconciliation_digest(self):
+        from app.framework.graph.telemetry import compact_tool_payload
+
+        digest = {"findings": list(range(70)), "detail": "x" * 1200}
+        payload = {"llm_digest": digest, "rows": ["y" * 3000] * 40}
+        content, _, size, compacted = compact_tool_payload(payload, max_bytes=5000)
+        self.assertTrue(compacted)
+        self.assertLessEqual(size, 5000)
+        self.assertEqual(json.loads(content)["llm_digest"], digest)
+
     async def test_domain_list_payload_compacts_rows_and_preserves_scope_metadata(self):
         products = [{"sku": f"FP-{idx:04d}", "name": f"Tinta Sublimation {idx} " + ("A" * 160), "qty": idx} for idx in range(200)]
         payload = {

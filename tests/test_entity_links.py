@@ -63,6 +63,27 @@ class TestEntityLinkSafety(unittest.TestCase):
 class TestAccountingEntityLinks(unittest.TestCase):
     """Validate URL routing across JournalEntry subtypes, COA, GL, and Journals."""
 
+    def test_reconciliation_links_use_real_ids_and_respect_restricted_scope(self):
+        payload = {
+            "erp_accounts_used": [{"account_id": 12, "account_code": "11201", "company_id": 4}],
+            "unmatched_erp_entries": [{"journal_entry_id": 31, "number": "JE/31", "company_id": 4}],
+            "cross_account_suspects": [{"erp_journal_entry_id": 32, "erp_number": "JE/32"}],
+            "ambiguous_matches": [{"candidates": [{"journal_entry_id": 33, "number": "JE/33"},
+                                                   {"journal_entry_id": 0, "number": "JE/0"}]}],
+        }
+        links = build_entity_links_for_tool("reconcile_bank_statement", payload, company_id=4)
+        self.assertEqual({link["id"] for link in links}, {12, 31, 32, 33})
+        self.assertTrue(all(link["company_id"] == 4 for link in links))
+        self.assertEqual(build_entity_links_for_tool(
+            "reconcile_bank_statement", {**payload, "status": "ACCOUNT_OUTSIDE_SCOPE"}, company_id=4,
+        ), [])
+
+    def test_reconciliation_summary_links_unreconciled_journal(self):
+        links = build_entity_links_for_tool("get_bank_reconciliation_summary", {
+            "unreconciled_gl_lines": [{"journal_entry_id": 42, "number": "JE/42"}],
+        })
+        self.assertEqual(links[0]["url"], "/accounting/journal_entries_edit/42/")
+
     def test_journal_entries_subtype_disambiguation(self):
         payload = {
             "entries": [

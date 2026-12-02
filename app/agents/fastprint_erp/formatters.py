@@ -180,6 +180,10 @@ def _report(name, data, title=None, *, partial_scope=False):
     elif data.get("date_from") or data.get("date_to"):
         lines.append(f"Periode {_cell(data.get('date_from'))} s/d {_cell(data.get('date_to'))}")
     values = _summary(data)
+    if name == "get_bank_reconciliation_summary" and values.get("balance_basis") == "cumulative_as_of_date_to":
+        lines.append(f"Basis Saldo: Kumulatif s/d {_cell(data.get('date_to'))}")
+    if name == "get_bank_reconciliation_summary" and data.get("statement_scope") == "selected_company_journal":
+        lines.append("Saldo rekening koran berasal dari jurnal cabang terpilih; saldo ERP mencakup akun yang dikonsolidasikan.")
     if name == "get_bank_reconciliation_summary" and values.get("statement_found") is False:
         lines.append(_NO_BANK_STATEMENT)
         values = {key: value for key, value in values.items() if key not in _BANK_STATEMENT_METRICS}
@@ -192,6 +196,33 @@ def _report(name, data, title=None, *, partial_scope=False):
     _table(lines, ("Metrik", "Nilai"), [
         (metric, _value(None if incomplete else parsed[key], key)) for key, metric in metrics
     ])
+    if name == "get_bank_reconciliation_summary" and not incomplete:
+        flow = values.get("period_flow")
+        if isinstance(flow, dict):
+            lines.append("\n#### Arus Mutasi Periode")
+            _table(lines, ("Sisi", "Mutasi BankStatement", "Buku Besar ERP"), [
+                ("Uang masuk", _value(flow.get("statement_period_inflow")), _value(flow.get("erp_period_debit"))),
+                ("Uang keluar", _value(flow.get("statement_period_outflow")), _value(flow.get("erp_period_credit"))),
+            ])
+        if not isinstance(flow, dict) or any(
+            flow.get(key) is None for key in ("statement_period_inflow", "statement_period_outflow")
+        ):
+            lines.append("\nArus masuk dan keluar bank dari data BankStatement belum tersedia. "
+                         "Unggah PDF rekening koran untuk membandingkannya dengan buku besar ERP.")
+        statement_rows = _list(values, "unreconciled_statement_lines")
+        if statement_rows:
+            lines.append("\n#### Mutasi BankStatement Belum Cocok")
+            _table(lines, ("Tanggal", "Referensi", "Nominal", "Status"), [
+                (_pdf_date(row.get("date")), row.get("reference") or row.get("name"),
+                 _value(row.get("amount")), row.get("status")) for row in statement_rows
+            ])
+        gl_rows = _list(values, "unreconciled_gl_lines")
+        if gl_rows:
+            lines.append("\n#### Jurnal ERP Belum Cocok")
+            _table(lines, ("Tanggal", "Nomor Jurnal", "Kode Akun", "Debit", "Kredit", "Keterangan"), [
+                (_pdf_date(row.get("date")), row.get("number"), row.get("account_code"),
+                 _value(row.get("debit")), _value(row.get("credit")), row.get("reference")) for row in gl_rows
+            ])
     if name == "get_sales_summary":
         for key, column, identify in (
             ("by_branch", "Cabang", _company),
@@ -303,6 +334,9 @@ def _multi_report(name, data, branches):
     if without_statement:
         names = ", ".join(_cell(_company(branches[cid], cid)) for cid in row_ids if cid in without_statement)
         lines.append(f"\n{_NO_BANK_STATEMENT} Cabang {names}.")
+    if name == "get_bank_reconciliation_summary":
+        lines.append("\nRingkasan ini menggunakan data BankStatement dan buku besar ERP. "
+                     "Unggah PDF rekening koran untuk membandingkan arus bank dengan buku besar.")
     if name in {"get_profit_and_loss", "get_balance_sheet", "get_account_balance"}:
         for cid, result in branches.items():
             if any(result.get(key) for key in ("breakdown", "unbalanced_entries", "accounts")):
@@ -323,7 +357,7 @@ def _pdf_branch_names(branches):
 def _pdf_date(value):
     raw = str(value or "")
     if len(raw) == 10 and raw[4] == raw[7] == "-":
-        return f"{raw[8:10]}/{raw[5:7]}"
+        return f"{raw[8:10]}/{raw[5:7]}/{raw[:4]}"
     return _cell(value)
 
 
@@ -358,6 +392,17 @@ def format_pdf(data, *, partial_scope=False):
     gate = (data.get("checksum_gate") or {}).get("passed")
     if gate is not None:
         lines.append(f"Validasi pembacaan PDF: {'Lulus' if gate is True else 'Perlu diperiksa'}")
+    if gate is False:
+        lines.append("Perbandingan belum terverifikasi karena validasi PDF gagal; periksa berkas sumber.")
+    if gate is False:
+        failed = [row for row in _list(data.get("checksum_gate") or {}, "checks")
+                  if row.get("status") == "FAIL" or row.get("passed") is False]
+        if failed:
+            lines.append("\n#### Detail Kegagalan Validasi PDF")
+            _table(lines, ("Pemeriksaan", "Lokasi", "Seharusnya", "Terbaca", "Selisih", "Detail"), [
+                (row.get("check_name"), row.get("location"), row.get("expected"), row.get("actual"),
+                 row.get("delta"), row.get("details")) for row in failed
+            ])
     state = data.get("status")
     access_note = "Centang cabang terkait melalui dropdown *Select Company* di navbar jika Anda memiliki akses."
     if state == "ACCOUNT_OUTSIDE_SCOPE" or data.get("cross_company_restricted"):
@@ -388,13 +433,60 @@ def format_pdf(data, *, partial_scope=False):
         _table(lines, ("Kode Akun", "Akun ERP", "Cabang"), [
             (row.get("account_code"), row.get("account_name"), _company(row)) for row in accounts
         ])
+    basis = data.get("comparison_basis")
+    if isinstance(basis, dict):
+        lines.append(f"Sumber arus bank: PDF rekening koran · Sumber pembanding: buku besar ERP · "
+                     f"Periode perbandingan: {_cell(basis.get('date_from'))} s/d {_cell(basis.get('date_to'))}")
+    else:
+        lines.append("Sumber arus bank: PDF rekening koran · Sumber pembanding: buku besar ERP")
     if state and not partial_scope:
-        lines.append(f"Status rekonsiliasi: {'KLOP 100%' if state == 'KLOP_100' else _cell(state)}")
+        status = ('KLOP 100%' if gate is True else 'BELUM TERVERIFIKASI') if state == 'KLOP_100' else _cell(state)
+        lines.append(f"Status rekonsiliasi: {status}")
     s = {} if partial_scope else _summary(data)
-    _table(lines, ("Mutasi", "Rekening Koran", "Buku Besar ERP", "Selisih"), [
-        ("Uang masuk", _value(s.get("bank_total_cr")), _value(s.get("erp_total_debit")), _value(s.get("difference_inflow"))),
-        ("Uang keluar", _value(s.get("bank_total_db")), _value(s.get("erp_total_credit")), _value(s.get("difference_outflow"))),
-    ])
+    bridge = data.get("variance_bridge") if not partial_scope else None
+    if isinstance(bridge, dict):
+        if bridge.get("opening_basis_status") == "ODOO_OPENING_REQUIRES_REVIEW":
+            lines.append("Saldo awal ERP belum dapat dihitung: terdapat jurnal pembukaan Odoo yang perlu diverifikasi "
+                         "terhadap saldo awal akun.")
+        elif bridge.get("opening_basis_status") == "ACCOUNT_SCOPE_UNAVAILABLE":
+            lines.append("Saldo awal ERP belum tersedia untuk akun dan cakupan yang dipilih.")
+        elif bridge.get("opening_basis_status") == "INITIAL_PLUS_PRE_PERIOD_GL":
+            lines.append("Saldo awal ERP menggunakan saldo awal akun ditambah jurnal aktif sebelum periode; "
+                         "verifikasi basis saldo awal akun di ERP.")
+        elif bridge.get("opening_basis_status") == "ODOO_JOURNAL_MATCHES_INITIAL":
+            lines.append("Jurnal pembukaan Odoo sesuai dengan saldo awal akun setelah pembulatan; "
+                         "saldo dihitung satu kali menggunakan nilai jurnal.")
+        lines.append("\n#### Jembatan Saldo & Mutasi")
+        _table(lines, ("Komponen", "Rekening Koran", "Buku Besar ERP", "Selisih"), [
+            ("Saldo awal", _value(meta.get("saldo_awal")), _value(bridge.get("erp_opening_balance")),
+             _value(bridge.get("opening_balance_diff"))),
+            ("Uang masuk", _value(s.get("bank_total_cr")), _value(s.get("erp_total_debit")),
+             _value(s.get("difference_inflow"))),
+            ("Uang keluar", _value(s.get("bank_total_db")), _value(s.get("erp_total_credit")),
+             _value(s.get("difference_outflow"))),
+            ("Saldo akhir", _value(meta.get("saldo_akhir")), _value(bridge.get("erp_closing_balance")),
+             _value(bridge.get("closing_balance_diff"))),
+        ])
+        lines.append("\n#### Pembuktian Selisih")
+        _table(lines, ("Sisi Mutasi", "Selisih Total", "Terjelaskan", "Belum Terjelaskan"), [
+            ("Uang masuk", _value(s.get("difference_inflow")), _value(bridge.get("explained_inflow_diff")),
+             _value(bridge.get("unexplained_inflow_diff"))),
+            ("Uang keluar", _value(s.get("difference_outflow")), _value(bridge.get("explained_outflow_diff")),
+             _value(bridge.get("unexplained_outflow_diff"))),
+        ])
+        components = bridge.get("components")
+        if isinstance(components, dict):
+            lines.append("Nilai negatif mengurangi selisih; kandidat ambigu dan selisih periode tetap dalam sisa.")
+            _table(lines, ("Sisi", "Bank belum cocok", "Salah rekening", "ERP belum cocok", "Selisih pasangan"), [
+                (label, *(_value((components.get(side) or {}).get(key)) for key in
+                          ("unmatched_bank", "cross_account", "unmatched_erp", "matched_delta")))
+                for side, label in (("inflow", "Uang masuk"), ("outflow", "Uang keluar"))
+            ])
+    else:
+        _table(lines, ("Mutasi", "Rekening Koran", "Buku Besar ERP", "Selisih"), [
+            ("Uang masuk", _value(s.get("bank_total_cr")), _value(s.get("erp_total_debit")), _value(s.get("difference_inflow"))),
+            ("Uang keluar", _value(s.get("bank_total_db")), _value(s.get("erp_total_credit")), _value(s.get("difference_outflow"))),
+        ])
     counts = [
         f"{label} {_value(s[key], key)}"
         for key, label in (
@@ -409,6 +501,26 @@ def format_pdf(data, *, partial_scope=False):
     ]
     if counts:
         lines.extend(("", " · ".join(counts)))
+    breakdown = data.get("matched_breakdown") if not partial_scope else None
+    if isinstance(breakdown, dict):
+        parts = [f"{label} {_value(breakdown[key], key)}" for key, label in (
+            ("exact_ref_count", "Referensi tepat"), ("exact_amount_date_count", "Nominal dan tanggal"),
+            ("net_mdr_count", "NET MDR"), ("qris_batch_count", "QRIS batch"),
+            ("bundled_n_to_1_count", "Baris setoran gabungan"), ("cross_account_count", "Lintas akun"),
+        ) if _number(breakdown.get(key)) not in (None, 0)]
+        if parts:
+            lines.extend(("", "Cocok menurut aturan: " + " · ".join(parts)))
+        if breakdown.get("net_mdr_count") and breakdown.get("net_mdr_total_delta") is not None:
+            lines.append(f"Selisih NET MDR (bank dikurangi ERP): {_value(breakdown['net_mdr_total_delta'])}")
+    if ambiguous := _list(data, "ambiguous_matches"):
+        lines.append("\n#### Kandidat Ambigu Perlu Konfirmasi")
+        _table(lines, ("Tanggal", "Arah", "Nominal", "Keterangan Bank", "Alasan", "Kandidat Jurnal ERP"), [
+            (_pdf_date(row.get("date")), row.get("direction"), _value(row.get("amount")),
+             row.get("description"), row.get("reason"),
+             " / ".join(" · ".join(str(c.get(k)) for k in ("number", "account_code", "company_name") if c.get(k))
+                        for c in _list(row, "candidates")))
+            for row in ambiguous
+        ])
     if findings := _list(data, "root_cause_findings"):
         lines.extend(("", "#### Temuan Akar Masalah (Penyebab Selisih)", ""))
         for number, finding in enumerate(findings, 1):
@@ -418,7 +530,27 @@ def format_pdf(data, *, partial_scope=False):
             lines.append(f"{number}. **{_cell(finding.get('title'))}** ({total})")
             if finding.get("type") == "SAME_ACCOUNT_CONTRA":
                 lines.append("   - Jurnal ini menambah total debit dan kredit buku besar.")
-            lines.extend(f"   - {_pdf_finding_item(row)}" for row in _list(finding, "items"))
+            items = _list(finding, "items")
+            if items:
+                _table(lines, ("Tanggal", "Nominal", "Keterangan", "Jurnal", "Akun", "Cabang", "Arah"), [
+                    (_pdf_date(row.get("date") or row.get("bank_date")),
+                     f"Debit {_value(row['debit'])} · Kredit {_value(row['credit'])}"
+                     if "debit" in row and "credit" in row else _value(row.get("amount")),
+                     row.get("clean_label") or row.get("description") or row.get("bank_desc") or row.get("reference"),
+                     row.get("number") or row.get("erp_number"),
+                     row.get("account_code") or row.get("erp_account_code"),
+                     row.get("company_name") or row.get("erp_company"), row.get("direction"))
+                    for row in items
+                ])
+            total_count = finding.get("total_count")
+            omitted = finding.get("omitted_count")
+            if isinstance(total_count, int) and total_count > len(items):
+                omitted = max(omitted if isinstance(omitted, int) else 0, total_count - len(items))
+            if isinstance(omitted, int) and omitted > 0:
+                amount = finding.get("omitted_amount")
+                suffix = f" senilai {_value(amount)}" if amount is not None else ""
+                lines.append(f"\n*Menampilkan {len(items)} dari {total_count or len(items) + omitted} item · "
+                             f"Sisa {omitted} item{suffix} tidak ditampilkan di chat.*")
     elif "root_cause_findings" not in data:
         for key, title in (
             ("unmatched_bank_inflows", "Uang masuk tanpa jurnal cocok"),
@@ -435,9 +567,10 @@ def format_pdf(data, *, partial_scope=False):
                 ])
     if adjustments := _list(data, "recommended_adjustments"):
         lines.append("\n#### Rekomendasi Jurnal Penyesuaian")
-        _table(lines, ("Tanggal", "Jenis", "Akun Debit", "Akun Kredit", "Nominal", "Keterangan"), [
-            (row.get("tanggal"), row.get("tipe_penyesuaian"), row.get("akun_debit"),
-             row.get("akun_kredit"), _value(row.get("nominal")), row.get("keterangan"))
+        _table(lines, ("Tanggal", "Status", "Jenis", "Akun Debit", "Akun Kredit", "Nominal", "Keterangan"), [
+            (row.get("tanggal"), {"READY": "Siap Jurnal", "NEEDS_REVIEW": "Perlu Review COA"}.get(row.get("readiness")),
+             row.get("tipe_penyesuaian"), row.get("akun_debit_code") or row.get("akun_debit"),
+             row.get("akun_kredit_code") or row.get("akun_kredit"), _value(row.get("nominal")), row.get("keterangan"))
             for row in adjustments
         ])
     return "\n".join(lines)

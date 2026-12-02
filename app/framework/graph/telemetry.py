@@ -175,10 +175,12 @@ _PROTECTED_LIST_FIELDS = frozenset({
     "company_ids", "authorized_company_ids", "company_errors",
     "unauthorized_companies", "error_categories", "fields",
 })
+_PROTECTED_DICT_FIELDS = frozenset({"llm_digest", "summary", "variance_bridge"})
 _PRIORITY_FIELDS = (
     "company_id", "company_ids", "scope_label", "records_found", "total_count",
     "status", "status_code", "error_category", "error", "totals",
     "company_errors", "unauthorized_companies",
+    "llm_digest", "summary", "variance_bridge", "checksum_gate",
 )
 
 
@@ -191,6 +193,8 @@ def _payload_json(payload: dict) -> tuple[str, int]:
 
 def _limit_payload(value, row_limit, text_limit, truncated, path="", field=""):
     if isinstance(value, dict):
+        if field in _PROTECTED_DICT_FIELDS:
+            return value
         return {
             key: _limit_payload(item, row_limit, text_limit, truncated, f"{path}.{key}" if path else key, key)
             for key, item in value.items()

@@ -104,6 +104,17 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
             {"company_id": 3, **result.session_context}, connector=connector,
         )
         self.assertEqual(follow.pinned_tools, ("reconcile_bank_statement",))
+        summary = await fastprint_attachment_pre_hook(
+            "Ringkasan rekonsiliasi bank", {**context, "attachments": []},
+            {"company_id": 3, **result.session_context}, connector=connector,
+        )
+        self.assertEqual(summary.pinned_tools, ("reconcile_bank_statement",))
+        database_only = await fastprint_attachment_pre_hook(
+            "Ringkasan rekonsiliasi bank dari database saja", {**context, "attachments": []},
+            {"company_id": 3, **result.session_context}, connector=connector,
+        )
+        self.assertIn("reconcile_bank_statement", database_only.excluded_tools)
+        self.assertNotIn("get_bank_reconciliation_summary", database_only.excluded_tools)
         for query in ("apa datanya sudah cocok", "coba di semua company yang cocok", "bagaimana hasilnya"):
             follow = await fastprint_attachment_pre_hook(
                 query, {**context, "attachments": [], "history": [
@@ -190,6 +201,51 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
             {"company_id": 4, "summary": {"net_profit": 1234}}, {}, {},
         )
         self.assertIsNone(post.deterministic_answer)
+
+    async def test_analytical_reconciliation_respects_scope_and_inspection(self):
+        query = "Kenapa selisih terjadi?"
+        for name in ("reconcile_bank_statement", "get_bank_reconciliation_summary"):
+            with self.subTest(tool=name):
+                complete = await fastprint_post_tool_hook(
+                    query, tool(name), {}, {"mode": "reconcile", "summary": {"difference": 10},
+                                           "llm_digest": {"summary": {"difference": 10}},
+                                           "checksum_gate": {"passed": True}}, {}, {},
+                )
+                self.assertIsNone(complete.deterministic_answer)
+                if name == "reconcile_bank_statement":
+                    without_digest = await fastprint_post_tool_hook(
+                        query, tool(name), {}, {"mode": "reconcile", "summary": {"difference": 10}}, {}, {},
+                    )
+                    self.assertIsNotNone(without_digest.deterministic_answer)
+                for guard in ({"mode": "inspect"}, {"status": "ACCOUNT_OUTSIDE_SCOPE"},
+                              {"cross_company_restricted": True, "found_company_name": "Cabang",
+                               "original_company_name": "Cabang aktif", "original_company_id": 3,
+                               "found_company_id": 4}, {"unauthorized_companies": [4]}):
+                    post = await fastprint_post_tool_hook(query, tool(name), {}, {
+                        "mode": "reconcile", "summary": {"difference": 10}, "llm_digest": {"summary": {}},
+                        "checksum_gate": {"passed": True}, **guard,
+                    }, {}, {})
+                    self.assertIsNotNone(post.deterministic_answer)
+                if name == "reconcile_bank_statement":
+                    failed = await fastprint_post_tool_hook(query, tool(name), {}, {
+                        "mode": "reconcile", "summary": {"difference": 10}, "llm_digest": {"summary": {}},
+                        "checksum_gate": {"passed": False}, "status": "KLOP_100",
+                    }, {}, {})
+                    self.assertIn("belum terverifikasi", failed.deterministic_answer.lower())
+                    self.assertNotIn("KLOP 100%", failed.deterministic_answer)
+
+    async def test_reconciliation_export_metadata_uses_thread_attachment_and_safe_params(self):
+        post = await fastprint_post_tool_hook(
+            "Rekonsiliasi", tool("reconcile_bank_statement"),
+            {"pdf_path": "secret.pdf", "window_days": 4},
+            {"company_id": 3, "mode": "reconcile", "statement_meta": {"total_rows": 2},
+             "recommended_adjustments": [{"nominal": 10}]}, {},
+            {"company_id": 3, "tool_context": {"bank_statement_attachment": {"attachment_id": "abcdef123456"}}},
+        )
+        meta = post.ui_metadata["table_query_meta"]
+        self.assertEqual(meta["attachment_id"], "abcdef123456")
+        self.assertEqual(meta["params"], {"window_days": 4})
+        self.assertEqual(meta["create_journal_url"], "/accounting/journal_entries_add")
 
     async def test_analytical_followup_keeps_partial_financial_report_deterministic(self):
         post = await fastprint_post_tool_hook(

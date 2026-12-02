@@ -50,6 +50,10 @@ _UNRELATED_PDF_DOMAIN = re.compile(
     r"laba\s+rugi|neraca|vendor\s*bill|tagihan\s+vendor|produk\s+terlaris)\b",
     re.IGNORECASE,
 )
+_DB_ONLY_RECON = re.compile(
+    r"\b(?:tanpa\s+(?:file\s+)?(?:pdf|lampiran|berkas)|(?:hanya|cukup|khusus)\s+(?:dari\s+)?(?:database|db)|"
+    r"(?:database|db)\s+(?:saja|sahaja))\b", re.I,
+)
 _BRANCH_SWITCH = re.compile(r"^(?:coba\s+)?(?:cek\s+)?(?:untuk|di|ke)\s+cabang\s+[a-z -]+[?.!]*$", re.I)
 _REUSE_FILTERS = {"date_from", "date_to", "as_of_date", "status", "due_status", "search", "entry_number"}
 
@@ -350,6 +354,8 @@ async def fastprint_attachment_pre_hook(query, user_context, session_context, *,
     attachment_key = attachment.get("attachment_id") or attachment.get("file_path")
     tool_context = {**session_context.get("tool_context", {}), "bank_statement_attachment": attachment}
     updates["tool_context"] = tool_context
+    if _DB_ONLY_RECON.search(instruction):
+        return PreRunResult(session_context=updates, excluded_tools=excluded)
     if marker_pdf_names and _is_default_attachment_prompt(instruction):
         inspect = True
     if not inspect:
@@ -508,6 +514,22 @@ async def fastprint_post_tool_hook(
         "query_mode": "live_erp" if tool.domain != "knowledge" else "vector_rag",
         "entity_links": build_entity_links(state), "table_query_meta": build_table_query_meta(state),
     }
+    if (tool.name == "reconcile_bank_statement" and result.get("mode") == "reconcile"
+            and result.get("status") != "ACCOUNT_OUTSIDE_SCOPE" and not result.get("cross_company_restricted")
+            and not result.get("unauthorized_companies") and not result.get("company_errors")
+            and not result.get("partial_scope")):
+        attachment = (session_context.get("tool_context") or {}).get("bank_statement_attachment") or {}
+        attachment_id = attachment.get("attachment_id") if isinstance(attachment, dict) else None
+        if isinstance(attachment_id, str) and re.fullmatch(r"[0-9a-f]{12}", attachment_id) and cid:
+            params = {key: filters[key] for key in ("account_codes", "include_cross_check", "window_days", "mdr_rate")
+                      if key in filters}
+            metadata["table_query_meta"] = {
+                "export_mode": "reconciliation_working_paper",
+                "export_endpoint": "/aiassistant/reconciliation-export/",
+                "attachment_id": attachment_id, "company_id": cid, "company_ids": scope, "params": params,
+            }
+            if result.get("recommended_adjustments"):
+                metadata["table_query_meta"]["create_journal_url"] = "/accounting/journal_entries_add"
     if stock_report:
         answer, status = format_stock_by_company(result)
         metadata["verification_status"] = status
@@ -539,7 +561,20 @@ async def fastprint_post_tool_hook(
             f"tetapi berhasil ditemukan pada cabang **{found_name}** (cabang aktif terverifikasi):\n\n"
         )
         answer = prefix + (answer or "")
-    if (analytical or sales_matrix) and not (unbalanced or pdf or (answer and answer.endswith(INCOMPLETE_TOTAL_NOTE))):
+    recon = tool.name in {"reconcile_bank_statement", "get_bank_reconciliation_summary"}
+    incomplete = bool(answer and answer.endswith(INCOMPLETE_TOTAL_NOTE))
+    recon_analytical_ok = (
+        recon and analytical and result.get("mode") != "inspect"
+        and (not pdf or (isinstance(result.get("llm_digest"), dict) and bool(result["llm_digest"])
+                         and isinstance(result.get("checksum_gate"), dict)
+                         and result["checksum_gate"].get("passed") is True))
+        and result.get("status") != "ACCOUNT_OUTSIDE_SCOPE"
+        and not result.get("cross_company_restricted") and not result.get("partial_scope")
+        and not result.get("unauthorized_companies") and not incomplete
+    )
+    if recon_analytical_ok or (
+        not recon and (analytical or sales_matrix) and not (unbalanced or pdf or incomplete)
+    ):
         answer = None
     if "suggested_followups" not in metadata:
         followups = build_fastprint_followups(

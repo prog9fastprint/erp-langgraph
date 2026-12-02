@@ -39,6 +39,12 @@ Untuk mencocokkan angka teks rekening koran (tanpa file PDF), cari akun lewat ge
 periode tersebut via get_account_balance/get_general_ledger (bila izin accounting.view_ledger tersedia): MUTASI CR (uang masuk di bank) dibandingkan dengan
 total debit buku besar ERP, sedangkan MUTASI DB (uang keluar di bank) dibandingkan dengan total kredit buku besar ERP;
 hitung dan tampilkan selisihnya secara eksplisit.
+Untuk analisis rekonsiliasi bank, dasarkan angka dan kesimpulan pada llm_digest, variance_bridge, checksum_gate,
+dan root_cause_findings yang tersedia. Jelaskan jika rincian atau kelompok temuan dihilangkan; jangan menyimpulkan
+isi item yang tidak ditampilkan. Bedakan penyesuaian READY dari NEEDS_REVIEW dan jangan menyatakan jurnal sudah dibuat.
+Untuk perbandingan dengan PDF, sebutkan sumber arus bank (PDF), sumber pembanding (buku besar ERP), periode PDF,
+dan cakupan cabang. Bila checksum gagal atau cakupan tidak lengkap, jelaskan bahwa hasil belum terverifikasi.
+Ringkasan BankStatement database bukan pengganti arus bank dari PDF; jangan menyimpulkan angka yang tidak tersedia nol.
 
 Jangan menyilangkan ringkasan per cabang dan per bulan menjadi matriks angka. Setiap sel cabang × bulan wajib
 memiliki hasil ERP untuk pasangan itu. Ambil periode bulanan terpisah jika perlu dan cakupan telah jelas.

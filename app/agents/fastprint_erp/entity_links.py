@@ -380,6 +380,48 @@ def _links_get_bank_reconciliation_summary(data: Dict[str, Any], company_id: Opt
                 company_id=company_id,
             ),
         )
+    for row in data.get("unreconciled_gl_lines") or []:
+        if isinstance(row, Mapping):
+            _append_valid(links, _journal_entry_link(
+                row.get("journal_entry_id"), row.get("number"), company_id=_positive_int(row.get("company_id")) or company_id,
+            ))
+    return links
+
+
+def _links_reconcile_bank_statement(data: Dict[str, Any], company_id: Optional[int]) -> List[Dict[str, Any]]:
+    if data.get("status") == "ACCOUNT_OUTSIDE_SCOPE" or data.get("cross_company_restricted"):
+        return []
+    links: List[Dict[str, Any]] = []
+
+    def account(row, id_key, code_key):
+        aid = _positive_int(row.get(id_key))
+        if aid is not None:
+            _append_valid(links, _make_link(
+                row.get(code_key), "account", aid, f"/accounting/chart_of_accounts/edit/{aid}",
+                field=code_key, company_id=_positive_int(row.get("company_id")) or company_id,
+            ))
+
+    for key in ("erp_accounts_used", "unmatched_erp_entries", "same_account_contra_entries",
+                "cross_account_suspects", "recommended_adjustments"):
+        for row in data.get(key) or []:
+            if not isinstance(row, Mapping):
+                continue
+            for id_key, code_key in (("account_id", "account_code"), ("erp_account_id", "erp_account_code"),
+                                     ("akun_debit_id", "akun_debit_code"), ("akun_kredit_id", "akun_kredit_code")):
+                account(row, id_key, code_key)
+            _append_valid(links, _journal_entry_link(
+                row.get("journal_entry_id") or row.get("erp_journal_entry_id"),
+                row.get("number") or row.get("erp_number"),
+                company_id=_positive_int(row.get("company_id")) or company_id,
+            ))
+    for match in data.get("ambiguous_matches") or []:
+        if isinstance(match, Mapping):
+            for row in match.get("candidates") or []:
+                if isinstance(row, Mapping):
+                    _append_valid(links, _journal_entry_link(
+                        row.get("journal_entry_id"), row.get("number"),
+                        company_id=_positive_int(row.get("company_id")) or company_id,
+                    ))
     return links
 
 
@@ -1105,6 +1147,7 @@ _TOOL_LINK_EXTRACTORS: Dict[str, Callable[[Dict[str, Any], Optional[int]], List[
     "get_profit_and_loss": _links_financial_statement,
     "get_balance_sheet": _links_financial_statement,
     "get_bank_reconciliation_summary": _links_get_bank_reconciliation_summary,
+    "reconcile_bank_statement": _links_reconcile_bank_statement,
     # Inventory
     "get_product_info": _links_get_product_info,
     "get_stock_level": _links_get_stock_level,

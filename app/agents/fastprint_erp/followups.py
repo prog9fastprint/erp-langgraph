@@ -62,6 +62,8 @@ _ENTITY_CONTAINERS = (
     "velocity",
     "records",
     "orders",
+    "root_cause_findings", "unmatched_erp_entries", "same_account_contra_entries",
+    "cross_account_suspects", "ambiguous_matches", "unreconciled_gl_lines", "erp_accounts_used", "candidates",
 )
 _ENTITY_VALUE_KEYS = (
     "sku",
@@ -76,6 +78,9 @@ _ENTITY_VALUE_KEYS = (
     "entry_number",
     "so_number",
     "account_code",
+    "erp_number",
+    "erp_account_code",
+    "bank_account_code",
     "document_identifier",
     "ref",
     "warehouse_name",
@@ -148,19 +153,21 @@ def _collect_grounded_tokens(context: FollowupContext) -> set[str]:
     return tokens
 
 
-def _scan_result_entities(result: Mapping[str, Any], out: set[str]) -> None:
+def _scan_result_entities(result: Mapping[str, Any], out: set[str], depth: int = 0) -> None:
+    if depth > 4:
+        return
     _extract_entity_strings(result, out)
     for key in _ENTITY_CONTAINERS:
         rows = result.get(key)
         if isinstance(rows, list):
             for row in rows[:50]:
                 if isinstance(row, Mapping):
-                    _extract_entity_strings(row, out)
+                    _scan_result_entities(row, out, depth + 1)
     multi = result.get("multi_company_results")
     if isinstance(multi, Mapping):
         for branch_payload in multi.values():
             if isinstance(branch_payload, Mapping):
-                _scan_result_entities(branch_payload, out)
+                _scan_result_entities(branch_payload, out, depth + 1)
 
 
 def _passes_rbac(query: str, meta: Mapping[str, Any], context: FollowupContext) -> bool:
@@ -557,6 +564,37 @@ def _build_top_selling_followups(
     return chips
 
 
+def _build_reconciliation_followups(query, args, result, user_context, session_context):
+    if (result.get("mode") == "inspect" or result.get("status") == "ACCOUNT_OUTSIDE_SCOPE"
+            or result.get("cross_company_restricted") or result.get("unauthorized_companies")):
+        return []
+    chips = []
+    if not is_analytical_thinking_query(query):
+        chips.append(make_followup_chip(
+            "Analisis selisih", "Analisis penyebab selisih rekonsiliasi bank berdasarkan hasil ini",
+            target_tool="reconcile_bank_statement" if result.get("statement_meta") else "get_bank_reconciliation_summary",
+        ))
+    for key in ("unmatched_erp_entries", "same_account_contra_entries", "cross_account_suspects", "unreconciled_gl_lines"):
+        rows = result.get(key)
+        if not isinstance(rows, list):
+            continue
+        number = next((row.get("number") or row.get("erp_number") for row in rows
+                       if isinstance(row, Mapping) and (row.get("number") or row.get("erp_number"))), None)
+        if isinstance(number, str) and number.strip():
+            chips.append(make_followup_chip(f"Detail {number[:24]}", f"Tampilkan rincian jurnal {number}",
+                                            target_tool="get_journal_entries", entities=(number,)))
+            break
+    code = result.get("bank_account_code")
+    if not code:
+        accounts = result.get("erp_accounts_used") or []
+        code = next((row.get("account_code") for row in accounts if isinstance(row, Mapping)
+                     and row.get("account_code")), None)
+    if isinstance(code, str) and code.strip():
+        chips.append(make_followup_chip(f"Cek buku besar {code[:20]}", f"Tampilkan buku besar akun {code}",
+                                        target_tool="get_general_ledger", entities=(code,)))
+    return chips
+
+
 POC_FOLLOWUP_BUILDERS = {
     "get_profit_and_loss": _build_pnl_followups,
     "get_journal_entries": _build_journal_followups,
@@ -565,6 +603,8 @@ POC_FOLLOWUP_BUILDERS = {
         "get_inventory_velocity_forecast", a, r, u, s
     ),
     "get_top_selling_products": _build_top_selling_followups,
+    "reconcile_bank_statement": _build_reconciliation_followups,
+    "get_bank_reconciliation_summary": _build_reconciliation_followups,
 }
 
 
@@ -632,6 +672,10 @@ def build_fastprint_followups(
         return []
     payloads = (result.get("multi_company_results") or {}).values()
     count = resolve_tool_record_count(result) or sum(resolve_tool_record_count(row) for row in payloads)
+    if tool_name == "reconcile_bank_statement":
+        count = count or (result.get("statement_meta") or {}).get("total_rows") or 0
+    elif tool_name == "get_bank_reconciliation_summary" and result.get("statement_found") is True:
+        count = count or 1
     if count <= 0:
         return []
     try:

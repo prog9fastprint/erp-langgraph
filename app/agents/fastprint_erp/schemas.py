@@ -4,7 +4,7 @@ Provides strict input validation for LLMs and response contract validation for D
 """
 from datetime import datetime
 from typing import Any, Dict, Generic, List, Literal, Optional, TypeVar, Union
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 T = TypeVar("T")
 
@@ -144,6 +144,7 @@ class BankReconciliationFilterSchema(BaseModel):
     date_from: Optional[str] = Field(None, description="Tanggal awal rentang rekonsiliasi (YYYY-MM-DD)")
     date_to: Optional[str] = Field(None, description="Tanggal akhir rentang rekonsiliasi (YYYY-MM-DD)")
     consolidate_branches: bool = Field(False, description="Agregasi akun kembar lintas cabang jika nomor rekening dipakai bersama")
+    company_ids: Optional[List[int]] = Field(None, description="Cabang terpilih yang diizinkan untuk konsolidasi")
 
     @field_validator("date_from")
     @classmethod
@@ -1017,11 +1018,18 @@ class VendorBillsDataSchema(BaseModel):
 
 
 class BankReconciliationSummarySchema(BaseModel):
-    bank_statement_balance: float = 0.0
-    erp_book_balance: float = 0.0
-    difference: float = 0.0
+    bank_statement_balance: Optional[float] = None
+    erp_book_balance: Optional[float] = None
+    difference: Optional[float] = None
     unreconciled_statement_lines_count: int = 0
     unreconciled_gl_lines_count: int = 0
+    statement_found: Optional[bool] = None
+    balance_basis: Optional[str] = None
+    period_flow: Optional[Dict[str, Any]] = None
+    unreconciled_statement_lines: Optional[List[Dict[str, Any]]] = None
+    unreconciled_gl_lines: Optional[List[Dict[str, Any]]] = None
+    unreconciled_statement_total_amount: Optional[float] = None
+    unreconciled_gl_total_amount: Optional[float] = None
 
 
 class BankReconciliationDataSchema(BaseModel):
@@ -1029,9 +1037,93 @@ class BankReconciliationDataSchema(BaseModel):
     journal_name: Optional[str] = None
     bank_account_code: Optional[str] = None
     bank_account_name: Optional[str] = None
+    bank_account_id: Optional[int] = None
+    statement_found: Optional[bool] = None
+    balance_basis: Optional[str] = None
+    period_flow: Optional[Dict[str, Any]] = None
+    unreconciled_statement_lines: Optional[List[Dict[str, Any]]] = None
+    unreconciled_gl_lines: Optional[List[Dict[str, Any]]] = None
+    consolidated_accounts: Optional[List[Dict[str, Any]]] = None
+    statement_scope: Optional[str] = None
+    unreconciled_statement_total_amount: Optional[float] = None
+    unreconciled_gl_total_amount: Optional[float] = None
     date_from: Optional[str] = None
     date_to: Optional[str] = None
     summary: BankReconciliationSummarySchema = Field(default_factory=BankReconciliationSummarySchema)
+
+
+class ReconciliationDetailSchema(BaseModel):
+    """Preserve ERP detail fields as the reconciliation contract evolves."""
+    model_config = ConfigDict(extra="allow")
+
+
+class VarianceBridgeSchema(ReconciliationDetailSchema):
+    erp_opening_balance: Optional[float] = None
+    erp_closing_balance: Optional[float] = None
+    opening_balance_diff: Optional[float] = None
+    closing_balance_diff: Optional[float] = None
+    explained_inflow_diff: Optional[float] = None
+    unexplained_inflow_diff: Optional[float] = None
+    explained_outflow_diff: Optional[float] = None
+    unexplained_outflow_diff: Optional[float] = None
+
+
+class MatchedBreakdownSchema(ReconciliationDetailSchema):
+    exact_ref_count: Optional[int] = None
+    exact_amount_date_count: Optional[int] = None
+    net_mdr_count: Optional[int] = None
+    net_mdr_total_delta: Optional[float] = None
+    qris_batch_count: Optional[int] = None
+    bundled_n_to_1_count: Optional[int] = None
+    cross_account_count: Optional[int] = None
+
+
+class ChecksumCheckSchema(ReconciliationDetailSchema):
+    passed: Optional[bool] = None
+
+
+class ChecksumGateSchema(ReconciliationDetailSchema):
+    passed: Optional[bool] = None
+    checks: List[ChecksumCheckSchema] = Field(default_factory=list)
+
+
+class RootCauseFindingSchema(ReconciliationDetailSchema):
+    type: Optional[str] = None
+    title: Optional[str] = None
+    total_amount: Optional[float] = None
+    total_count: Optional[int] = None
+    shown_count: Optional[int] = None
+    omitted_count: Optional[int] = None
+    omitted_amount: Optional[float] = None
+    items: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class AmbiguousMatchSchema(ReconciliationDetailSchema):
+    candidates: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class RecommendedAdjustmentSchema(ReconciliationDetailSchema):
+    readiness: Optional[Literal["READY", "NEEDS_REVIEW"]] = None
+    nominal: Optional[float] = None
+    akun_debit_id: Optional[int] = None
+    akun_kredit_id: Optional[int] = None
+    akun_debit_code: Optional[str] = None
+    akun_kredit_code: Optional[str] = None
+
+
+class ReconcileBankStatementDataSchema(ReconciliationDetailSchema):
+    mode: Optional[str] = None
+    status: Optional[str] = None
+    statement_meta: Optional[Dict[str, Any]] = None
+    comparison_basis: Optional[Dict[str, Any]] = None
+    checksum_gate: Optional[ChecksumGateSchema] = None
+    variance_bridge: Optional[VarianceBridgeSchema] = None
+    matched_breakdown: Optional[MatchedBreakdownSchema] = None
+    summary: Optional[Dict[str, Any]] = None
+    llm_digest: Optional[Dict[str, Any]] = None
+    root_cause_findings: List[RootCauseFindingSchema] = Field(default_factory=list)
+    ambiguous_matches: List[AmbiguousMatchSchema] = Field(default_factory=list)
+    recommended_adjustments: List[RecommendedAdjustmentSchema] = Field(default_factory=list)
 
 
 class JournalEntryItem(BaseModel):
@@ -1304,6 +1396,10 @@ class VendorBillsResponseSchema(ERPResponseEnvelope[VendorBillsDataSchema]):
 
 
 class BankReconciliationResponseSchema(ERPResponseEnvelope[BankReconciliationDataSchema]):
+    pass
+
+
+class ReconcileBankStatementResponseSchema(ERPResponseEnvelope[ReconcileBankStatementDataSchema]):
     pass
 
 

@@ -36,6 +36,20 @@ def _parse_sse(text: str):
 
 
 class FastPrintFollowupUnitTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reconciliation_followups_are_grounded_and_suppressed_for_restricted_scope(self):
+        payload = {"mode": "reconcile", "company_id": 3, "statement_meta": {"total_rows": 5},
+                   "erp_accounts_used": [{"account_code": "11208SBY"}],
+                   "unmatched_erp_entries": [{"journal_entry_id": 7, "number": "JE/2026/7"}]}
+        ctx = {"user_roles": ["admin"], "authorized_company_ids": [3]}
+        post = await fastprint_post_tool_hook("Tampilkan rekonsiliasi", _tool("reconcile_bank_statement", "accounting"),
+                                              {}, payload, ctx, {"company_id": 3})
+        queries = [chip["query"] for chip in post.ui_metadata.get("suggested_followups", [])]
+        self.assertTrue(any("JE/2026/7" in query for query in queries))
+        self.assertTrue(any("11208SBY" in query for query in queries))
+        restricted = build_fastprint_followups("Tampilkan", "reconcile_bank_statement", {},
+                                                {**payload, "status": "ACCOUNT_OUTSIDE_SCOPE"}, ctx, {"company_id": 3})
+        self.assertEqual(restricted, [])
+
     async def test_poc_tools_generate_grounded_followups_and_empty_on_no_data_or_error(self):
         cases = [
             (
