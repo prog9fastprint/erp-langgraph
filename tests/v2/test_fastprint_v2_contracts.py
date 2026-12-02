@@ -221,3 +221,28 @@ class FastPrintV2Contracts(unittest.TestCase):
         params = self.erp.await_args.kwargs["params"]
         self.assertEqual(params["pdf_path"], attachment["file_path"])
         self.assertEqual(params["attachment_id"], "pdf-1")
+
+    def test_missing_pdf_marker_without_attachments_short_circuits_error_in_chat_and_stream(self):
+        query = "[Berkas Dilampirkan: 10. PT DWI 2026.pdf] coba rekonsil dokumen ini"
+        plain = self.chat(
+            query,
+            user_roles=["accounting.view_bank"],
+            thread_id="missing-pdf-chat",
+        )
+        self.assertEqual(plain.status_code, 200)
+        body = plain.json()
+        self.assertEqual(body["verification_status"], "ERROR")
+        self.assertIn("10. PT DWI 2026.pdf", body["final_answer"])
+
+        stream = self.chat(
+            query,
+            user_roles=[],
+            thread_id="missing-pdf-stream",
+            stream=True,
+        )
+        self.assertEqual(stream.status_code, 200)
+        complete = next(payload for event, payload in _parse_sse(stream.text) if event == "complete")
+        self.assertEqual(complete["verification_status"], "ERROR")
+        self.assertIn("accounting.view_bank", complete["final_answer"])
+        self.model.ainvoke.assert_not_called()
+        self.erp.assert_not_awaited()

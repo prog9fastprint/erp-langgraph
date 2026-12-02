@@ -399,3 +399,63 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertIn("| 1 | SHARED-11 | Produk Merata | — | 20 | Rp 70.000.000,00 |", reranked)
         self.assertNotIn("ONLY-MS", reranked)
+
+    async def test_missing_pdf_marker_short_circuits_error_unless_file_exists_in_thread(self):
+        connector = Mock(execute_tool=AsyncMock())
+        query = "[Berkas Dilampirkan: 10. PT DWI 2026.pdf] coba rekonsil dokumen ini"
+
+        untrusted = await fastprint_attachment_pre_hook(
+            query, {"attachments_trusted": False, "user_roles": ["admin"]}, {"company_id": 4}, connector=connector,
+        )
+        self.assertEqual(untrusted.ui_metadata.get("verification_status"), "ERROR")
+
+        no_role = await fastprint_attachment_pre_hook(
+            query, {"attachments_trusted": True, "user_roles": ["sales.view_orders"]}, {"company_id": 4}, connector=connector,
+        )
+        self.assertEqual(no_role.ui_metadata.get("verification_status"), "ERROR")
+        self.assertIn("accounting.view_bank", no_role.short_circuit_answer)
+
+        missing_file = await fastprint_attachment_pre_hook(
+            query,
+            {"attachments_trusted": True, "user_roles": ["accounting.view_bank"]},
+            {"company_id": 4},
+            connector=connector,
+        )
+        self.assertEqual(missing_file.ui_metadata.get("verification_status"), "ERROR")
+        self.assertIn("10. PT DWI 2026.pdf", missing_file.short_circuit_answer)
+        self.assertIn("belum diterima atau tidak ditemukan", missing_file.short_circuit_answer)
+
+        recovered = await fastprint_attachment_pre_hook(
+            query,
+            {"attachments_trusted": True, "user_roles": ["accounting.view_bank"]},
+            {
+                "company_id": 4,
+                "thread_attachments": [{"filename": "10. PT DWI 2026.pdf", "file_path": "u/10_pt_dwi.pdf"}],
+            },
+            connector=connector,
+        )
+        self.assertIsNone(recovered.short_circuit_answer)
+        self.assertEqual(recovered.pinned_tools, ("reconcile_bank_statement",))
+        self.assertEqual(recovered.session_context["tool_context"]["bank_statement_attachment"]["filename"], "10. PT DWI 2026.pdf")
+        connector.execute_tool.assert_not_awaited()
+
+    async def test_no_pdf_capability_hint_forbids_domain_drift_and_unpermitted_ledger_offer(self):
+        connector = Mock(execute_tool=AsyncMock())
+        no_bank_no_ledger = await fastprint_attachment_pre_hook(
+            "coba rekonsil keseluruhan di data itu apa sudah cocok dengan erp",
+            {"attachments_trusted": True, "user_roles": []},
+            {"company_id": 4},
+            connector=connector,
+        )
+        self.assertIn("accounting.view_bank", no_bank_no_ledger.prompt_context)
+        self.assertIn("JANGAN menawarkan cek jurnal atau buku besar", no_bank_no_ledger.prompt_context)
+        self.assertIn("DILARANG mengalihkan pertanyaan rekonsiliasi PDF ke alat domain lain", no_bank_no_ledger.prompt_context)
+
+        bank_no_ledger = await fastprint_attachment_pre_hook(
+            "apa aku bisa rekonseiliasi dengan upload pdf",
+            {"attachments_trusted": True, "user_roles": ["accounting.view_bank"]},
+            {"company_id": 4},
+            connector=connector,
+        )
+        self.assertIn("get_bank_reconciliation_summary", bank_no_ledger.prompt_context)
+        self.assertNotIn("get_general_ledger", bank_no_ledger.prompt_context)

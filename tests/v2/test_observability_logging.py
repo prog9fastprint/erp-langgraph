@@ -406,3 +406,70 @@ class GatewayStructuredLoggingTests(unittest.TestCase):
             self.assertEqual(sse_entries[0]["status"], "error")
             for sensitive in (secret_jwt, secret_key, "5120627653", "LIM A TJUA"):
                 self.assertNotIn(sensitive, "\n".join(cm_sse.output))
+
+    def test_chat_and_stream_emit_non_pii_diagnostic_context_counts(self):
+        secret_jwt = "jwt-secret-token-xyz-987654"
+        secret_key = "internal-key-secret-xyz-123456"
+        secret_filename = "rahasia_bca_5120627653.pdf"
+
+        registry = AgentRegistry()
+        registry.register(AgentSpec("obs_agent", "Test", allow_unscoped_access=True))
+
+        body = {
+            "agent_id": "obs_agent",
+            "query": "cek saldo bank",
+            "company_id": 4,
+            "user_roles": ["accounting.view_bank", "accounting.view_ledger"],
+            "attachments": [{"filename": secret_filename, "file_path": f"/var/media/{secret_filename}", "attachment_id": "a1"}],
+            "thread_attachments": [
+                {"filename": "prev1.pdf", "file_path": "/var/media/prev1.pdf"},
+                {"filename": "prev2.pdf", "file_path": "/var/media/prev2.pdf"},
+            ],
+        }
+
+        with patch.object(app.state, "agent_registry", registry, create=True), \
+             patch.multiple(settings, INTERNAL_SERVICE_KEY=secret_key, REQUIRE_SERVICE_KEY=True,
+                            REQUIRE_USER_TOKEN=True, RATE_LIMIT_ENABLED=False):
+            client = TestClient(app)
+            with patch("app.main.arun_agent", new_callable=AsyncMock, return_value={
+                "final_answer": "OK", "company_id": 4, "company_ids": [4], "llm_calls": 0,
+            }), self.assertLogs("api_main", level="INFO") as cm_chat:
+                resp = client.post(
+                    "/api/v1/chat",
+                    headers={
+                        "X-Request-ID": "req-diag-chat",
+                        "X-Internal-Service-Key": secret_key,
+                        "Authorization": f"Bearer {secret_jwt}",
+                    },
+                    json=body,
+                )
+            self.assertEqual(resp.status_code, 200)
+            chat_entries = _parse_json_logs(cm_chat.records, event="chat_request")
+            self.assertEqual(chat_entries[0]["service_key_verified"], True)
+            self.assertEqual(chat_entries[0]["user_roles_count"], 2)
+            self.assertEqual(chat_entries[0]["attachments_count"], 1)
+            self.assertEqual(chat_entries[0]["thread_attachments_count"], 2)
+            raw_chat_logs = "\n".join(cm_chat.output)
+            for sensitive in (secret_filename, "accounting.view_bank", "prev1.pdf"):
+                self.assertNotIn(sensitive, raw_chat_logs)
+
+            async def ok_stream(**kwargs):
+                yield "complete", {"final_answer": "OK", "company_id": 4, "company_ids": [4]}
+
+            with patch("app.main.astream_agent_events", side_effect=ok_stream), \
+                 self.assertLogs("api_main", level="INFO") as cm_sse:
+                sse_resp = client.post(
+                    "/api/v1/chat/stream",
+                    headers={
+                        "X-Request-ID": "req-diag-sse",
+                        "X-Internal-Service-Key": secret_key,
+                        "Authorization": f"Bearer {secret_jwt}",
+                    },
+                    json=body,
+                )
+            self.assertEqual(sse_resp.status_code, 200)
+            sse_entries = _parse_json_logs(cm_sse.records, event="chat_request")
+            self.assertEqual(sse_entries[0]["service_key_verified"], True)
+            self.assertEqual(sse_entries[0]["user_roles_count"], 2)
+            self.assertEqual(sse_entries[0]["attachments_count"], 1)
+            self.assertEqual(sse_entries[0]["thread_attachments_count"], 2)

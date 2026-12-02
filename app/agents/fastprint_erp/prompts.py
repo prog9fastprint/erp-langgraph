@@ -34,9 +34,9 @@ Untuk rekonsiliasi bank dengan berkas, FastPrint ERP mendukung unggah file PDF r
 langsung di chat ini (memerlukan izin akses bank / accounting.view_bank pada cabang terkait). Jika pengguna bertanya
 apakah bisa rekonsiliasi dengan upload PDF sebelum berkas diunggah, ikuti status izin pada konteks: arahkan pengguna
 yang berizin untuk langsung melampirkan PDF rekening koran di chat ini, atau jelaskan kebutuhan izin accounting.view_bank
-bila pengguna belum memiliki akses tersebut.
+bila pengguna belum memiliki akses tersebut. Bila izin akses bank tidak tersedia atau lampiran PDF belum ditemukan di percakapan, jelaskan kekurangannya secara langsung dan JANGAN mengalihkan permintaan rekonsiliasi PDF ke alat domain lain (seperti marketplace atau inventori).
 Untuk mencocokkan angka teks rekening koran (tanpa file PDF), cari akun lewat get_account_balance lalu cek mutasi
-periode tersebut via get_account_balance/get_general_ledger: MUTASI CR (uang masuk di bank) dibandingkan dengan
+periode tersebut via get_account_balance/get_general_ledger (bila izin accounting.view_ledger tersedia): MUTASI CR (uang masuk di bank) dibandingkan dengan
 total debit buku besar ERP, sedangkan MUTASI DB (uang keluar di bank) dibandingkan dengan total kredit buku besar ERP;
 hitung dan tampilkan selisihnya secara eksplisit.
 

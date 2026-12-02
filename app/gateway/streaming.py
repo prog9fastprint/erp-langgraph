@@ -11,6 +11,7 @@ from fastapi import Request, status
 
 from app.core.config import settings
 from app.gateway.security import safe_company_ids
+from app.gateway.telemetry import request_context_telemetry_fields
 from app.schemas.chat import ChatRequest, ChatResponse
 
 
@@ -26,8 +27,12 @@ def build_sse_event_generator(
     build_response: Callable[[dict[str, Any], float], ChatResponse],
     emit_log: Callable[..., None],
     safe_error_detail: Callable[[Any], str],
+    service_key_verified: Optional[bool] = None,
 ):
     """Create an async SSE frame generator bridging LangGraph events and proxy heartbeats."""
+    telemetry_fields = request_context_telemetry_fields(
+        payload, service_key_verified=service_key_verified,
+    )
 
     async def _event_generator():
         q: asyncio.Queue[Optional[str]] = asyncio.Queue(maxsize=256)
@@ -68,6 +73,7 @@ def build_sse_event_generator(
                                     "llm_payload_bytes", payload_data.get("payload_bytes", 0),
                                 ),
                                 compacted_tools_count=payload_data.get("compacted_tools_count", 0),
+                                **telemetry_fields,
                             )
                             data = chat_response.model_dump_json()
                         elif event_type == "error":
@@ -81,6 +87,7 @@ def build_sse_event_generator(
                                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                                 status_label="error",
                                 error_category=payload_data.get("error_category") or "internal_error",
+                                **telemetry_fields,
                             )
                             data = json.dumps(
                                 {"detail": safe_error_detail(payload_data.get("detail", "Unknown error"))},
@@ -101,6 +108,7 @@ def build_sse_event_generator(
                     status_label="error",
                     error_category="internal_error",
                     exception_type=type(exc).__name__,
+                    **telemetry_fields,
                 )
                 await q.put(
                     f"event: error\ndata: {json.dumps({'detail': safe_error_detail(str(exc))}, ensure_ascii=False)}\n\n"

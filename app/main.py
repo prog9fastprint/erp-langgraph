@@ -33,6 +33,7 @@ from app.gateway.telemetry import (
     build_chat_response as _build_chat_response,
     classify_http_status as _classify_http_status,
     emit_request_log as _emit_gateway_request_log,
+    request_context_telemetry_fields as _request_context_telemetry_fields,
 )
 from app.schemas.chat import ChatRequest, ChatResponse
 from app.services.vector_service import vector_service
@@ -262,6 +263,7 @@ async def chat_endpoint(
     started_at = time.perf_counter()
     request_id = getattr(request.state, "request_id", None) or uuid.uuid4().hex
     agent_id = payload.agent_id if payload.agent_id is not None else settings.DEFAULT_AGENT_ID
+    service_key_verified: Optional[bool] = None
     try:
         effective_token, service_key_verified = _resolve_and_validate_auth(
             payload=payload, authorization=authorization, x_internal_service_key=x_internal_service_key,
@@ -299,6 +301,7 @@ async def chat_endpoint(
             payload_bytes=final_state.get("payload_bytes", 0),
             llm_payload_bytes=final_state.get("llm_payload_bytes", final_state.get("payload_bytes", 0)),
             compacted_tools_count=final_state.get("compacted_tools_count", 0),
+            **_request_context_telemetry_fields(payload, service_key_verified=service_key_verified),
         )
         return chat_response
     except HTTPException as exc:
@@ -308,6 +311,7 @@ async def chat_endpoint(
             elapsed_ms=(time.perf_counter() - started_at) * 1000.0,
             status_code=exc.status_code, status_label="error",
             error_category=_classify_http_status(exc.status_code),
+            **_request_context_telemetry_fields(payload, service_key_verified=service_key_verified),
         )
         raise
     except Exception as exc:
@@ -317,6 +321,7 @@ async def chat_endpoint(
             elapsed_ms=(time.perf_counter() - started_at) * 1000.0,
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, status_label="error",
             error_category="internal_error", exception_type=type(exc).__name__,
+            **_request_context_telemetry_fields(payload, service_key_verified=service_key_verified),
         )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -340,6 +345,7 @@ async def chat_stream_endpoint(
     started_at = time.perf_counter()
     request_id = getattr(request.state, "request_id", None) or uuid.uuid4().hex
     agent_id = payload.agent_id if payload.agent_id is not None else settings.DEFAULT_AGENT_ID
+    service_key_verified: Optional[bool] = None
     try:
         effective_token, service_key_verified = _resolve_and_validate_auth(
             payload=payload, authorization=authorization, x_internal_service_key=x_internal_service_key,
@@ -357,6 +363,7 @@ async def chat_stream_endpoint(
             elapsed_ms=(time.perf_counter() - started_at) * 1000.0,
             status_code=exc.status_code, status_label="error",
             error_category=_classify_http_status(exc.status_code),
+            **_request_context_telemetry_fields(payload, service_key_verified=service_key_verified),
         )
         raise
     except Exception as exc:
@@ -366,6 +373,7 @@ async def chat_stream_endpoint(
             elapsed_ms=(time.perf_counter() - started_at) * 1000.0,
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, status_label="error",
             error_category="internal_error", exception_type=type(exc).__name__,
+            **_request_context_telemetry_fields(payload, service_key_verified=service_key_verified),
         )
         raise
 
@@ -381,6 +389,7 @@ async def chat_stream_endpoint(
             build_response=_build_chat_response,
             emit_log=_emit_request_log,
             safe_error_detail=_safe_error_detail,
+            service_key_verified=service_key_verified,
         ),
         media_type="text/event-stream",
         headers={

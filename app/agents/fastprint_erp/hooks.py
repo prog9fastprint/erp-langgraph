@@ -44,6 +44,7 @@ _UNRELATED_PDF_DOMAIN = re.compile(
     r"laba\s+rugi|neraca|vendor\s*bill|tagihan\s+vendor|produk\s+terlaris)\b",
     re.IGNORECASE,
 )
+_MISSING_PDF_MARKER = re.compile(r"\[Berkas\s+Dilampirkan:([^\]]+)\]", re.IGNORECASE)
 _BRANCH_SWITCH = re.compile(r"^(?:coba\s+)?(?:cek\s+)?(?:untuk|di|ke)\s+cabang\s+[a-z -]+[?.!]*$", re.I)
 _REUSE_FILTERS = {"date_from", "date_to", "as_of_date", "status", "due_status", "search", "entry_number"}
 
@@ -169,21 +170,43 @@ def _select_pdf_attachment(query: str, current: list[dict], pdfs: list[dict]) ->
     return candidates[-1]
 
 
-def _no_pdf_capability_hint(query: str, *, has_bank_role: bool) -> str:
+def _extract_marker_pdf_names(query: str) -> list[str]:
+    """Extract PDF filenames referenced in BFF '[Berkas Dilampirkan: ...]' text markers."""
+    names: list[str] = []
+    for match in _MISSING_PDF_MARKER.finditer(query or ""):
+        for part in match.group(1).split(","):
+            cleaned = part.strip()
+            if cleaned.casefold().endswith(".pdf"):
+                names.append(cleaned)
+    return names
+
+
+def _no_pdf_capability_hint(query: str, *, has_bank_role: bool, has_ledger_role: bool = False) -> str:
     """Return role-aware guidance when the user asks about PDF reconciliation without an attachment."""
     if not query or not _PDF_CAPABILITY_QUERY.search(query):
         return ""
     if has_bank_role:
+        alt_tools = (
+            "get_account_balance dan get_general_ledger"
+            if has_ledger_role
+            else "get_account_balance dan get_bank_reconciliation_summary"
+        )
         return (
             "Belum ada file PDF rekening koran pada percakapan ini. Pengguna memiliki izin akses bank: "
             "jika menanyakan cara atau dukungan unggah PDF, jelaskan bahwa FastPrint ERP mendukung unggah PDF "
             "rekening koran (BCA / Bank Mandiri) langsung di chat ini; jika pengguna memberikan teks mutasi tanpa PDF, "
-            "cocokkan lewat get_account_balance dan get_general_ledger."
+            f"cocokkan lewat {alt_tools}."
         )
+    ledger_rule = (
+        "Jika pengguna meminta alternatif pengecekan mutasi ERP, Anda boleh menawarkan pemeriksaan jurnal/buku besar bila periode tersedia."
+        if has_ledger_role
+        else "Akun ini juga tidak memiliki izin buku besar (accounting.view_ledger); JANGAN menawarkan cek jurnal atau buku besar."
+    )
     return (
         "Fitur unggah PDF rekening koran tersedia di FastPrint ERP (BCA / Bank Mandiri), "
         "namun akun pengguna saat ini belum memiliki izin akses bank (accounting.view_bank). "
-        "Jelaskan hal ini bila pengguna menanyakan unggah PDF."
+        f"Jelaskan kekurangan izin tersebut secara langsung. {ledger_rule} "
+        "DILARANG mengalihkan pertanyaan rekonsiliasi PDF ke alat domain lain seperti marketplace atau inventori."
     )
 
 
@@ -223,10 +246,11 @@ async def fastprint_attachment_pre_hook(query, user_context, session_context, *,
     inspect = bool(current and (not query.strip() or query.startswith("[Berkas Dilampirkan:")))
     pdf_intent = bool(_PDF_INTENT.search(query))
     unrelated = bool(_UNRELATED_PDF_DOMAIN.search(query)) and not pdf_intent
+    marker_pdf_names = _extract_marker_pdf_names(query)
     attached_pdf_action = inspect or bool(current and not unrelated)
     excluded = ("reconcile_bank_statement",)
     if user_context.get("attachments_trusted") is not True:
-        if attached_pdf_action:
+        if attached_pdf_action or marker_pdf_names:
             return PreRunResult(
                 short_circuit_answer="Unggah rekening koran melalui chat ERP untuk memeriksanya.",
                 ui_metadata={"verification_status": "ERROR"},
@@ -234,20 +258,21 @@ async def fastprint_attachment_pre_hook(query, user_context, session_context, *,
             )
         return PreRunResult(
             excluded_tools=excluded,
-            prompt_context=_no_pdf_capability_hint(query, has_bank_role=False),
+            prompt_context=_no_pdf_capability_hint(query, has_bank_role=False, has_ledger_role=False),
         )
     roles = user_context.get("user_roles")
     has_bank_role = bool(roles and {"accounting.view_bank", "admin"}.intersection(roles))
+    has_ledger_role = bool(roles and {"accounting.view_ledger", "admin"}.intersection(roles))
     if not has_bank_role:
-        if attached_pdf_action:
+        if attached_pdf_action or marker_pdf_names:
             return PreRunResult(
-                short_circuit_answer="Anda tidak memiliki izin untuk memeriksa rekening koran.",
-                ui_metadata={"verification_status": "ERROR"},
+                short_circuit_answer="Anda tidak memiliki izin akses bank (accounting.view_bank) untuk memeriksa rekening koran.",
+                ui_metadata={"verification_status": "ERROR", "detected_domain": "accounting"},
                 excluded_tools=excluded,
             )
         return PreRunResult(
             excluded_tools=excluded,
-            prompt_context=_no_pdf_capability_hint(query, has_bank_role=False),
+            prompt_context=_no_pdf_capability_hint(query, has_bank_role=False, has_ledger_role=has_ledger_role),
         )
     files = {}
     for item in (
@@ -260,11 +285,24 @@ async def fastprint_attachment_pre_hook(query, user_context, session_context, *,
                 files[identifier] = item
     pdfs = list(files.values())[-50:]
     updates = {"thread_attachments": pdfs}
+    if marker_pdf_names and not current:
+        known_names = {str(item.get("filename") or "").strip().casefold() for item in pdfs}
+        if not pdfs or not any(name.casefold() in known_names for name in marker_pdf_names):
+            missing_label = ", ".join(marker_pdf_names)
+            return PreRunResult(
+                session_context=updates,
+                short_circuit_answer=(
+                    f"File PDF rekening koran ({missing_label}) belum diterima atau tidak ditemukan pada percakapan ini. "
+                    "Silakan lampirkan ulang file PDF melalui tombol lampiran lalu kirim kembali."
+                ),
+                ui_metadata={"verification_status": "ERROR", "detected_domain": "accounting"},
+                excluded_tools=excluded,
+            )
     if not pdfs:
         return PreRunResult(
             session_context=updates,
             excluded_tools=excluded,
-            prompt_context=_no_pdf_capability_hint(query, has_bank_role=True),
+            prompt_context=_no_pdf_capability_hint(query, has_bank_role=True, has_ledger_role=has_ledger_role),
         )
     attachment = _select_pdf_attachment(query, current, pdfs)
     tool_context = {**session_context.get("tool_context", {}), "bank_statement_attachment": attachment}

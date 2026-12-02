@@ -71,6 +71,26 @@ def build_chat_response(final_state: Dict[str, Any], started_at: float) -> ChatR
     )
 
 
+def request_context_telemetry_fields(
+    payload: Any,
+    *,
+    service_key_verified: Optional[bool] = None,
+) -> Dict[str, Any]:
+    """Return non-PII integer/boolean request context counts for diagnostic logs."""
+    roles = getattr(payload, "user_roles", None)
+    attachments = getattr(payload, "attachments", None)
+    thread_attachments = getattr(payload, "thread_attachments", None)
+    effective_roles = (roles if service_key_verified is True else ()) or ()
+    fields: Dict[str, Any] = {
+        "user_roles_count": len(effective_roles),
+        "attachments_count": len(attachments or ()),
+        "thread_attachments_count": len(thread_attachments or ()),
+    }
+    if service_key_verified is not None:
+        fields["service_key_verified"] = bool(service_key_verified)
+    return fields
+
+
 def emit_request_log(
     *,
     request: Request,
@@ -93,6 +113,10 @@ def emit_request_log(
     llm_payload_bytes: Optional[int] = None,
     compacted_tools_count: Optional[int] = None,
     exception_type: Optional[str] = None,
+    service_key_verified: Optional[bool] = None,
+    user_roles_count: Optional[int] = None,
+    attachments_count: Optional[int] = None,
+    thread_attachments_count: Optional[int] = None,
     metrics_registry: MetricsRegistry = default_metrics,
 ) -> None:
     """Emit a redacted JSON request log and update Prometheus request metrics."""
@@ -131,5 +155,13 @@ def emit_request_log(
         entry["compacted_tools_count"] = int(compacted_tools_count)
     if exception_type is not None:
         entry["exception_type"] = exception_type
+    if service_key_verified is not None:
+        entry["service_key_verified"] = bool(service_key_verified)
+    if user_roles_count is not None:
+        entry["user_roles_count"] = int(user_roles_count)
+    if attachments_count is not None:
+        entry["attachments_count"] = int(attachments_count)
+    if thread_attachments_count is not None:
+        entry["thread_attachments_count"] = int(thread_attachments_count)
     log_fn = logger.warning if status_label == "error" else logger.info
     log_fn("%s", json.dumps(entry, ensure_ascii=False, sort_keys=True))
