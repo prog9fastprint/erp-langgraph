@@ -208,10 +208,11 @@ class FastPrintV2Contracts(unittest.TestCase):
             "summary": {"bank_total_cr": 5500},
         }
         attachment = {"filename": "test.pdf", "file_path": "aiassistant_uploads/thread/test.pdf", "attachment_id": "pdf-1"}
+        attachment["filename"] = "Rekening Jakarta.pdf"
         self.model.ainvoke.side_effect = [_call("reconcile_bank_statement", pdf_path="invented.pdf")]
 
         response = self.chat(
-            "Tolong rekonseiliasi lampiran ini",
+            "[Berkas Dilampirkan: Rekening Jakarta.pdf] Tolong rekonseiliasi lampiran ini",
             attachments=[attachment],
             user_roles=["accounting.view_bank"],
             thread_id="pdf-typo",
@@ -221,6 +222,38 @@ class FastPrintV2Contracts(unittest.TestCase):
         params = self.erp.await_args.kwargs["params"]
         self.assertEqual(params["pdf_path"], attachment["file_path"])
         self.assertEqual(params["attachment_id"], "pdf-1")
+
+    def test_pdf_follow_up_excludes_previous_summary_and_renders_uncompacted_findings(self):
+        self.erp.return_value = {"summary": {"bank_statement_balance": 0}}
+        self.model.ainvoke.side_effect = [_call("get_bank_reconciliation_summary")]
+        first = self.chat("Ringkasan rekonsiliasi bank ERP", thread_id="pdf-follow-up")
+        self.assertEqual(first.status_code, 200)
+
+        self.erp.reset_mock()
+        self.erp.return_value = {
+            "mode": "reconcile", "statement_meta": {"bank_code": "BCA", "total_rows": 400},
+            "root_cause_findings": [{
+                "type": "UNMATCHED_ERP", "title": "Jurnal ERP Tanpa Pasangan Mutasi Bank",
+                "total_amount": 400, "items": [
+                    {"date": "2026-10-05", "amount": 1, "number": f"JE/AUDIT/{i:04d}",
+                     "description": "Pelunasan piutang pelanggan yang memerlukan pengecekan ulang"}
+                    for i in range(400)
+                ],
+            }],
+        }
+        self.model.ainvoke.side_effect = [_call("reconcile_bank_statement")]
+        attachment = {"filename": "test.pdf", "file_path": "aiassistant_uploads/thread/test.pdf"}
+        follow = self.chat(
+            "coba di semua company yang cocok dari dokumen rekonsil itu",
+            thread_id="pdf-follow-up", thread_attachments=[attachment],
+        )
+        schemas = self.bound.call_args.args[0]
+        names = {schema["function"]["name"] for schema in schemas}
+        self.assertIn("reconcile_bank_statement", names)
+        self.assertNotIn("get_bank_reconciliation_summary", names)
+        self.assertEqual(self.erp.await_args.kwargs["tool_name"], "reconcile_bank_statement")
+        self.assertIn("Temuan Akar Masalah", follow.json()["final_answer"])
+        self.assertIn("JE/AUDIT/0399", follow.json()["final_answer"])
 
     def test_missing_pdf_marker_without_attachments_short_circuits_error_in_chat_and_stream(self):
         query = "[Berkas Dilampirkan: 10. PT DWI 2026.pdf] coba rekonsil dokumen ini"

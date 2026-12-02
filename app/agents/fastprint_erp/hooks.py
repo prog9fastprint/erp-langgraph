@@ -22,7 +22,12 @@ from app.agents.fastprint_erp.followups import (
 )
 from app.agents.fastprint_erp.formatters import INCOMPLETE_TOTAL_NOTE, format_report, format_stock_by_company
 from app.agents.fastprint_erp.helpers import build_table_query_meta
-from app.agents.fastprint_erp.text_utils import is_analytical_thinking_query, resolve_tool_record_count
+from app.agents.fastprint_erp.text_utils import (
+    ATTACHMENT_MARKER,
+    is_analytical_thinking_query,
+    resolve_tool_record_count,
+    strip_attachment_marker,
+)
 from app.core.config import settings
 from app.core.context import get_current_erp_date
 from app.framework.spec import PostToolResult, PreflightResult, PreRunResult, ToolDefinition
@@ -30,7 +35,8 @@ from app.framework.spec import PostToolResult, PreflightResult, PreRunResult, To
 _CLARIFICATION = {"verification_status": "CLARIFICATION", "needs_clarification": True, "query_mode": "clarification"}
 _PDF_INTENT = re.compile(
     r"\b(?:rekonsil(?:iasi)?|rekonseiliasi|rekon|reconcil(?:e|iation)?|rekening\s*koran|bank\s*statement|"
-    r"cocok(?:kan|in)|mutasi|selisih|audit|gl|salah\s*kamar|checksum|"
+    r"cocok(?:kan|in)?|sesuai|klop|detail(?:nya)?|rincian(?:nya)?|tab(?:el|le)|bandingkan|"
+    r"dokumen|penyebab|mutasi|selisih|audit|gl|salah\s*(?:pilih\s*rekening|kamar)|checksum|"
     r"belum\s+(?:dijurnal|dicatat|cocok)|pdf|lampiran|berkas)\b",
     re.IGNORECASE,
 )
@@ -44,7 +50,6 @@ _UNRELATED_PDF_DOMAIN = re.compile(
     r"laba\s+rugi|neraca|vendor\s*bill|tagihan\s+vendor|produk\s+terlaris)\b",
     re.IGNORECASE,
 )
-_MISSING_PDF_MARKER = re.compile(r"\[Berkas\s+Dilampirkan:([^\]]+)\]", re.IGNORECASE)
 _BRANCH_SWITCH = re.compile(r"^(?:coba\s+)?(?:cek\s+)?(?:untuk|di|ke)\s+cabang\s+[a-z -]+[?.!]*$", re.I)
 _REUSE_FILTERS = {"date_from", "date_to", "as_of_date", "status", "due_status", "search", "entry_number"}
 
@@ -60,6 +65,7 @@ def _history(messages):
 
 
 def resolve_requested_scope(query, user_context, session_context):
+    query = strip_attachment_marker(query)
     named, all_branches = resolve_all_branch_company_ids(query)
     payload_id = user_context.get("company_id") or settings.DEFAULT_COMPANY_ID
     payload_ids = company_ids(user_context.get("company_ids"))
@@ -102,7 +108,7 @@ async def fastprint_erp_preflight_hook(query: str, user_context: dict) -> Prefli
 async def fastprint_branch_scope_pre_hook(query, user_context, session_context):
     requested, pinned = resolve_requested_scope(query, user_context, session_context)
     grants = user_context.get("authorized_company_ids")
-    _, all_branches = resolve_all_branch_company_ids(query)
+    _, all_branches = resolve_all_branch_company_ids(strip_attachment_marker(query))
     if all_branches and grants is None:
         return PreRunResult(
             ui_metadata=_CLARIFICATION.copy(),
@@ -158,14 +164,48 @@ def _pdf(item):
     )
 
 
-def _select_pdf_attachment(query: str, current: list[dict], pdfs: list[dict]) -> dict:
+def _is_default_attachment_prompt(query: str) -> bool:
+    return query.casefold().rstrip(".") in {"", "mohon periksa dan bantu analisis berkas ini"}
+
+
+def _attachment_references(item: dict) -> set[str]:
+    return {
+        str(value).strip().casefold()
+        for value in (
+            item.get("filename"),
+            item.get("attachment_id"),
+            str(item.get("file_path") or "").replace("\\", "/").rsplit("/", 1)[-1],
+        )
+        if value
+    }
+
+
+def _is_manual_text_recon(query: str, attachment: dict) -> bool:
+    if re.search(r"\bmutasi\s+(?:cr|db)\s*(?:[:=]\s*|(?:rp\.?\s*)?\d)", query, re.I):
+        return True
+    if re.search(r"\bmutasi\s+cr\b", query, re.I) and re.search(r"\bmutasi\s+db\b", query, re.I):
+        return True
+    filename_numbers = {
+        number for label in _attachment_references(attachment) for number in re.findall(r"\b\d{6,}\b", label)
+    }
+    account_numbers = re.findall(
+        r"\b(?:rekening(?:\s+(?:koran|bank))?|bca|mandiri|norek)\b[^\d\n]{0,40}\b(\d{6,})\b",
+        query, re.I,
+    )
+    return any(number not in filename_numbers for number in account_numbers)
+
+
+def _select_pdf_attachment(query: str, current: list[dict], pdfs: list[dict], active_id: str | None) -> dict:
     """Pick newly uploaded PDF or filename-matched PDF from thread history, falling back to latest."""
     q_low = (query or "").strip().casefold()
     candidates = current or pdfs
     if q_low:
         for item in reversed(candidates):
-            fname = str(item.get("filename") or "").strip().casefold()
-            if fname and fname in q_low:
+            if any(ref in q_low for ref in _attachment_references(item)):
+                return item
+    if not current and active_id:
+        for item in pdfs:
+            if (item.get("attachment_id") or item.get("file_path")) == active_id:
                 return item
     return candidates[-1]
 
@@ -173,7 +213,7 @@ def _select_pdf_attachment(query: str, current: list[dict], pdfs: list[dict]) ->
 def _extract_marker_pdf_names(query: str) -> list[str]:
     """Extract PDF filenames referenced in BFF '[Berkas Dilampirkan: ...]' text markers."""
     names: list[str] = []
-    for match in _MISSING_PDF_MARKER.finditer(query or ""):
+    for match in ATTACHMENT_MARKER.finditer(query or ""):
         for part in match.group(1).split(","):
             cleaned = part.strip()
             if cleaned.casefold().endswith(".pdf"):
@@ -217,7 +257,7 @@ def _pdf_choices(payload, scope, grants, user_context=None):
         {"company_id": scope} if type(scope) is int else {},
     )
     chips = sanitize_fastprint_followups(payload.get("suggested_clarifications") or [], ctx)
-    if chips:
+    if chips or "detected_branches" in (payload.get("account_detection") or {}):
         return chips
     label = COMPANY_NAME_MAP.get(scope, f"cabang {scope}")
     suggestions = [
@@ -243,9 +283,11 @@ def _pdf_choices(payload, scope, grants, user_context=None):
 async def fastprint_attachment_pre_hook(query, user_context, session_context, *, connector: FastPrintConnectorV2):
     attachments = user_context.get("attachments") or []
     current = [item for item in attachments if _pdf(item)]
-    inspect = bool(current and (not query.strip() or query.startswith("[Berkas Dilampirkan:")))
-    pdf_intent = bool(_PDF_INTENT.search(query))
-    unrelated = bool(_UNRELATED_PDF_DOMAIN.search(query)) and not pdf_intent
+    instruction = strip_attachment_marker(query)
+    inspect = bool(current and _is_default_attachment_prompt(instruction))
+    pdf_intent = bool(_PDF_INTENT.search(instruction))
+    explicit_pdf = bool(re.search(r"\b(?:pdf|lampiran|berkas)\b", instruction, re.I))
+    unrelated = bool(_UNRELATED_PDF_DOMAIN.search(instruction)) and not explicit_pdf
     marker_pdf_names = _extract_marker_pdf_names(query)
     attached_pdf_action = inspect or bool(current and not unrelated)
     excluded = ("reconcile_bank_statement",)
@@ -286,7 +328,7 @@ async def fastprint_attachment_pre_hook(query, user_context, session_context, *,
     pdfs = list(files.values())[-50:]
     updates = {"thread_attachments": pdfs}
     if marker_pdf_names and not current:
-        known_names = {str(item.get("filename") or "").strip().casefold() for item in pdfs}
+        known_names = {ref for item in pdfs for ref in _attachment_references(item)}
         if not pdfs or not any(name.casefold() in known_names for name in marker_pdf_names):
             missing_label = ", ".join(marker_pdf_names)
             return PreRunResult(
@@ -304,17 +346,37 @@ async def fastprint_attachment_pre_hook(query, user_context, session_context, *,
             excluded_tools=excluded,
             prompt_context=_no_pdf_capability_hint(query, has_bank_role=True, has_ledger_role=has_ledger_role),
         )
-    attachment = _select_pdf_attachment(query, current, pdfs)
+    attachment = _select_pdf_attachment(query, current, pdfs, session_context.get("active_bank_statement_id"))
+    attachment_key = attachment.get("attachment_id") or attachment.get("file_path")
     tool_context = {**session_context.get("tool_context", {}), "bank_statement_attachment": attachment}
     updates["tool_context"] = tool_context
+    if marker_pdf_names and _is_default_attachment_prompt(instruction):
+        inspect = True
     if not inspect:
-        if pdf_intent or (current and not unrelated):
+        if not (current or marker_pdf_names or explicit_pdf) and _is_manual_text_recon(instruction, attachment):
+            return PreRunResult(session_context=updates, excluded_tools=excluded)
+        previous_answer = next(
+            (message.content for message in reversed(_history(user_context.get("history")))
+             if isinstance(message, AIMessage)),
+            "",
+        )
+        pdf_continuation = (
+            "### Rekening Koran " in previous_answer
+            or "Pilih cakupan cabang untuk mencocokkan mutasi dengan buku besar ERP." in previous_answer
+        )
+        if marker_pdf_names or (not unrelated and (current or pdf_intent or pdf_continuation)):
+            updates["active_bank_statement_id"] = attachment_key
             label = attachment.get("filename") or "rekening.pdf"
             return PreRunResult(
                 session_context=updates, pinned_tools=("reconcile_bank_statement",),
-                prompt_context=f"Ada PDF rekening koran ({label}) dari percakapan ini. Gunakan alat rekonsiliasi saat diminta.",
+                excluded_tools=("get_bank_reconciliation_summary",),
+                prompt_context=(
+                    f"PDF rekening koran aktif ({label}). WAJIB panggil reconcile_bank_statement "
+                    "dengan mode reconcile. JANGAN panggil get_bank_reconciliation_summary. "
+                    "Kosongkan pdf_path dan attachment_id karena sistem mengisinya dari lampiran."
+                ),
             )
-        return PreRunResult(session_context=updates, excluded_tools=())
+        return PreRunResult(session_context=updates, excluded_tools=excluded if unrelated else ())
 
     company_id = session_context.get("company_id")
     grants = user_context.get("authorized_company_ids")
@@ -331,6 +393,7 @@ async def fastprint_attachment_pre_hook(query, user_context, session_context, *,
             ui_metadata={"verification_status": "ERROR"},
             excluded_tools=excluded,
         )
+    updates["active_bank_statement_id"] = attachment_key
     result = await connector.execute_tool("reconcile_bank_statement", {"mode": "inspect"}, {
         **user_context, **tool_context, "company_id": company_id, "company_ids": [company_id], "query": query,
     })
@@ -378,6 +441,13 @@ async def fastprint_post_tool_hook(
         return PostToolResult(
             {**_CLARIFICATION, "suggested_followups": chips},
             f"Jurnal `{number}` ditemukan di {', '.join(branches)}. Pilih cabang untuk melihat detailnya.",
+        )
+    if tool.name == "reconcile_bank_statement" and (
+        result.get("status") == "ACCOUNT_OUTSIDE_SCOPE" or result.get("cross_company_restricted")
+    ):
+        return PostToolResult(
+            {"verification_status": "EMPTY", "entity_links": []},
+            format_report(tool.name, result),
         )
     if result.get("cross_company_restricted"):
         found_name = result["found_company_name"]
@@ -427,6 +497,10 @@ async def fastprint_post_tool_hook(
     }
     payloads = (result.get("multi_company_results") or {}).values()
     count = resolve_tool_record_count(result) or sum(resolve_tool_record_count(row) for row in payloads)
+    if tool.name == "reconcile_bank_statement":
+        count = (result.get("statement_meta") or {}).get("total_rows") or count
+    elif tool.name == "get_bank_reconciliation_summary" and result.get("statement_found") is False:
+        count = 0
     metadata = {
         "company_id": cid, "company_ids": scope,
         "verification_status": "VALID" if count else "EMPTY",

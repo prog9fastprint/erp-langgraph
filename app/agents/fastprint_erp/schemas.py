@@ -159,15 +159,15 @@ class BankReconciliationFilterSchema(BaseModel):
 class ReconcileBankStatementFilterSchema(BaseModel):
     """Input filter schema for accounting.reconcile_bank_statement."""
     company_id: Optional[int] = Field(None, description="Company ID")
-    pdf_path: Optional[str] = Field(None, description="Path file PDF rekening koran bank (BCA / Mandiri)")
-    attachment_id: Optional[str] = Field(None, description="ID attachment PDF dari unggahan chat")
+    pdf_path: Optional[str] = Field(None, description="Kosongkan. Sistem mengisi path PDF dari lampiran aktif.")
+    attachment_id: Optional[str] = Field(None, description="Kosongkan. Sistem mengisi ID PDF dari lampiran aktif.")
     mode: Literal["inspect", "reconcile"] = Field(
         "reconcile",
         description="'inspect' untuk cek metadata & opsi klarifikasi; 'reconcile' untuk audit penuh PDF vs GL ERP",
     )
     account_codes: Optional[List[str]] = Field(None, description="Daftar kode akun bank ERP opsional")
     consolidate_branches: bool = Field(True, description="Konsolidasi seluruh cabang yang memakai rekening fisik yang sama")
-    include_cross_check: bool = Field(False, description="Cek jurnal salah kamar di akun bank 112* lainnya")
+    include_cross_check: bool = Field(True, description="Cek jurnal salah kamar di akun bank 112* lainnya")
     window_days: int = Field(3, ge=0, le=30, description="Toleransi tanggal kliring (hari)")
     mdr_rate: float = Field(0.007, ge=0.0, le=0.5, description="Tarif komisi MDR QRIS (default 0.007)")
     max_items: int = Field(50, ge=1, le=200, description="Batas jumlah item selisih per daftar")

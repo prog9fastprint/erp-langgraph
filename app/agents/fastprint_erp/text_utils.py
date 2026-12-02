@@ -4,6 +4,13 @@ import re
 from typing import Any, Dict, Optional, Set
 
 
+ATTACHMENT_MARKER = re.compile(r"\[Berkas\s+Dilampirkan:([^\]]+)\]", re.IGNORECASE)
+
+
+def strip_attachment_marker(query: str) -> str:
+    return ATTACHMENT_MARKER.sub("", query).strip()
+
+
 SENSITIVE_PARAM_KEYS: Set[str] = {
     "user_token",
     "token",

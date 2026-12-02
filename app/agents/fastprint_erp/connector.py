@@ -26,7 +26,11 @@ from app.agents.fastprint_erp.helpers import (
     resolve_relative_dates,
 )
 from app.agents.fastprint_erp.catalog import TOOL_DOMAIN_MAP
-from app.agents.fastprint_erp.text_utils import clean_product_identifier, resolve_tool_record_count
+from app.agents.fastprint_erp.text_utils import (
+    clean_product_identifier,
+    resolve_tool_record_count,
+    strip_attachment_marker,
+)
 from app.connectors.fastprint import FastPrintConnector
 from app.core.config import settings
 from app.framework.spec import KNOWLEDGE_TOOL_NAME
@@ -156,7 +160,8 @@ class FastPrintConnectorV2(FastPrintConnector):
         if tool_name not in FASTPRINT_TOOL_NAMES and tool_name != KNOWLEDGE_TOOL_NAME:
             return {"error": "Tool FastPrint tidak tersedia."}
         args = {key: value for key, value in params.items() if value is not None and key not in {
-            "company_id", "company_ids", "confirm", "user_token", "auth_token", "pdf_path", "attachment_id",
+            "company_id", "company_ids", "authorized_company_ids", "confirm", "user_token", "auth_token",
+            "pdf_path", "attachment_id", "display_filename",
         }}
         codes = [args.get("account_code"), *(args.get("account_codes") or [])]
         if any(code and not re.search(r"\d", str(code)) for code in codes):
@@ -171,7 +176,8 @@ class FastPrintConnectorV2(FastPrintConnector):
             attachment = ctx.get("bank_statement_attachment") or {}
             if not (attachment.get("file_path") or attachment.get("attachment_id")):
                 return {"error": "Lampirkan PDF rekening koran terlebih dahulu."}
-            for source, target in (("file_path", "pdf_path"), ("attachment_id", "attachment_id")):
+            for source, target in (("file_path", "pdf_path"), ("attachment_id", "attachment_id"),
+                                   ("filename", "display_filename")):
                 if attachment.get(source):
                     args[target] = attachment[source]
 
@@ -198,7 +204,17 @@ class FastPrintConnectorV2(FastPrintConnector):
             raw_je_search = str(args.get("search") or "").strip()
             if raw_je_search and _GENERIC_UNPAID_SEARCH_RE.fullmatch(raw_je_search):
                 args.pop("search", None)
-        named_branches, all_branches = resolve_all_branch_company_ids(query)
+        named_branches, all_branches = resolve_all_branch_company_ids(strip_attachment_marker(query))
+        branch_pinned = bool(ctx.get("branch_pinned") or named_branches)
+        if tool_name == "reconcile_bank_statement":
+            active = primary if primary in targets else targets[0]
+            if args.get("mode") == "inspect":
+                targets = [active]
+                if allowed:
+                    args["authorized_company_ids"] = allowed
+            elif not branch_pinned and len(allowed) > 1:
+                targets = [active, *(cid for cid in allowed if cid != active)]
+            args["consolidate_branches"] = len(targets) > 1
         scope_phrase = str(args.pop("all_companies_phrase", "")).strip()
         if (
             tool_name == "get_stock_level" and not (ctx.get("branch_pinned") or named_branches)
@@ -214,13 +230,17 @@ class FastPrintConnectorV2(FastPrintConnector):
         all_branches = all_branches or ctx.get("all_branches_requested") is True
 
         def with_scope(result, scope):
+            requested_scope = scope
+            if tool_name == "reconcile_bank_statement" and not branch_pinned:
+                evaluated = set(company_ids(result.get("erp_company_ids")))
+                scope = [cid for cid in scope if cid in evaluated] or scope
             denied = company_ids([*blocked, *(result.get("unauthorized_companies") or [])])
             errors = result.get("company_errors") or {}
             missing = [
                 cid for cid in scope
                 if result.get("error") or cid in errors or str(cid) in errors
             ]
-            actual = result.get("company_ids")
+            actual = result.get("company_ids") if tool_name != "reconcile_bank_statement" else None
             if isinstance(actual, list):
                 returned_ids = set(company_ids(actual))
                 missing.extend(cid for cid in scope if cid not in returned_ids)
@@ -232,7 +252,7 @@ class FastPrintConnectorV2(FastPrintConnector):
                 ),
                 "company_ids": scope,
                 "requested_company_ids": company_ids([
-                    *(ctx.get("requested_company_ids") or scope), *blocked,
+                    *(ctx.get("requested_company_ids") or requested_scope), *blocked,
                 ]),
                 "all_branches_requested": all_branches,
                 "unauthorized_companies": denied,
@@ -315,7 +335,7 @@ class FastPrintConnectorV2(FastPrintConnector):
             return {
                 **result, "company_id": cid, "company_name": company_name,
                 "_query_params": {key: value for key, value in scoped.items() if key not in {
-                    "pdf_path", "attachment_id", "company_id", "company_ids",
+                    "pdf_path", "attachment_id", "company_id", "company_ids", "authorized_company_ids",
                 }},
             }
 
@@ -396,7 +416,7 @@ class FastPrintConnectorV2(FastPrintConnector):
         )
         if native and len(targets) > 1 and not per_branch:
             result = await run_one(targets[0], targets)
-            if result.get("status_code") != 403:
+            if result.get("status_code") != 403 or tool_name == "reconcile_bank_statement":
                 return with_scope({**result, "is_multi_company": True, "multi_company_results": {}}, targets)
 
         top_requested_limit = None

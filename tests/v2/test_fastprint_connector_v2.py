@@ -174,6 +174,20 @@ class FastPrintConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(args["pdf_path"], "uploads/statement.pdf")
         self.assertFalse(args["consolidate_branches"])
 
+    async def test_pdf_reconcile_uses_authorized_scope_and_reports_owner_branches(self):
+        self.client.execute_tool.return_value = {"erp_company_ids": [5]}
+        context = {
+            "company_id": 4, "authorized_company_ids": [4, 5], "user_token": "user",
+            "bank_statement_attachment": {"file_path": "uploads/bank.pdf", "filename": "bank.pdf"},
+        }
+        result = await self.connector.execute_tool("reconcile_bank_statement", {}, context)
+        args = self.client.execute_tool.await_args.kwargs["params"]
+        self.assertEqual(args["company_ids"], [4, 5])
+        self.assertTrue(args["consolidate_branches"])
+        self.assertEqual(args["display_filename"], "bank.pdf")
+        self.assertEqual(result["company_ids"], [5])
+        self.assertEqual(result["missing_company_ids"], [])
+
     async def test_kas_kecil_and_combined_bank_cash_fallback(self):
         ctx = {"company_id": 4, "authorized_company_ids": [4], "user_token": "user"}
         self.client.execute_tool.side_effect = [

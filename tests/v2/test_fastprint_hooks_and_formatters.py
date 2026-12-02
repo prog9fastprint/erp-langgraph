@@ -89,7 +89,10 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
             "attachments": [attachment], "attachments_trusted": True,
             "authorized_company_ids": [3, 4], "user_roles": ["accounting.view_bank"], "user_token": "user",
         }
-        result = await fastprint_attachment_pre_hook("", context, {"company_id": 3}, connector=connector)
+        result = await fastprint_attachment_pre_hook(
+            "[Berkas Dilampirkan: bank.pdf] Mohon periksa dan bantu analisis berkas ini.",
+            context, {"company_id": 3}, connector=connector,
+        )
         self.assertIn("Rp 5.000,00", result.short_circuit_answer)
         self.assertTrue(result.ui_metadata["needs_clarification"])
         self.assertEqual(result.ui_metadata["suggested_followups"][-1]["label"], "Semua cabang")
@@ -101,7 +104,58 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
             {"company_id": 3, **result.session_context}, connector=connector,
         )
         self.assertEqual(follow.pinned_tools, ("reconcile_bank_statement",))
+        for query in ("apa datanya sudah cocok", "coba di semua company yang cocok", "bagaimana hasilnya"):
+            follow = await fastprint_attachment_pre_hook(
+                query, {**context, "attachments": [], "history": [
+                    {"role": "assistant", "content": "### Rekening Koran BCA"},
+                ]}, {"company_id": 3, **result.session_context}, connector=connector,
+            )
+            self.assertEqual(follow.pinned_tools, ("reconcile_bank_statement",))
+            self.assertEqual(follow.excluded_tools, ("get_bank_reconciliation_summary",))
+        manual = await fastprint_attachment_pre_hook(
+            "MUTASI CR 150000 dan MUTASI DB 50000", {**context, "attachments": []},
+            {"company_id": 3, **result.session_context}, connector=connector,
+        )
+        self.assertEqual(manual.excluded_tools, ("reconcile_bank_statement",))
         self.assertEqual(follow.session_context["tool_context"]["bank_statement_attachment"], attachment)
+
+    async def test_pdf_outside_scope_is_rendered_without_ledger_metrics(self):
+        result = await fastprint_post_tool_hook("coba rekonsil", tool("reconcile_bank_statement"), {}, {
+            "status": "ACCOUNT_OUTSIDE_SCOPE",
+            "cross_company_restricted": True,
+            "statement_meta": {"bank_code": "BCA", "account_number": "5122602222"},
+            "detected_branches": [{"company_id": 5, "company_name": "Makassar"}],
+        }, {}, {})
+        self.assertEqual(result.ui_metadata["verification_status"], "EMPTY")
+        self.assertEqual(result.ui_metadata["entity_links"], [])
+        self.assertIn("Makassar", result.deterministic_answer)
+        self.assertIn("Select Company", result.deterministic_answer)
+        self.assertNotIn("Buku Besar ERP", result.deterministic_answer)
+
+    def test_pdf_report_renders_structured_findings_and_adjustments(self):
+        answer = format_report("reconcile_bank_statement", {
+            "statement_meta": {"bank_code": "BCA"},
+            "summary": {"matched_count": 4, "bank_total_cr": 125000},
+            "root_cause_findings": [{
+                "type": "SAME_ACCOUNT_CONTRA", "title": "Kesalahan Input Jurnal",
+                "total_amount": 25000, "total_credit": 25000,
+                "items": [{"date": "2026-10-05", "debit": 25000, "credit": 25000,
+                           "number": "JE/123", "account_code": "11201MDN", "clean_label": "PURBA"}],
+            }],
+            "recommended_adjustments": [{"tanggal": "2026-10-05", "nominal": 25000}],
+        })
+        for text in ("Temuan Akar Masalah (Penyebab Selisih)", "1. **Kesalahan Input Jurnal**",
+                     "05/10", "JE/123", "11201MDN", "PURBA", "Cocok 4", "Rekomendasi Jurnal Penyesuaian"):
+            self.assertIn(text, answer)
+
+    def test_summary_without_bank_statement_does_not_present_statement_balance_as_zero(self):
+        answer = format_report("get_bank_reconciliation_summary", {
+            "statement_found": False,
+            "summary": {"bank_statement_balance": 0, "erp_book_balance": 125000, "difference": -125000},
+        })
+        self.assertIn("Data BankStatement belum tersedia", answer)
+        self.assertNotIn("Rp 0,00", answer)
+        self.assertIn("Rp 125.000,00", answer)
 
     async def test_duplicate_document_chips_and_raw_tool_sanitizer(self):
         post = await fastprint_post_tool_hook("Cek jurnal", tool("get_journal_entries"), {}, {
@@ -243,9 +297,21 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(res.pinned_tools, ("reconcile_bank_statement",))
                 self.assertEqual(res.session_context["tool_context"]["bank_statement_attachment"], mandiri)
 
+        for query in (
+            "tampilkan MUTASI CR dan MUTASI DB dari laporan PDF ini",
+            "audit selisih Shopee pada PDF ini",
+        ):
+            result = await fastprint_attachment_pre_hook(query, context, session, connector=connector)
+            self.assertEqual(result.pinned_tools, ("reconcile_bank_statement",))
+
         named = await fastprint_attachment_pre_hook("rekon bca_apr.pdf", context, session, connector=connector)
         self.assertEqual(named.pinned_tools, ("reconcile_bank_statement",))
         self.assertEqual(named.session_context["tool_context"]["bank_statement_attachment"], bca)
+
+        follow = await fastprint_attachment_pre_hook(
+            "apa sudah cocok", context, named.session_context, connector=connector,
+        )
+        self.assertEqual(follow.session_context["tool_context"]["bank_statement_attachment"], bca)
 
         unrelated = await fastprint_attachment_pre_hook(
             "cek stok SKU 2610128",
@@ -254,7 +320,7 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
             connector=connector,
         )
         self.assertEqual(unrelated.pinned_tools, ())
-        self.assertEqual(unrelated.excluded_tools, ())
+        self.assertEqual(unrelated.excluded_tools, ("reconcile_bank_statement",))
         self.assertEqual(unrelated.session_context["tool_context"]["bank_statement_attachment"], bca)
         connector.execute_tool.assert_not_awaited()
 

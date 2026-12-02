@@ -165,6 +165,10 @@ def _summary(data):
     return summary
 
 
+_NO_BANK_STATEMENT = "Data BankStatement belum tersedia di ERP untuk jurnal dan periode ini."
+_BANK_STATEMENT_METRICS = {"bank_statement_balance", "difference"}
+
+
 def _report(name, data, title=None, *, partial_scope=False):
     label, metrics = REPORTS[name]
     lines = [f"### {label} ({_cell(title or _company(data))})"]
@@ -176,6 +180,9 @@ def _report(name, data, title=None, *, partial_scope=False):
     elif data.get("date_from") or data.get("date_to"):
         lines.append(f"Periode {_cell(data.get('date_from'))} s/d {_cell(data.get('date_to'))}")
     values = _summary(data)
+    if name == "get_bank_reconciliation_summary" and values.get("statement_found") is False:
+        lines.append(_NO_BANK_STATEMENT)
+        values = {key: value for key, value in values.items() if key not in _BANK_STATEMENT_METRICS}
     parsed = {key: _number(values.get(key)) for key, _ in metrics}
     has_malformed = any(values.get(key) is not None and parsed[key] is None for key, _ in metrics)
     has_any_valid = any(val is not None for val in parsed.values())
@@ -249,6 +256,14 @@ def _multi_report(name, data, branches):
         if len(matches) == 1:
             lines.append(f"{ {'as_of_date': 'Posisi per', 'date_from': 'Dari', 'date_to': 'Sampai'}[key] } {_cell(next(iter(matches)))}")
     summaries = {cid: _summary(branch) for cid, branch in branches.items()}
+    without_statement = {
+        cid for cid, summary in summaries.items()
+        if name == "get_bank_reconciliation_summary" and summary.get("statement_found") is False
+    }
+    for cid in without_statement:
+        summaries[cid] = {
+            key: value for key, value in summaries[cid].items() if key not in _BANK_STATEMENT_METRICS
+        }
     row_ids = list(dict.fromkeys((*targets, *missing)))
     amounts = {
         cid: {key: _number(summaries.get(cid, {}).get(key)) for key, _ in metrics}
@@ -273,7 +288,10 @@ def _multi_report(name, data, branches):
     incomplete = (
         bool(missing)
         or has_malformed_percent
-        or any(amounts[cid][key] is None for cid in row_ids for key in required_keys)
+        or any(
+            amounts[cid][key] is None for cid in row_ids for key in required_keys
+            if not (cid in without_statement and key in _BANK_STATEMENT_METRICS)
+        )
     )
     if not incomplete and amounts and name != "get_bank_reconciliation_summary":
         totals = [
@@ -282,6 +300,9 @@ def _multi_report(name, data, branches):
         ]
         rows.append(("Total", *totals))
     _table(lines, ("Cabang", *(metric for _, metric in metrics)), rows)
+    if without_statement:
+        names = ", ".join(_cell(_company(branches[cid], cid)) for cid in row_ids if cid in without_statement)
+        lines.append(f"\n{_NO_BANK_STATEMENT} Cabang {names}.")
     if name in {"get_profit_and_loss", "get_balance_sheet", "get_account_balance"}:
         for cid, result in branches.items():
             if any(result.get(key) for key in ("breakdown", "unbalanced_entries", "accounts")):
@@ -295,6 +316,40 @@ def _format_mc_get_bank_reconciliation_summary(data, branches):
     return _multi_report("get_bank_reconciliation_summary", data, branches)
 
 
+def _pdf_branch_names(branches):
+    return ", ".join(_cell(_company(branch)) for branch in branches)
+
+
+def _pdf_date(value):
+    raw = str(value or "")
+    if len(raw) == 10 and raw[4] == raw[7] == "-":
+        return f"{raw[8:10]}/{raw[5:7]}"
+    return _cell(value)
+
+
+def _pdf_finding_item(row):
+    if "debit" in row and "credit" in row:
+        amount = f"Debit {_value(row['debit'])} · Kredit {_value(row['credit'])}"
+    else:
+        amount = _value(row.get("amount"))
+    details = [
+        _pdf_date(row.get("date") or row.get("bank_date")),
+        amount,
+        _cell(row.get("clean_label") or row.get("description") or row.get("bank_desc") or row.get("reference")),
+    ]
+    for value in (
+        row.get("number") or row.get("erp_number"),
+        row.get("account_code") or row.get("erp_account_code"),
+        row.get("company_name") or row.get("erp_company"),
+        row.get("direction"),
+    ):
+        if value:
+            details.append(_cell(value))
+    if row.get("reference") and row["reference"] != row.get("number"):
+        details.append(_cell(row["reference"]))
+    return " · ".join(details)
+
+
 def format_pdf(data, *, partial_scope=False):
     meta = data.get("statement_meta") or {}
     balance = f"Saldo awal {_value(meta.get('saldo_awal'))} · Saldo akhir {_value(meta.get('saldo_akhir'))}"
@@ -303,10 +358,36 @@ def format_pdf(data, *, partial_scope=False):
     gate = (data.get("checksum_gate") or {}).get("passed")
     if gate is not None:
         lines.append(f"Validasi pembacaan PDF: {'Lulus' if gate is True else 'Perlu diperiksa'}")
-    if data.get("mode") == "inspect":
-        lines.append("\nPilih cakupan cabang untuk mencocokkan mutasi dengan buku besar ERP.")
-        return "\n".join(lines)
     state = data.get("status")
+    access_note = "Centang cabang terkait melalui dropdown *Select Company* di navbar jika Anda memiliki akses."
+    if state == "ACCOUNT_OUTSIDE_SCOPE" or data.get("cross_company_restricted"):
+        lines.append("\n#### Akun Di Luar Cakupan Cabang Aktif")
+        if branches := _list(data, "detected_branches"):
+            lines.append(f"Cabang pemilik rekening di ERP: {_pdf_branch_names(branches)}.")
+        lines.append(access_note)
+        return "\n".join(lines)
+    if data.get("mode") == "inspect":
+        detection = data.get("account_detection") or {}
+        if accounts := _list(detection, "matched_accounts"):
+            _table(lines, ("Kode Akun", "Akun ERP", "Cabang"), [
+                (row.get("code"), row.get("name"), _pdf_branch_names(_list(row, "companies")))
+                for row in accounts
+            ])
+        branches = _list(detection, "detected_branches")
+        authorized = _list(detection, "authorized_branches")
+        if branches:
+            lines.append(f"Cabang pemilik rekening di ERP: {_pdf_branch_names(branches)}.")
+            if detection.get("active_company_has_account") is False:
+                lines.append("Rekening ini tidak terdaftar pada cabang aktif.")
+            if len(branches) > len(authorized):
+                lines.append(access_note)
+        if authorized or "authorized_branches" not in detection:
+            lines.append("\nPilih cakupan cabang untuk mencocokkan mutasi dengan buku besar ERP.")
+        return "\n".join(lines)
+    if accounts := _list(data, "erp_accounts_used"):
+        _table(lines, ("Kode Akun", "Akun ERP", "Cabang"), [
+            (row.get("account_code"), row.get("account_name"), _company(row)) for row in accounts
+        ])
     if state and not partial_scope:
         lines.append(f"Status rekonsiliasi: {'KLOP 100%' if state == 'KLOP_100' else _cell(state)}")
     s = {} if partial_scope else _summary(data)
@@ -314,20 +395,51 @@ def format_pdf(data, *, partial_scope=False):
         ("Uang masuk", _value(s.get("bank_total_cr")), _value(s.get("erp_total_debit")), _value(s.get("difference_inflow"))),
         ("Uang keluar", _value(s.get("bank_total_db")), _value(s.get("erp_total_credit")), _value(s.get("difference_outflow"))),
     ])
-    for key, title in (
-        ("unmatched_bank_inflows", "Uang masuk tanpa jurnal cocok"),
-        ("unmatched_bank_outflows", "Uang keluar tanpa jurnal cocok"),
-        ("unmatched_erp_entries", "Jurnal ERP tanpa mutasi cocok"),
-        ("cross_account_suspects", "Dugaan tercatat di rekening lain"),
-    ):
-        rows = _list(data, key)
-        if rows:
-            lines.append(f"\n#### {title}")
-            _table(lines, ("Tanggal", "Referensi", "Nominal", "Keterangan"), [
-                (row.get("date") or row.get("bank_date"), row.get("number") or row.get("erp_number"),
-                 _value(row.get("amount")), row.get("description") or row.get("diagnosis") or row.get("rule"))
-                for row in rows
-            ])
+    counts = [
+        f"{label} {_value(s[key], key)}"
+        for key, label in (
+            ("matched_count", "Cocok"),
+            ("unmatched_bank_inflows_count", "Uang masuk tanpa jurnal"),
+            ("unmatched_bank_outflows_count", "Uang keluar tanpa jurnal"),
+            ("unmatched_erp_count", "Jurnal tanpa mutasi"),
+            ("same_account_contra_count", "Jurnal contra"),
+            ("cross_account_suspects_count", "Dugaan salah rekening"),
+        )
+        if s.get(key) is not None
+    ]
+    if counts:
+        lines.extend(("", " · ".join(counts)))
+    if findings := _list(data, "root_cause_findings"):
+        lines.extend(("", "#### Temuan Akar Masalah (Penyebab Selisih)", ""))
+        for number, finding in enumerate(findings, 1):
+            total = _value(finding.get("total_amount"))
+            if finding.get("type") == "SAME_ACCOUNT_CONTRA":
+                total = f"Debit {total} · Kredit {_value(finding.get('total_credit'))}"
+            lines.append(f"{number}. **{_cell(finding.get('title'))}** ({total})")
+            if finding.get("type") == "SAME_ACCOUNT_CONTRA":
+                lines.append("   - Jurnal ini menambah total debit dan kredit buku besar.")
+            lines.extend(f"   - {_pdf_finding_item(row)}" for row in _list(finding, "items"))
+    elif "root_cause_findings" not in data:
+        for key, title in (
+            ("unmatched_bank_inflows", "Uang masuk tanpa jurnal cocok"),
+            ("unmatched_bank_outflows", "Uang keluar tanpa jurnal cocok"),
+            ("unmatched_erp_entries", "Jurnal ERP tanpa mutasi cocok"),
+            ("cross_account_suspects", "Dugaan tercatat di rekening lain"),
+        ):
+            if rows := _list(data, key):
+                lines.append(f"\n#### {title}")
+                _table(lines, ("Tanggal", "Referensi", "Nominal", "Keterangan"), [
+                    (row.get("date") or row.get("bank_date"), row.get("number") or row.get("erp_number"),
+                     _value(row.get("amount")), row.get("description") or row.get("diagnosis") or row.get("rule"))
+                    for row in rows
+                ])
+    if adjustments := _list(data, "recommended_adjustments"):
+        lines.append("\n#### Rekomendasi Jurnal Penyesuaian")
+        _table(lines, ("Tanggal", "Jenis", "Akun Debit", "Akun Kredit", "Nominal", "Keterangan"), [
+            (row.get("tanggal"), row.get("tipe_penyesuaian"), row.get("akun_debit"),
+             row.get("akun_kredit"), _value(row.get("nominal")), row.get("keterangan"))
+            for row in adjustments
+        ])
     return "\n".join(lines)
 
 
