@@ -170,7 +170,7 @@ CORE_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             "ringkasan bank recon dan selisih saldo buku vs bank",
             "lihat mutasi bank belum terekonsiliasi minggu ini",
         ],
-        "negative_hints": "Bukan untuk sekadar cek saldo akhir akun kas/bank COA (gunakan get_account_balance) atau settlement dana dompet marketplace (gunakan get_cashflow_and_balance_summary).",
+        "negative_hints": "Bukan untuk sekadar cek saldo akhir akun kas/bank COA (gunakan get_account_balance), settlement dana dompet marketplace (gunakan get_cashflow_and_balance_summary), atau rekonsiliasi file PDF rekening koran yang diunggah (gunakan reconcile_bank_statement).",
         "required_permission": "accounting.view_bank",
         "is_write": False,
     },
@@ -179,7 +179,7 @@ CORE_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
         "domain": "accounting",
         "description": "Inspeksi dan audit rekonsiliasi lengkap file PDF rekening koran bank (BCA / Bank Mandiri) terhadap General Ledger ERP multi-cabang, lengkap dengan Golden Checksum Gate dan diagnosis akar masalah selisih (MDR QRIS, tarikan cek tunai, pajak NTPN, biaya buku cek, salah kamar).",
         "schema_cls": ReconcileBankStatementFilterSchema,
-        "keywords": ["rekening koran pdf", "audit rekening koran", "rekonsiliasi pdf", "lampiran pdf", "mutasi bank pdf"],
+        "keywords": ["rekening koran pdf", "audit rekening koran", "rekonsiliasi pdf", "lampiran pdf", "mutasi bank pdf", "upload pdf", "unggah pdf", "rekon pdf", "reconcile pdf", "bank statement"],
         "sample_queries": [
             "periksa dan rekonsiliasi file PDF rekening koran bank ini",
             "cek mutasi PDF rekening koran yang belum dijurnal di ERP",

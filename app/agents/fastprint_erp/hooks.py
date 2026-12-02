@@ -28,7 +28,22 @@ from app.core.context import get_current_erp_date
 from app.framework.spec import PostToolResult, PreflightResult, PreRunResult, ToolDefinition
 
 _CLARIFICATION = {"verification_status": "CLARIFICATION", "needs_clarification": True, "query_mode": "clarification"}
-_PDF_INTENT = re.compile(r"\b(?:rekonsiliasi|rekening koran|cocokkan|mutasi|selisih|audit|gl)\b", re.IGNORECASE)
+_PDF_INTENT = re.compile(
+    r"\b(?:rekonsil(?:iasi)?|rekonseiliasi|rekon|reconcil(?:e|iation)?|rekening\s*koran|bank\s*statement|"
+    r"cocok(?:kan|in)|mutasi|selisih|audit|gl|salah\s*kamar|checksum|"
+    r"belum\s+(?:dijurnal|dicatat|cocok)|pdf|lampiran|berkas)\b",
+    re.IGNORECASE,
+)
+_PDF_CAPABILITY_QUERY = re.compile(
+    r"\b(?:pdf|upload|unggah|lampir(?:kan|an)?|berkas|rekening\s*koran|bank\s*statement|"
+    r"rekonsil(?:iasi)?|rekonseiliasi|rekon|reconcil(?:e|iation)?)\b",
+    re.IGNORECASE,
+)
+_UNRELATED_PDF_DOMAIN = re.compile(
+    r"\b(?:stok|stock|sku|warehouse|gudang|sales\s*order|shopee|tiktok|tokopedia|lazada|"
+    r"laba\s+rugi|neraca|vendor\s*bill|tagihan\s+vendor|produk\s+terlaris)\b",
+    re.IGNORECASE,
+)
 _BRANCH_SWITCH = re.compile(r"^(?:coba\s+)?(?:cek\s+)?(?:untuk|di|ke)\s+cabang\s+[a-z -]+[?.!]*$", re.I)
 _REUSE_FILTERS = {"date_from", "date_to", "as_of_date", "status", "due_status", "search", "entry_number"}
 
@@ -132,7 +147,44 @@ async def fastprint_branch_scope_pre_hook(query, user_context, session_context):
 def _pdf(item):
     if not isinstance(item, dict):
         return False
-    return any(str(item.get(key) or "").casefold().endswith(".pdf") for key in ("filename", "ext"))
+    ext = str(item.get("ext") or "").strip().casefold().lstrip(".")
+    mime = str(item.get("mime_type") or "").strip().casefold()
+    if ext == "pdf" or mime == "application/pdf":
+        return True
+    return any(
+        str(item.get(key) or "").strip().casefold().endswith(".pdf")
+        for key in ("filename", "file_path")
+    )
+
+
+def _select_pdf_attachment(query: str, current: list[dict], pdfs: list[dict]) -> dict:
+    """Pick newly uploaded PDF or filename-matched PDF from thread history, falling back to latest."""
+    q_low = (query or "").strip().casefold()
+    candidates = current or pdfs
+    if q_low:
+        for item in reversed(candidates):
+            fname = str(item.get("filename") or "").strip().casefold()
+            if fname and fname in q_low:
+                return item
+    return candidates[-1]
+
+
+def _no_pdf_capability_hint(query: str, *, has_bank_role: bool) -> str:
+    """Return role-aware guidance when the user asks about PDF reconciliation without an attachment."""
+    if not query or not _PDF_CAPABILITY_QUERY.search(query):
+        return ""
+    if has_bank_role:
+        return (
+            "Belum ada file PDF rekening koran pada percakapan ini. Pengguna memiliki izin akses bank: "
+            "jika menanyakan cara atau dukungan unggah PDF, jelaskan bahwa FastPrint ERP mendukung unggah PDF "
+            "rekening koran (BCA / Bank Mandiri) langsung di chat ini; jika pengguna memberikan teks mutasi tanpa PDF, "
+            "cocokkan lewat get_account_balance dan get_general_ledger."
+        )
+    return (
+        "Fitur unggah PDF rekening koran tersedia di FastPrint ERP (BCA / Bank Mandiri), "
+        "namun akun pengguna saat ini belum memiliki izin akses bank (accounting.view_bank). "
+        "Jelaskan hal ini bila pengguna menanyakan unggah PDF."
+    )
 
 
 def _pdf_choices(payload, scope, grants, user_context=None):
@@ -169,24 +221,34 @@ async def fastprint_attachment_pre_hook(query, user_context, session_context, *,
     attachments = user_context.get("attachments") or []
     current = [item for item in attachments if _pdf(item)]
     inspect = bool(current and (not query.strip() or query.startswith("[Berkas Dilampirkan:")))
+    pdf_intent = bool(_PDF_INTENT.search(query))
+    unrelated = bool(_UNRELATED_PDF_DOMAIN.search(query)) and not pdf_intent
+    attached_pdf_action = inspect or bool(current and not unrelated)
     excluded = ("reconcile_bank_statement",)
     if user_context.get("attachments_trusted") is not True:
-        if inspect:
+        if attached_pdf_action:
             return PreRunResult(
                 short_circuit_answer="Unggah rekening koran melalui chat ERP untuk memeriksanya.",
                 ui_metadata={"verification_status": "ERROR"},
                 excluded_tools=excluded,
             )
-        return PreRunResult(excluded_tools=excluded)
+        return PreRunResult(
+            excluded_tools=excluded,
+            prompt_context=_no_pdf_capability_hint(query, has_bank_role=False),
+        )
     roles = user_context.get("user_roles")
-    if not roles or not {"accounting.view_bank", "admin"}.intersection(roles):
-        if inspect:
+    has_bank_role = bool(roles and {"accounting.view_bank", "admin"}.intersection(roles))
+    if not has_bank_role:
+        if attached_pdf_action:
             return PreRunResult(
                 short_circuit_answer="Anda tidak memiliki izin untuk memeriksa rekening koran.",
                 ui_metadata={"verification_status": "ERROR"},
                 excluded_tools=excluded,
             )
-        return PreRunResult(excluded_tools=excluded)
+        return PreRunResult(
+            excluded_tools=excluded,
+            prompt_context=_no_pdf_capability_hint(query, has_bank_role=False),
+        )
     files = {}
     for item in (
         *(session_context.get("thread_attachments") or []),
@@ -198,19 +260,23 @@ async def fastprint_attachment_pre_hook(query, user_context, session_context, *,
                 files[identifier] = item
     pdfs = list(files.values())[-50:]
     updates = {"thread_attachments": pdfs}
-    if not inspect and not (pdfs and _PDF_INTENT.search(query)):
+    if not pdfs:
         return PreRunResult(
             session_context=updates,
-            excluded_tools=() if pdfs else ("reconcile_bank_statement",),
+            excluded_tools=excluded,
+            prompt_context=_no_pdf_capability_hint(query, has_bank_role=True),
         )
-    attachment = (current or pdfs)[-1]
+    attachment = _select_pdf_attachment(query, current, pdfs)
     tool_context = {**session_context.get("tool_context", {}), "bank_statement_attachment": attachment}
     updates["tool_context"] = tool_context
     if not inspect:
-        return PreRunResult(
-            session_context=updates, pinned_tools=("reconcile_bank_statement",),
-            prompt_context="Ada PDF rekening koran dari percakapan ini. Gunakan alat rekonsiliasi saat diminta.",
-        )
+        if pdf_intent or (current and not unrelated):
+            label = attachment.get("filename") or "rekening.pdf"
+            return PreRunResult(
+                session_context=updates, pinned_tools=("reconcile_bank_statement",),
+                prompt_context=f"Ada PDF rekening koran ({label}) dari percakapan ini. Gunakan alat rekonsiliasi saat diminta.",
+            )
+        return PreRunResult(session_context=updates, excluded_tools=())
 
     company_id = session_context.get("company_id")
     grants = user_context.get("authorized_company_ids")

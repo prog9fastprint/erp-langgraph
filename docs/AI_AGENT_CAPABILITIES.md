@@ -17,7 +17,7 @@ flowchart LR
 
 - **UI Chat & Proxy** (`ERP/modules/aiassistant`, branch `origin/dev`): Menangani sesi login superuser, riwayat thread per user, streaming SSE, modal tabel Tabulator/export Excel, quick prompts kontekstual, dan `/undo`.
 - **Orchestrator** (`erp-langgraph`): Menjalankan pipeline `StateGraph` (`summarizer -> router -> extractor -> tool_node / rag_node -> verifier -> synthesizer`), multi-cabang, multi-pertanyaan paralel, disambiguasi klarifikasi, dan failover LLM.
-- **Tools Layer** (`ERP/ai_tools`, branch `origin/dev`): Menyediakan **35 tool native** (ditambah alias `fetch_vendor_invoices`) yang semuanya bersifat **Read-Only** (`is_write=False`) dengan validasi akses cabang (`validate_company_access`).
+- **Tools Layer** (`ERP/ai_tools`, branch `origin/dev`): Menyediakan **36 tool native** (ditambah alias `fetch_vendor_invoices`) yang semuanya bersifat **Read-Only** (`is_write=False`) dengan validasi akses cabang (`validate_company_access`).
 
 ---
 
@@ -42,7 +42,7 @@ AI Agent mendukung pencarian per cabang tertentu maupun lintas cabang (*"semua c
 
 | Kategori / Domain | Jumlah | Status |
 | :--- | :---: | :--- |
-| Accounting | 7 tool (+1 alias) | Aktif (Read-Only) |
+| Accounting | 8 tool (+1 alias) | Aktif (Read-Only) |
 | Inventory | 12 tool | Aktif (Read-Only) |
 | Sales | 5 tool | Aktif (Read-Only) |
 | Marketplace | 11 tool | Aktif (Read-Only) |
@@ -54,7 +54,7 @@ AI Agent mendukung pencarian per cabang tertentu maupun lintas cabang (*"semua c
 
 ## Bagian A: Kapabilitas Aktif Saat Ini
 
-### 1. Accounting (7 Tool + 1 Alias)
+### 1. Accounting (8 Tool + 1 Alias)
 
 | Fitur / Kemampuan | Deskripsi & Cakupan Data | Contoh Prompt | Batasan / Catatan | Referensi Teknis |
 | :--- | :--- | :--- | :--- | :--- |
@@ -65,6 +65,7 @@ AI Agent mendukung pencarian per cabang tertentu maupun lintas cabang (*"semua c
 | **Laporan Neraca (Balance Sheet)** | Posisi total Aset, Liabilitas, dan Ekuitas per tanggal cut-off (`as_of_date`). | *"Lihat neraca keuangan cabang Bandung akhir bulan lalu"* | Read-only; mendukung rincian hierarki akun jika diminta. | `accounting.get_balance_sheet` |
 | **Tagihan & Hutang Vendor (AP)** | Daftar tagihan pemasok (*Vendor Bills*), status bayar, dan filter jatuh tempo (`overdue` / `due_soon`). | *"Cek daftar tagihan vendor yang overdue bulan ini"* | Khusus hutang ke vendor/supplier, bukan tagihan piutang customer. | `accounting.get_vendor_bills` |
 | **Rekonsiliasi Bank** | Ringkasan rekonsiliasi saldo buku vs rekening koran bank dan transaksi yang belum cocok. | *"Cek status rekonsiliasi Bank BCA bulan ini"* | Read-only; membutuhkan nama bank/jurnal yang sesuai di ERP. | `accounting.get_bank_reconciliation_summary` |
+| **Rekonsiliasi Rekening Koran PDF** | Inspeksi dan audit lengkap file PDF rekening koran bank (BCA / Bank Mandiri) terhadap GL ERP multi-cabang beserta Golden Checksum Gate dan diagnosis selisih. | Unggah file PDF rekening koran di chat → pilih cabang (`inspect` → `reconcile`) | Read-only; memerlukan izin `accounting.view_bank` (atau `admin`) dan attachment terpercaya dari BFF ERP. | `accounting.reconcile_bank_statement` |
 
 ### 2. Inventory (12 Tool)
 

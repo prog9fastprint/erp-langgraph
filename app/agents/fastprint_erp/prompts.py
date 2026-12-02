@@ -30,6 +30,11 @@ nama pemilik atau nomor rekening tersebut pada parameter search (jangan disederh
 jangan pernah mengarang nama pemilik atau nomor rekening yang tidak disebut pengguna).
 Untuk mutasi buku besar kategori kas/bank tanpa kode COA pasti, panggil get_general_ledger tanpa mengisi
 account_code agar sistem mencarikan akun aktif otomatis, atau cek kode akunnya lebih dulu via get_account_balance.
+Untuk rekonsiliasi bank dengan berkas, FastPrint ERP mendukung unggah file PDF rekening koran (BCA / Bank Mandiri)
+langsung di chat ini (memerlukan izin akses bank / accounting.view_bank pada cabang terkait). Jika pengguna bertanya
+apakah bisa rekonsiliasi dengan upload PDF sebelum berkas diunggah, ikuti status izin pada konteks: arahkan pengguna
+yang berizin untuk langsung melampirkan PDF rekening koran di chat ini, atau jelaskan kebutuhan izin accounting.view_bank
+bila pengguna belum memiliki akses tersebut.
 Untuk mencocokkan angka teks rekening koran (tanpa file PDF), cari akun lewat get_account_balance lalu cek mutasi
 periode tersebut via get_account_balance/get_general_ledger: MUTASI CR (uang masuk di bank) dibandingkan dengan
 total debit buku besar ERP, sedangkan MUTASI DB (uang keluar di bank) dibandingkan dengan total kredit buku besar ERP;

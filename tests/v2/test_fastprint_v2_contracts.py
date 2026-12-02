@@ -173,3 +173,51 @@ class FastPrintV2Contracts(unittest.TestCase):
         params = self.erp.await_args.kwargs["params"]
         self.assertEqual(params["pdf_path"], attachment["file_path"])
         self.assertEqual(params["attachment_id"], "pdf-1")
+
+    def test_pdf_capability_question_receives_pdf_guidance_in_chat_and_stream(self):
+        answer = "Ya, Anda dapat mengunggah file PDF rekening koran BCA atau Mandiri langsung di chat ini."
+        self.model.ainvoke.side_effect = [AIMessage(content=answer), AIMessage(content=answer)]
+
+        plain = self.chat(
+            "apa aku bisa rekonseiliasi dengan upload pdf",
+            user_roles=["accounting.view_bank"],
+        )
+        self.assertEqual(plain.status_code, 200)
+        self.assertEqual(plain.json()["final_answer"], answer)
+
+        bound_names = {schema["function"]["name"] for schema in self.bound.call_args.args[0]}
+        self.assertNotIn("reconcile_bank_statement", bound_names)
+        system_prompt = self.model.ainvoke.call_args.args[0][0].content
+        self.assertIn("mendukung unggah file PDF rekening koran", system_prompt)
+        self.assertIn("Pengguna memiliki izin akses bank", system_prompt)
+
+        stream = self.chat(
+            "apa aku bisa rekonseiliasi dengan upload pdf",
+            user_roles=["accounting.view_bank"],
+            stream=True,
+        )
+        self.assertEqual(stream.status_code, 200)
+        complete = next(payload for event, payload in _parse_sse(stream.text) if event == "complete")
+        self.assertEqual(complete["final_answer"], answer)
+        self.erp.assert_not_awaited()
+
+    def test_pdf_attach_with_typo_query_dispatches_reconcile_directly(self):
+        self.erp.return_value = {
+            "mode": "reconcile",
+            "statement_meta": {"bank_code": "BCA"},
+            "summary": {"bank_total_cr": 5500},
+        }
+        attachment = {"filename": "test.pdf", "file_path": "aiassistant_uploads/thread/test.pdf", "attachment_id": "pdf-1"}
+        self.model.ainvoke.side_effect = [_call("reconcile_bank_statement", pdf_path="invented.pdf")]
+
+        response = self.chat(
+            "Tolong rekonseiliasi lampiran ini",
+            attachments=[attachment],
+            user_roles=["accounting.view_bank"],
+            thread_id="pdf-typo",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Rp 5.500,00", response.json()["final_answer"])
+        params = self.erp.await_args.kwargs["params"]
+        self.assertEqual(params["pdf_path"], attachment["file_path"])
+        self.assertEqual(params["attachment_id"], "pdf-1")

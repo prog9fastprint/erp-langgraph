@@ -199,6 +199,92 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
             connector=connector,
         )
         self.assertEqual(with_pdf.excluded_tools, ())
+        self.assertEqual(
+            with_pdf.session_context["tool_context"]["bank_statement_attachment"],
+            {"filename": "bca.pdf", "file_path": "u/bca.pdf"},
+        )
+
+    async def test_pdf_capability_question_injects_role_aware_hint_without_pdf(self):
+        connector = Mock(execute_tool=AsyncMock())
+        allowed = await fastprint_attachment_pre_hook(
+            "apa aku bisa rekonseiliasi dengan upload pdf",
+            {"attachments_trusted": True, "user_roles": ["accounting.view_bank"]},
+            {"company_id": 3},
+            connector=connector,
+        )
+        self.assertEqual(allowed.excluded_tools, ("reconcile_bank_statement",))
+        self.assertIn("mendukung unggah PDF", allowed.prompt_context)
+
+        denied = await fastprint_attachment_pre_hook(
+            "apa aku bisa rekonseiliasi dengan upload pdf",
+            {"attachments_trusted": True, "user_roles": ["sales.view_orders"]},
+            {"company_id": 3},
+            connector=connector,
+        )
+        self.assertEqual(denied.excluded_tools, ("reconcile_bank_statement",))
+        self.assertIn("belum memiliki izin akses bank (accounting.view_bank)", denied.prompt_context)
+        connector.execute_tool.assert_not_awaited()
+
+    async def test_pdf_variants_typos_filename_selection_and_unrelated_query(self):
+        connector = Mock(execute_tool=AsyncMock())
+        bca = {"filename": "bca_apr.pdf", "file_path": "u/bca_apr.pdf", "ext": "pdf"}
+        mandiri = {"filename": "mandiri_mei", "file_path": "u/mandiri_mei.pdf", "mime_type": "application/pdf"}
+        context = {"attachments_trusted": True, "user_roles": ["accounting.view_bank"]}
+        session = {"company_id": 3, "thread_attachments": [bca, mandiri]}
+
+        for query in (
+            "Tolong rekonseiliasi lampiran ini",
+            "rekonsil pdf ini",
+            "reconcile bank statement",
+            "cek mutasi berkas ini",
+        ):
+            with self.subTest(query=query):
+                res = await fastprint_attachment_pre_hook(query, context, session, connector=connector)
+                self.assertEqual(res.pinned_tools, ("reconcile_bank_statement",))
+                self.assertEqual(res.session_context["tool_context"]["bank_statement_attachment"], mandiri)
+
+        named = await fastprint_attachment_pre_hook("rekon bca_apr.pdf", context, session, connector=connector)
+        self.assertEqual(named.pinned_tools, ("reconcile_bank_statement",))
+        self.assertEqual(named.session_context["tool_context"]["bank_statement_attachment"], bca)
+
+        unrelated = await fastprint_attachment_pre_hook(
+            "cek stok SKU 2610128",
+            {**context, "attachments": [bca]},
+            {"company_id": 3},
+            connector=connector,
+        )
+        self.assertEqual(unrelated.pinned_tools, ())
+        self.assertEqual(unrelated.excluded_tools, ())
+        self.assertEqual(unrelated.session_context["tool_context"]["bank_statement_attachment"], bca)
+        connector.execute_tool.assert_not_awaited()
+
+    async def test_pdf_with_text_requires_trust_and_bank_role(self):
+        connector = Mock(execute_tool=AsyncMock())
+        attachment = {"filename": "bank.pdf", "file_path": "u/bank.pdf"}
+        for overrides in (
+            {"attachments_trusted": False, "user_roles": ["accounting.view_bank"]},
+            {"attachments_trusted": True, "user_roles": ["sales.view_orders"]},
+        ):
+            with self.subTest(overrides=overrides):
+                res = await fastprint_attachment_pre_hook(
+                    "tolong rekonsiliasi pdf ini",
+                    {"attachments": [attachment], **overrides},
+                    {"company_id": 3},
+                    connector=connector,
+                )
+                self.assertEqual(res.ui_metadata.get("verification_status"), "ERROR")
+                self.assertTrue(res.short_circuit_answer)
+                self.assertIn("reconcile_bank_statement", res.excluded_tools)
+
+        unrelated = await fastprint_attachment_pre_hook(
+            "cek stok SKU 2610128",
+            {"attachments": [attachment], "attachments_trusted": True, "user_roles": ["sales.view_orders"]},
+            {"company_id": 3},
+            connector=connector,
+        )
+        self.assertIsNone(unrelated.short_circuit_answer)
+        self.assertIn("reconcile_bank_statement", unrelated.excluded_tools)
+        connector.execute_tool.assert_not_awaited()
 
     async def test_top_selling_products_multi_company_formatter_and_fallback(self):
         native_payload = {
