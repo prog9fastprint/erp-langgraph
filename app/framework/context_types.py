@@ -42,13 +42,17 @@ class UIMetadata(TypedDict, total=False):
     ttft_ms: float | None
     input_tokens: int
     output_tokens: int
+    cached_input_tokens: int
+    reasoning_tokens: int
     total_tokens: int
     payload_bytes: int
     llm_payload_bytes: int
     compacted_tools_count: int
     error_categories: list[str]
     last_error_category: str | None
+    active_provider: str
     active_model: str
+    usage_details: dict[str, Any]
     suggested_followups: list[dict[str, str]]
     entity_links: list[dict[str, Any]]
     table_query_meta: dict[str, Any] | None

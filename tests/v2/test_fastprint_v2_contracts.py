@@ -103,7 +103,18 @@ class FastPrintV2Contracts(unittest.TestCase):
         plain = self.chat("Tampilkan jurnal")
         self.assertEqual(plain.headers["X-Orchestrator-LLM-Calls"], "2")
         for key, value in plain.json().items():
-            if key != "execution_time_ms":
+            if key == "execution_time_ms":
+                continue
+            if key == "usage" and isinstance(value, dict) and isinstance(complete.get(key), dict):
+                def _strip_timing(u):
+                    cleaned = {k: v for k, v in u.items() if k not in {"llm_elapsed_ms", "ttft_ms"}}
+                    cleaned["steps"] = [
+                        {sk: sv for sk, sv in s.items() if sk not in {"elapsed_ms", "ttft_ms"}}
+                        for s in u.get("steps", [])
+                    ]
+                    return cleaned
+                self.assertEqual(_strip_timing(value), _strip_timing(complete[key]), key)
+            else:
                 self.assertEqual(value, complete[key], key)
         self.assertEqual(self.erp.await_args.kwargs["user_token"], "jwt-user")
 

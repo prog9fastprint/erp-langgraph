@@ -31,6 +31,7 @@ from app.gateway.security import (
 from app.gateway.streaming import build_sse_event_generator
 from app.gateway.telemetry import (
     build_chat_response as _build_chat_response,
+    build_error_response_payload as _build_error_response_payload,
     classify_http_status as _classify_http_status,
     emit_request_log as _emit_gateway_request_log,
     request_context_telemetry_fields as _request_context_telemetry_fields,
@@ -323,6 +324,12 @@ async def chat_endpoint(
             error_category="internal_error", exception_type=type(exc).__name__,
             **_request_context_telemetry_fields(payload, service_key_verified=service_key_verified),
         )
+        partial_usage = getattr(exc, "_usage_details", None)
+        if isinstance(partial_usage, dict):
+            return JSONResponse(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                content=_build_error_response_payload(_safe_error_detail(str(exc)), partial_usage),
+            )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=_safe_error_detail(str(exc)),

@@ -174,6 +174,167 @@ class TokenAndPayloadTelemetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any("tool_payload_large" in line for line in cm.output))
 
 
+class DetailedUsageAndProviderTaggingTests(unittest.IsolatedAsyncioTestCase):
+    def test_extract_detailed_token_usage_supports_cached_and_reasoning_tokens(self):
+        from app.framework.graph.telemetry import extract_detailed_token_usage
+
+        msg_meta = AIMessage(
+            content="ok",
+            usage_metadata={
+                "input_tokens": 100,
+                "output_tokens": 40,
+                "total_tokens": 140,
+                "input_token_details": {"cache_read": 60},
+                "output_token_details": {"reasoning": 15},
+            },
+        )
+        self.assertEqual(
+            extract_detailed_token_usage(msg_meta),
+            {
+                "input_tokens": 100,
+                "output_tokens": 40,
+                "cached_input_tokens": 60,
+                "reasoning_tokens": 15,
+                "total_tokens": 140,
+            },
+        )
+
+        msg_resp = AIMessage(
+            content="ok",
+            response_metadata={
+                "token_usage": {
+                    "prompt_tokens": 80,
+                    "completion_tokens": 20,
+                    "total_tokens": 100,
+                    "prompt_tokens_details": {"cached_tokens": 30},
+                    "completion_tokens_details": {"reasoning_tokens": 5},
+                }
+            },
+        )
+        self.assertEqual(
+            extract_detailed_token_usage(msg_resp),
+            {
+                "input_tokens": 80,
+                "output_tokens": 20,
+                "cached_input_tokens": 30,
+                "reasoning_tokens": 5,
+                "total_tokens": 100,
+            },
+        )
+
+    async def test_circuit_breaker_tags_provider_and_recovers_stream_options_400(self):
+        from langchain_core.messages import AIMessageChunk
+        from langchain_openai import ChatOpenAI
+        from app.services.llm import CircuitBreakerChatOpenAI, clear_unsupported_stream_usage_cache
+
+        clear_unsupported_stream_usage_cache()
+        model = CircuitBreakerChatOpenAI(
+            model="gemini-2.5-flash",
+            api_key="test-key-123456",
+            base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+            provider_name="gemini:123456",
+            stream_usage=True,
+        )
+
+        with patch.object(
+            ChatOpenAI,
+            "ainvoke",
+            new_callable=AsyncMock,
+            return_value=AIMessage(content="ok", response_metadata={"model_name": "gemini-2.5-flash"}),
+        ):
+            res = await model.ainvoke("hi")
+            self.assertEqual(res.response_metadata.get("provider"), "gemini")
+
+        calls = 0
+
+        async def fake_astream(self_arg, *args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise RuntimeError("Error code: 400 - invalid_request_error: stream_options is not supported")
+            yield AIMessageChunk(content="hello", response_metadata={"model_name": "gemini-2.5-flash"})
+
+        with patch.object(ChatOpenAI, "astream", new=fake_astream):
+            chunks = [chunk async for chunk in model.astream("hi")]
+
+        self.assertEqual(calls, 2)
+        self.assertEqual(len(chunks), 1)
+        self.assertEqual(chunks[0].response_metadata.get("provider"), "gemini")
+
+    def test_gemini_clients_enable_stream_usage(self):
+        from app.services.llm import _gemini_clients
+
+        with patch.object(type(settings), "get_gemini_api_keys", return_value=["AIzaTest123456"]):
+            clients = _gemini_clients(None, 0.0, False)
+        self.assertEqual(len(clients), 1)
+        self.assertTrue(clients[0].stream_usage)
+
+    async def test_arun_agent_records_ordered_llm_and_tool_steps_with_fallback(self):
+        connector = Mock(execute_tool=AsyncMock(return_value={"rows": [{"id": 1}]}))
+        tools = (ToolDefinition("lookup", "Lookup records", QueryParams, "demo", domain="demo"),)
+        spec = AgentSpec("step_agent", "Help", tools, {"demo": connector}, provider="openai", model_name="gpt-4.1-mini")
+        model = Mock(ainvoke=AsyncMock(side_effect=[
+            AIMessage(
+                content="",
+                tool_calls=[_call("lookup", q="test")],
+                usage_metadata={"input_tokens": 100, "output_tokens": 25, "total_tokens": 125},
+                response_metadata={"provider": "openai", "model_name": "gpt-4.1-mini", "finish_reason": "tool_calls"},
+            ),
+            AIMessage(
+                content="Hasil tersedia.",
+                usage_metadata={
+                    "input_tokens": 200, "output_tokens": 50, "total_tokens": 250,
+                    "input_token_details": {"cache_read": 40},
+                },
+                response_metadata={"provider": "gemini", "model_name": "gemini-2.5-flash", "finish_reason": "stop"},
+            ),
+        ]))
+        with patch("app.framework.graph.engine.get_bound_chat_model", return_value=model):
+            result = await arun_agent(spec, "Cek data")
+
+        usage = result.get("usage_details")
+        self.assertIsNotNone(usage)
+        self.assertEqual(usage["primary_provider"], "openai")
+        self.assertEqual(usage["primary_model"], "gpt-4.1-mini")
+        self.assertTrue(usage["fallback_used"])
+        self.assertEqual(usage["llm_calls"], 2)
+        self.assertEqual(usage["tool_calls_count"], 1)
+        self.assertEqual(usage["input_tokens"], 300)
+        self.assertEqual(usage["output_tokens"], 75)
+        self.assertEqual(usage["cached_input_tokens"], 40)
+        self.assertEqual(usage["total_tokens"], 375)
+        self.assertEqual([s["step_type"] for s in usage["steps"]], ["llm", "tool", "llm"])
+        self.assertFalse(usage["steps"][0]["is_fallback"])
+        self.assertEqual(usage["steps"][1]["tool_name"], "lookup")
+        self.assertEqual(usage["steps"][1]["tool_domain"], "demo")
+        self.assertTrue(usage["steps"][2]["is_fallback"])
+        self.assertEqual(usage["steps"][2]["provider"], "gemini")
+
+    async def test_arun_agent_attaches_partial_usage_when_midturn_error_occurs(self):
+        tools = (ToolDefinition("lookup", "Lookup records", QueryParams, "demo", domain="demo"),)
+        connector = Mock(execute_tool=AsyncMock(return_value={"rows": []}))
+        spec = AgentSpec("err_agent", "Help", tools, {"demo": connector}, provider="openai", model_name="gpt-4.1-mini")
+        model = Mock(ainvoke=AsyncMock(side_effect=[
+            AIMessage(
+                content="",
+                tool_calls=[_call("lookup", q="fail")],
+                usage_metadata={"input_tokens": 90, "output_tokens": 15, "total_tokens": 105},
+                response_metadata={"provider": "openai", "model_name": "gpt-4.1-mini"},
+            ),
+            RuntimeError("upstream boom"),
+        ]))
+        with patch("app.framework.graph.engine.get_bound_chat_model", return_value=model):
+            with self.assertRaises(RuntimeError) as ctx:
+                await arun_agent(spec, "Cek gagal")
+
+        partial = getattr(ctx.exception, "_usage_details", None)
+        self.assertIsNotNone(partial)
+        self.assertEqual(partial["llm_calls"], 1)
+        self.assertEqual(partial["input_tokens"], 90)
+        self.assertEqual(partial["output_tokens"], 15)
+        self.assertEqual(len(partial["steps"]), 2)
+
+
 class GatewayTokenHeaderTests(unittest.TestCase):
     def test_chat_exposes_non_sensitive_token_headers_and_logs_telemetry(self):
         registry = AgentRegistry()

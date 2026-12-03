@@ -89,10 +89,10 @@ def build_sse_event_generator(
                                 error_category=payload_data.get("error_category") or "internal_error",
                                 **telemetry_fields,
                             )
-                            data = json.dumps(
-                                {"detail": safe_error_detail(payload_data.get("detail", "Unknown error"))},
-                                ensure_ascii=False,
-                            )
+                            error_body = {"detail": safe_error_detail(payload_data.get("detail", "Unknown error"))}
+                            if isinstance(payload_data.get("usage"), dict):
+                                error_body["usage"] = payload_data["usage"]
+                            data = json.dumps(error_body, ensure_ascii=False)
                         else:
                             continue
                         await q.put(f"event: {event_type}\ndata: {data}\n\n")
@@ -110,8 +110,12 @@ def build_sse_event_generator(
                     exception_type=type(exc).__name__,
                     **telemetry_fields,
                 )
+                error_body: dict[str, Any] = {"detail": safe_error_detail(str(exc))}
+                partial_usage = getattr(exc, "_usage_details", None)
+                if isinstance(partial_usage, dict):
+                    error_body["usage"] = partial_usage
                 await q.put(
-                    f"event: error\ndata: {json.dumps({'detail': safe_error_detail(str(exc))}, ensure_ascii=False)}\n\n"
+                    f"event: error\ndata: {json.dumps(error_body, ensure_ascii=False)}\n\n"
                 )
             finally:
                 if not asyncio.current_task().cancelling():

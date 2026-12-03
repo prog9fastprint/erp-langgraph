@@ -320,8 +320,22 @@ def _non_negative_int(value) -> int | None:
     return value if type(value) is int and value >= 0 else None
 
 
-def extract_token_usage(response: AIMessage) -> tuple[int, int, int] | None:
-    """Extract provider (input, output, total) token counts from usage_metadata or response_metadata."""
+def _extract_nested_int(usage: dict, *paths: tuple[str, ...]) -> int:
+    for path in paths:
+        cur = usage
+        for part in path:
+            if not isinstance(cur, dict):
+                cur = None
+                break
+            cur = cur.get(part)
+        val = _non_negative_int(cur)
+        if val is not None:
+            return val
+    return 0
+
+
+def extract_detailed_token_usage(response: AIMessage) -> dict[str, int] | None:
+    """Extract provider token counts including cached input and reasoning tokens."""
     candidates = [getattr(response, "usage_metadata", None)]
     resp_meta = getattr(response, "response_metadata", None)
     if isinstance(resp_meta, dict):
@@ -349,5 +363,33 @@ def extract_token_usage(response: AIMessage) -> tuple[int, int, int] | None:
             in_tok = input_tokens or 0
             out_tok = output_tokens or 0
             tot_tok = total_tokens if total_tokens is not None else (in_tok + out_tok)
-            return in_tok, out_tok, tot_tok
+            cached_tok = _extract_nested_int(
+                usage,
+                ("input_token_details", "cache_read"),
+                ("prompt_tokens_details", "cached_tokens"),
+                ("cache_read_input_tokens",),
+                ("cached_content_token_count",),
+            )
+            reasoning_tok = _extract_nested_int(
+                usage,
+                ("output_token_details", "reasoning"),
+                ("completion_tokens_details", "reasoning_tokens"),
+                ("reasoning_tokens",),
+                ("thoughts_token_count",),
+            )
+            return {
+                "input_tokens": in_tok,
+                "output_tokens": out_tok,
+                "cached_input_tokens": cached_tok,
+                "reasoning_tokens": reasoning_tok,
+                "total_tokens": tot_tok,
+            }
     return None
+
+
+def extract_token_usage(response: AIMessage) -> tuple[int, int, int] | None:
+    """Extract provider (input, output, total) token counts from usage_metadata or response_metadata."""
+    detailed = extract_detailed_token_usage(response)
+    if detailed is None:
+        return None
+    return detailed["input_tokens"], detailed["output_tokens"], detailed["total_tokens"]

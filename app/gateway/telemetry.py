@@ -8,7 +8,7 @@ from typing import Any, Dict, Optional
 from fastapi import Request
 
 from app.core.metrics import MetricsRegistry, metrics as default_metrics
-from app.schemas.chat import ChatResponse
+from app.schemas.chat import ChatResponse, ChatUsageDetail
 from app.services.llm import get_default_model_name
 
 logger = logging.getLogger("api_main")
@@ -33,6 +33,41 @@ def registered_agent_label(request: Request, agent_id: str) -> str:
     if registry is not None and agent_id in registry.list_agents():
         return agent_id
     return "unknown"
+
+
+def build_chat_usage(final_state: Dict[str, Any]) -> Optional[ChatUsageDetail]:
+    """Build ChatUsageDetail from graph final_state usage_details or fallback summary fields."""
+    raw = final_state.get("usage_details")
+    if isinstance(raw, dict):
+        return ChatUsageDetail.model_validate(raw)
+    if any(
+        key in final_state
+        for key in ("llm_calls", "input_tokens", "output_tokens", "total_tokens", "ttft_ms", "payload_bytes")
+    ):
+        return ChatUsageDetail(
+            primary_provider=str(final_state.get("active_provider") or ""),
+            primary_model=str(final_state.get("active_model") or get_default_model_name()),
+            llm_calls=int(final_state.get("llm_calls") or 0),
+            input_tokens=int(final_state.get("input_tokens") or 0),
+            output_tokens=int(final_state.get("output_tokens") or 0),
+            cached_input_tokens=int(final_state.get("cached_input_tokens") or 0),
+            reasoning_tokens=int(final_state.get("reasoning_tokens") or 0),
+            total_tokens=int(final_state.get("total_tokens") or 0),
+            llm_elapsed_ms=round(float(final_state.get("llm_elapsed_ms") or 0.0), 2),
+            ttft_ms=final_state.get("ttft_ms"),
+            payload_bytes=int(final_state.get("payload_bytes") or 0),
+            llm_payload_bytes=int(final_state.get("llm_payload_bytes") or final_state.get("payload_bytes") or 0),
+            compacted_tools_count=int(final_state.get("compacted_tools_count") or 0),
+        )
+    return None
+
+
+def build_error_response_payload(detail: str, partial_usage: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Build error JSON payload carrying optional partial usage telemetry."""
+    payload: Dict[str, Any] = {"detail": detail}
+    if isinstance(partial_usage, dict):
+        payload["usage"] = ChatUsageDetail.model_validate(partial_usage).model_dump()
+    return payload
 
 
 def build_chat_response(final_state: Dict[str, Any], started_at: float) -> ChatResponse:
@@ -68,6 +103,7 @@ def build_chat_response(final_state: Dict[str, Any], started_at: float) -> ChatR
         entity_links=final_state.get("entity_links") or [],
         needs_clarification=needs_clarification,
         query_mode=query_mode,
+        usage=build_chat_usage(final_state),
     )
 
 

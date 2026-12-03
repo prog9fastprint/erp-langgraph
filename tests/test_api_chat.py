@@ -77,6 +77,7 @@ class TestChatSchemas(unittest.TestCase):
         self.assertIsNone(resp.error_message)
         self.assertFalse(resp.needs_clarification)
         self.assertIsNone(resp.query_mode)
+        self.assertIsNone(resp.usage)
 
 
 class TestChatEndpoint(unittest.TestCase):
@@ -310,6 +311,122 @@ class TestChatEndpoint(unittest.TestCase):
         self.assertEqual(data["verification_status"], "CLARIFICATION")
         self.assertEqual(len(data["suggested_followups"]), 2)
         self.assertEqual(data["suggested_followups"][0]["label"], "Sales Order ERP")
+
+    @patch("app.main.arun_agent", new_callable=AsyncMock)
+    def test_chat_includes_usage_payload_from_final_state(self, mock_agent):
+        mock_agent.return_value = {
+            "final_answer": "OK",
+            "detected_domain": "inventory",
+            "verification_status": "VALID",
+            "active_model": "gpt-4.1-mini",
+            "llm_calls": 1,
+            "input_tokens": 120,
+            "output_tokens": 30,
+            "total_tokens": 150,
+            "usage_details": {
+                "primary_provider": "openai",
+                "primary_model": "gpt-4.1-mini",
+                "fallback_used": False,
+                "llm_calls": 1,
+                "tool_calls_count": 1,
+                "input_tokens": 120,
+                "output_tokens": 30,
+                "cached_input_tokens": 20,
+                "reasoning_tokens": 0,
+                "total_tokens": 150,
+                "llm_elapsed_ms": 420.5,
+                "ttft_ms": 110.2,
+                "payload_bytes": 512,
+                "llm_payload_bytes": 512,
+                "compacted_tools_count": 0,
+                "steps": [
+                    {
+                        "step_index": 1,
+                        "step_type": "llm",
+                        "provider": "openai",
+                        "model_name": "gpt-4.1-mini",
+                        "is_fallback": False,
+                        "finish_reason": "stop",
+                        "input_tokens": 120,
+                        "output_tokens": 30,
+                        "cached_input_tokens": 20,
+                        "reasoning_tokens": 0,
+                        "total_tokens": 150,
+                        "elapsed_ms": 420.5,
+                        "ttft_ms": 110.2,
+                    }
+                ],
+            },
+        }
+        response = self.post_chat(json={"query": "Cek stok"})
+        self.assertEqual(response.status_code, 200)
+        usage = response.json()["usage"]
+        self.assertIsNotNone(usage)
+        self.assertEqual(usage["primary_provider"], "openai")
+        self.assertEqual(usage["input_tokens"], 120)
+        self.assertEqual(usage["cached_input_tokens"], 20)
+        self.assertEqual(len(usage["steps"]), 1)
+
+    @patch("app.main.arun_agent", new_callable=AsyncMock)
+    def test_chat_500_returns_partial_usage_when_attached(self, mock_agent):
+        err = RuntimeError("mid-turn failure")
+        err._usage_details = {
+            "primary_provider": "openai",
+            "primary_model": "gpt-4.1-mini",
+            "llm_calls": 1,
+            "input_tokens": 90,
+            "output_tokens": 10,
+            "total_tokens": 100,
+            "steps": [{"step_index": 1, "step_type": "llm", "provider": "openai", "model_name": "gpt-4.1-mini"}],
+        }
+        mock_agent.side_effect = err
+        response = self.post_chat(json={"query": "Cek error"})
+        self.assertEqual(response.status_code, 500)
+        body = response.json()
+        self.assertIn("detail", body)
+        self.assertEqual(body["usage"]["input_tokens"], 90)
+
+    def test_chat_stream_includes_usage_on_complete_and_error(self):
+        async def fake_stream_ok(**kwargs):
+            yield ("complete", {
+                "final_answer": "OK",
+                "verification_status": "VALID",
+                "usage_details": {
+                    "primary_provider": "gemini",
+                    "primary_model": "gemini-2.5-flash",
+                    "llm_calls": 1,
+                    "input_tokens": 60,
+                    "output_tokens": 15,
+                    "total_tokens": 75,
+                    "steps": [],
+                },
+            })
+
+        with patch("app.main.astream_agent_events", side_effect=fake_stream_ok):
+            resp = self.client.post("/api/v1/chat/stream", json={"query": "Stream ok", "authorized_company_ids": [1]})
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn('"primary_provider":"gemini"', resp.text)
+        self.assertIn('"total_tokens":75', resp.text)
+
+        async def fake_stream_err(**kwargs):
+            err = RuntimeError("stream boom")
+            err._usage_details = {
+                "primary_provider": "openai",
+                "primary_model": "gpt-4.1-mini",
+                "llm_calls": 1,
+                "input_tokens": 45,
+                "output_tokens": 5,
+                "total_tokens": 50,
+                "steps": [],
+            }
+            raise err
+            yield  # pragma: no cover
+
+        with patch("app.main.astream_agent_events", side_effect=fake_stream_err):
+            err_resp = self.client.post("/api/v1/chat/stream", json={"query": "Stream err", "authorized_company_ids": [1]})
+        self.assertEqual(err_resp.status_code, 200)
+        self.assertIn("event: error", err_resp.text)
+        self.assertIn('"input_tokens": 45', err_resp.text)
 
 
 if __name__ == "__main__":

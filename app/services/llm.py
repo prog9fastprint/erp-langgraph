@@ -49,11 +49,17 @@ _CHAT_MODEL_CACHE_LOCK = threading.Lock()
 _CHAT_MODEL_CACHE: Dict[Tuple[Any, ...], BaseChatModel] = {}
 _CHAT_MODEL_CACHE_MAX_SIZE: int = 16
 
-# Negative cache & one-shot retry state for models that reject 'temperature' at runtime
+# Negative cache & one-shot retry state for models that reject 'temperature' or 'stream_options' at runtime
 _UNSUPPORTED_TEMP_LOCK = threading.Lock()
 _UNSUPPORTED_TEMP_MODELS: Set[Tuple[str, str]] = set()
 _FORCE_OMIT_TEMP_CTX: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "_force_omit_temp_ctx",
+    default=False,
+)
+_UNSUPPORTED_STREAM_USAGE_LOCK = threading.Lock()
+_UNSUPPORTED_STREAM_USAGE_MODELS: Set[Tuple[str, str]] = set()
+_FORCE_OMIT_STREAM_USAGE_CTX: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "_force_omit_stream_usage_ctx",
     default=False,
 )
 _META_ROUTER_MODELS = frozenset({"openrouter/free"})
@@ -65,6 +71,12 @@ def clear_unsupported_temperature_cache() -> None:
         _UNSUPPORTED_TEMP_MODELS.clear()
 
 
+def clear_unsupported_stream_usage_cache() -> None:
+    """Clear runtime cache of models known to reject 'stream_options'."""
+    with _UNSUPPORTED_STREAM_USAGE_LOCK:
+        _UNSUPPORTED_STREAM_USAGE_MODELS.clear()
+
+
 def _is_cached_unsupported_temperature(provider_name: str, model_name: Optional[str]) -> bool:
     """Return True if (provider_name, model_name) has previously rejected 'temperature'."""
     norm_model = str(model_name or "").strip()
@@ -72,6 +84,15 @@ def _is_cached_unsupported_temperature(provider_name: str, model_name: Optional[
         return False
     with _UNSUPPORTED_TEMP_LOCK:
         return (provider_name.lower().strip(), norm_model) in _UNSUPPORTED_TEMP_MODELS
+
+
+def _is_cached_unsupported_stream_usage(provider_name: str, model_name: Optional[str]) -> bool:
+    """Return True if (provider_name, model_name) has previously rejected 'stream_options'."""
+    norm_model = str(model_name or "").strip()
+    if not norm_model:
+        return False
+    with _UNSUPPORTED_STREAM_USAGE_LOCK:
+        return (provider_name.lower().strip(), norm_model) in _UNSUPPORTED_STREAM_USAGE_MODELS
 
 
 def _is_400_bad_request(exc: Exception) -> bool:
@@ -95,6 +116,20 @@ def _is_unsupported_temperature_error(exc: Exception) -> bool:
         "unsupported" in err_str
         or "does not support" in err_str
         or "not supported" in err_str
+    )
+
+
+def _is_unsupported_stream_usage_error(exc: Exception) -> bool:
+    """Return True when an HTTP 400 error rejects 'stream_options' / 'include_usage'."""
+    if not _is_400_bad_request(exc):
+        return False
+    err_str = str(exc).lower()
+    return ("stream_options" in err_str or "include_usage" in err_str) and (
+        "unsupported" in err_str
+        or "does not support" in err_str
+        or "not supported" in err_str
+        or "unknown" in err_str
+        or "unrecognized" in err_str
     )
 
 
@@ -142,13 +177,28 @@ def reset_provider_health(provider: Optional[str] = None) -> None:
 
 
 class CircuitBreakerChatOpenAI(ChatOpenAI):
-    """ChatOpenAI wrapper that flags auth/quota outages and self-heals temperature rejections."""
+    """ChatOpenAI wrapper that flags auth/quota outages and self-heals temperature/stream_options rejections."""
     provider_name: str = "openai"
+
+    def _normalized_provider_name(self) -> str:
+        raw = str(self.provider_name or "openai").strip().lower()
+        return raw.split(":", 1)[0] or "openai"
+
+    def _attach_provider_metadata(self, msg: Any) -> Any:
+        meta = getattr(msg, "response_metadata", None)
+        if isinstance(meta, dict):
+            meta.setdefault("provider", self._normalized_provider_name())
+        return msg
 
     def _should_omit_temperature(self) -> bool:
         if _FORCE_OMIT_TEMP_CTX.get():
             return True
         return _is_cached_unsupported_temperature(self.provider_name, self.model_name)
+
+    def _should_omit_stream_usage(self) -> bool:
+        if _FORCE_OMIT_STREAM_USAGE_CTX.get():
+            return True
+        return _is_cached_unsupported_stream_usage(self.provider_name, self.model_name)
 
     def _get_request_payload(
         self,
@@ -160,6 +210,8 @@ class CircuitBreakerChatOpenAI(ChatOpenAI):
         payload = super()._get_request_payload(input_, stop=stop, **kwargs)
         if self._should_omit_temperature():
             payload.pop("temperature", None)
+        if self._should_omit_stream_usage():
+            payload.pop("stream_options", None)
         return payload
 
     def _record_unsupported_temperature(self, exc: Exception) -> bool:
@@ -171,6 +223,20 @@ class CircuitBreakerChatOpenAI(ChatOpenAI):
                 _UNSUPPORTED_TEMP_MODELS.add((self.provider_name.lower().strip(), norm_model))
         logger.warning(
             "Model '%s' on provider '%s' rejected 'temperature'; retrying once without temperature.",
+            norm_model or "unknown",
+            self.provider_name,
+        )
+        return True
+
+    def _record_unsupported_stream_usage(self, exc: Exception) -> bool:
+        if not _is_unsupported_stream_usage_error(exc):
+            return False
+        norm_model = str(self.model_name or "").strip()
+        if norm_model and norm_model.lower() not in _META_ROUTER_MODELS:
+            with _UNSUPPORTED_STREAM_USAGE_LOCK:
+                _UNSUPPORTED_STREAM_USAGE_MODELS.add((self.provider_name.lower().strip(), norm_model))
+        logger.warning(
+            "Model '%s' on provider '%s' rejected 'stream_options'; retrying once without stream_options.",
             norm_model or "unknown",
             self.provider_name,
         )
@@ -202,12 +268,12 @@ class CircuitBreakerChatOpenAI(ChatOpenAI):
 
     def invoke(self, *args, **kwargs):
         try:
-            return super().invoke(*args, **kwargs)
+            return self._attach_provider_metadata(super().invoke(*args, **kwargs))
         except Exception as exc:
             if self._record_unsupported_temperature(exc):
                 token = _FORCE_OMIT_TEMP_CTX.set(True)
                 try:
-                    return super().invoke(*args, **kwargs)
+                    return self._attach_provider_metadata(super().invoke(*args, **kwargs))
                 except Exception as retry_exc:
                     self._handle_failure(retry_exc)
                     raise
@@ -218,12 +284,12 @@ class CircuitBreakerChatOpenAI(ChatOpenAI):
 
     async def ainvoke(self, *args, **kwargs):
         try:
-            return await super().ainvoke(*args, **kwargs)
+            return self._attach_provider_metadata(await super().ainvoke(*args, **kwargs))
         except Exception as exc:
             if self._record_unsupported_temperature(exc):
                 token = _FORCE_OMIT_TEMP_CTX.set(True)
                 try:
-                    return await super().ainvoke(*args, **kwargs)
+                    return self._attach_provider_metadata(await super().ainvoke(*args, **kwargs))
                 except Exception as retry_exc:
                     self._handle_failure(retry_exc)
                     raise
@@ -237,20 +303,21 @@ class CircuitBreakerChatOpenAI(ChatOpenAI):
         try:
             for chunk in super().stream(*args, **kwargs):
                 yielded = True
-                yield chunk
+                yield self._attach_provider_metadata(chunk)
             return
         except Exception as exc:
-            if not yielded and self._record_unsupported_temperature(exc):
-                token = _FORCE_OMIT_TEMP_CTX.set(True)
+            if not yielded and (self._record_unsupported_temperature(exc) or self._record_unsupported_stream_usage(exc)):
+                ctx_var = _FORCE_OMIT_STREAM_USAGE_CTX if _is_unsupported_stream_usage_error(exc) else _FORCE_OMIT_TEMP_CTX
+                token = ctx_var.set(True)
                 try:
                     for chunk in super().stream(*args, **kwargs):
-                        yield chunk
+                        yield self._attach_provider_metadata(chunk)
                     return
                 except Exception as retry_exc:
                     self._handle_failure(retry_exc)
                     raise
                 finally:
-                    _FORCE_OMIT_TEMP_CTX.reset(token)
+                    ctx_var.reset(token)
             self._handle_failure(exc)
             raise
 
@@ -259,20 +326,21 @@ class CircuitBreakerChatOpenAI(ChatOpenAI):
         try:
             async for chunk in super().astream(*args, **kwargs):
                 yielded = True
-                yield chunk
+                yield self._attach_provider_metadata(chunk)
             return
         except Exception as exc:
-            if not yielded and self._record_unsupported_temperature(exc):
-                token = _FORCE_OMIT_TEMP_CTX.set(True)
+            if not yielded and (self._record_unsupported_temperature(exc) or self._record_unsupported_stream_usage(exc)):
+                ctx_var = _FORCE_OMIT_STREAM_USAGE_CTX if _is_unsupported_stream_usage_error(exc) else _FORCE_OMIT_TEMP_CTX
+                token = ctx_var.set(True)
                 try:
                     async for chunk in super().astream(*args, **kwargs):
-                        yield chunk
+                        yield self._attach_provider_metadata(chunk)
                     return
                 except Exception as retry_exc:
                     self._handle_failure(retry_exc)
                     raise
                 finally:
-                    _FORCE_OMIT_TEMP_CTX.reset(token)
+                    ctx_var.reset(token)
             self._handle_failure(exc)
             raise
 
@@ -498,6 +566,7 @@ def _gemini_clients(model_name, temperature, enable_key_fallback, reasoning_effo
             temperature=temperature,
             request_timeout=settings.REQUEST_TIMEOUT_SEC,
             provider_name=f"gemini:{key[-6:]}",
+            stream_usage=True,
             **extra_kwargs,
         )
         for key in (effective_keys if enable_key_fallback else effective_keys[:1])
@@ -658,6 +727,7 @@ def _build_chat_model_uncached(
             },
             extra_body=extra_body if extra_body else None,
             provider_name="openrouter",
+            stream_usage=True,
             **effort_kwargs,
         )
 

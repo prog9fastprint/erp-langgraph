@@ -113,6 +113,55 @@ class FollowupSuggestion(BaseModel):
     icon: Optional[str] = Field(default="fa-arrow-right", description="FontAwesome icon class")
 
 
+class UsageStepItem(BaseModel):
+    """Per-LLM or per-tool execution telemetry step."""
+    model_config = ConfigDict(extra="ignore")
+
+    step_index: int = 0
+    step_type: str = "llm"
+    provider: str = ""
+    model_name: str = ""
+    is_fallback: bool = False
+    finish_reason: str = ""
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_input_tokens: int = 0
+    reasoning_tokens: int = 0
+    total_tokens: int = 0
+    tool_name: str = ""
+    tool_domain: str = ""
+    records_found: Optional[int] = None
+    payload_bytes: int = 0
+    compacted_bytes: int = 0
+    compacted: bool = False
+    status: str = "success"
+    error_category: str = ""
+    elapsed_ms: Optional[float] = None
+    ttft_ms: Optional[float] = None
+
+
+class ChatUsageDetail(BaseModel):
+    """Aggregated turn-level AI usage and ordered step breakdown."""
+    model_config = ConfigDict(extra="ignore")
+
+    primary_provider: str = ""
+    primary_model: str = ""
+    fallback_used: bool = False
+    llm_calls: int = 0
+    tool_calls_count: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_input_tokens: int = 0
+    reasoning_tokens: int = 0
+    total_tokens: int = 0
+    llm_elapsed_ms: float = 0.0
+    ttft_ms: Optional[float] = None
+    payload_bytes: int = 0
+    llm_payload_bytes: int = 0
+    compacted_tools_count: int = 0
+    steps: List[UsageStepItem] = Field(default_factory=list)
+
+
 class ChatResponse(BaseModel):
     """
     Outgoing response model for ERP AI Chat Endpoint.
@@ -158,4 +207,8 @@ class ChatResponse(BaseModel):
     query_mode: Optional[str] = Field(
         default=None,
         description="Execution mode chosen by router (live_erp, vector_rag, hybrid, general, out_of_scope, contextual_analysis, clarification)"
+    )
+    usage: Optional[ChatUsageDetail] = Field(
+        default=None,
+        description="Detailed per-turn and per-step AI usage telemetry"
     )

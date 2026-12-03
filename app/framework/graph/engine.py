@@ -9,6 +9,7 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import aclosing, asynccontextmanager
 from copy import deepcopy
+from typing import Any
 from uuid import uuid4
 
 from langchain_core.callbacks.manager import adispatch_custom_event
@@ -21,6 +22,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from pydantic import ValidationError
 
+from app.core.config import settings
 from app.framework.connectors.registry import AgentConnectorRegistry
 from app.framework.graph.checkpointer import CheckpointerFactory
 from app.framework.graph.streaming import _CLARIFICATION, _FOLLOWUPS, _SafeTokenStreamBuffer
@@ -32,7 +34,8 @@ from app.framework.graph.telemetry import (
     count_records,
     effective_company_ids,
     emit_tool_log,
-    extract_token_usage,
+    extract_detailed_token_usage,
+    extract_token_usage as extract_token_usage,
     sanitize_request_id,
     scrub_secrets,
     serialize_tool_payload,
@@ -158,6 +161,46 @@ class _GraphRequestRunner:
         self.roles = tuple(raw_roles) if raw_roles is not None else None
         self.seen: dict[tuple[str, str], tuple[dict, str | None, tuple[str, int, int, bool]]] = {}
         self.model = None
+        self.usage_steps: list[dict[str, Any]] = []
+        self.usage_totals: dict[str, Any] = {
+            "primary_provider": "",
+            "primary_model": "",
+            "fallback_used": False,
+            "llm_calls": 0,
+            "tool_calls_count": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_input_tokens": 0,
+            "reasoning_tokens": 0,
+            "total_tokens": 0,
+            "llm_elapsed_ms": 0.0,
+            "ttft_ms": None,
+            "payload_bytes": 0,
+            "llm_payload_bytes": 0,
+            "compacted_tools_count": 0,
+        }
+
+    def build_usage_details(self, metadata: dict | None = None) -> dict[str, Any]:
+        meta = metadata or {}
+        totals = dict(self.usage_totals)
+        for key in (
+            "llm_calls", "input_tokens", "output_tokens", "cached_input_tokens",
+            "reasoning_tokens", "total_tokens", "payload_bytes",
+            "llm_payload_bytes", "compacted_tools_count",
+        ):
+            if key in meta and isinstance(meta[key], int):
+                totals[key] = meta[key]
+        if "llm_elapsed_ms" in meta and isinstance(meta["llm_elapsed_ms"], (int, float)):
+            totals["llm_elapsed_ms"] = round(float(meta["llm_elapsed_ms"]), 2)
+        if meta.get("ttft_ms") is not None:
+            totals["ttft_ms"] = round(float(meta["ttft_ms"]), 2)
+        elif totals["ttft_ms"] is not None:
+            totals["ttft_ms"] = round(float(totals["ttft_ms"]), 2)
+        if not totals["primary_provider"]:
+            totals["primary_provider"] = str(meta.get("active_provider") or self.spec.provider or settings.V2_AGENT_PROVIDER or "").strip().lower()
+        if not totals["primary_model"]:
+            totals["primary_model"] = str(meta.get("active_model") or self.spec.model_name or "").strip()
+        return {**totals, "steps": [dict(step) for step in self.usage_steps]}
 
     def _followup_context(self, metadata: dict, session: dict) -> FollowupContext:
         eligible = frozenset(
@@ -234,6 +277,7 @@ class _GraphRequestRunner:
                     spec,
                     self._followup_context(metadata, session),
                 )
+                answer["ui_metadata"]["usage_details"] = self.build_usage_details(answer["ui_metadata"])
                 answer["messages"] = [*update.get("messages", []), *answer["messages"]]
                 return {**answer, "session_context": session}
         session["prompt_context"] = "\n".join(prompt_context)
@@ -297,13 +341,57 @@ class _GraphRequestRunner:
         }
         if ttft_ms is not None and metadata.get("ttft_ms") is None:
             metadata["ttft_ms"] = ttft_ms
-        usage = extract_token_usage(response)
-        if usage is not None:
-            in_tok, out_tok, tot_tok = usage
+        if ttft_ms is not None and self.usage_totals["ttft_ms"] is None:
+            self.usage_totals["ttft_ms"] = ttft_ms
+        detailed_usage = extract_detailed_token_usage(response)
+        in_tok = detailed_usage["input_tokens"] if detailed_usage else 0
+        out_tok = detailed_usage["output_tokens"] if detailed_usage else 0
+        cached_tok = detailed_usage["cached_input_tokens"] if detailed_usage else 0
+        reasoning_tok = detailed_usage["reasoning_tokens"] if detailed_usage else 0
+        tot_tok = detailed_usage["total_tokens"] if detailed_usage else 0
+        if detailed_usage is not None:
             metadata["input_tokens"] = int(state["ui_metadata"].get("input_tokens", 0)) + in_tok
             metadata["output_tokens"] = int(state["ui_metadata"].get("output_tokens", 0)) + out_tok
+            metadata["cached_input_tokens"] = int(state["ui_metadata"].get("cached_input_tokens", 0)) + cached_tok
+            metadata["reasoning_tokens"] = int(state["ui_metadata"].get("reasoning_tokens", 0)) + reasoning_tok
             metadata["total_tokens"] = int(state["ui_metadata"].get("total_tokens", 0)) + tot_tok
-        name = response.response_metadata.get("model_name") or response.response_metadata.get("model")
+        resp_meta = response.response_metadata if isinstance(getattr(response, "response_metadata", None), dict) else {}
+        configured_provider = (spec.provider or settings.V2_AGENT_PROVIDER or "").strip().lower()
+        step_provider = str(resp_meta.get("provider") or configured_provider).strip().lower()
+        name = resp_meta.get("model_name") or resp_meta.get("model")
+        step_model = str(name or spec.model_name or "").strip()
+        is_fallback = bool(configured_provider and step_provider and step_provider != configured_provider)
+        finish_reason = str(resp_meta.get("finish_reason") or ("tool_calls" if response.tool_calls else "stop"))
+        if not self.usage_totals["primary_provider"] and step_provider:
+            self.usage_totals["primary_provider"] = step_provider
+        if not self.usage_totals["primary_model"] and step_model:
+            self.usage_totals["primary_model"] = step_model
+        if is_fallback:
+            self.usage_totals["fallback_used"] = True
+        self.usage_totals["llm_calls"] += 1
+        self.usage_totals["llm_elapsed_ms"] = round(float(self.usage_totals["llm_elapsed_ms"]) + llm_elapsed_ms, 2)
+        self.usage_totals["input_tokens"] += in_tok
+        self.usage_totals["output_tokens"] += out_tok
+        self.usage_totals["cached_input_tokens"] += cached_tok
+        self.usage_totals["reasoning_tokens"] += reasoning_tok
+        self.usage_totals["total_tokens"] += tot_tok
+        self.usage_steps.append({
+            "step_index": len(self.usage_steps) + 1,
+            "step_type": "llm",
+            "provider": step_provider,
+            "model_name": step_model,
+            "is_fallback": is_fallback,
+            "finish_reason": finish_reason,
+            "input_tokens": in_tok,
+            "output_tokens": out_tok,
+            "cached_input_tokens": cached_tok,
+            "reasoning_tokens": reasoning_tok,
+            "total_tokens": tot_tok,
+            "elapsed_ms": llm_elapsed_ms,
+            "ttft_ms": round(float(ttft_ms), 2) if ttft_ms is not None else None,
+        })
+        if step_provider:
+            metadata["active_provider"] = step_provider
         if name:
             metadata["active_model"] = name
         if response.tool_calls and can_call:
@@ -313,7 +401,9 @@ class _GraphRequestRunner:
                 for call in response.tool_calls
             ]
             return {"messages": [AIMessage(content="", tool_calls=calls)], "ui_metadata": metadata}
-        return _finalize(response, metadata, spec, self._followup_context(metadata, state["session_context"]))
+        finalized = _finalize(response, metadata, spec, self._followup_context(metadata, state["session_context"]))
+        finalized["ui_metadata"]["usage_details"] = self.build_usage_details(finalized["ui_metadata"])
+        return finalized
 
     async def _dispatch_single_tool(
         self, tool, args: dict, effective: dict, request_id: str | None, config: RunnableConfig,
@@ -331,6 +421,20 @@ class _GraphRequestRunner:
                 compacted_bytes=payload[2], compacted=payload[3],
                 records_found=None, error_category="permission_denied", status="error",
             )
+            self.usage_totals["tool_calls_count"] += 1
+            self.usage_steps.append({
+                "step_index": len(self.usage_steps) + 1,
+                "step_type": "tool",
+                "tool_name": tool.name,
+                "tool_domain": tool.domain or "",
+                "records_found": None,
+                "payload_bytes": payload[1],
+                "compacted_bytes": payload[2],
+                "compacted": payload[3],
+                "status": "denied",
+                "error_category": "permission_denied",
+                "elapsed_ms": 0.0,
+            })
             return result, "permission_denied", payload
 
         filters = {key: value for key, value in args.items() if key in _PUBLIC_FILTERS}
@@ -363,6 +467,20 @@ class _GraphRequestRunner:
             compacted_bytes=payload[2], compacted=payload[3],
             records_found=count, error_category=error_category, status=status,
         )
+        self.usage_totals["tool_calls_count"] += 1
+        self.usage_steps.append({
+            "step_index": len(self.usage_steps) + 1,
+            "step_type": "tool",
+            "tool_name": tool.name,
+            "tool_domain": tool.domain or "",
+            "records_found": count,
+            "payload_bytes": payload[1],
+            "compacted_bytes": payload[2],
+            "compacted": payload[3],
+            "status": status,
+            "error_category": error_category or "",
+            "elapsed_ms": elapsed_ms,
+        })
         event_payload = {
             "tool": tool.name, "elapsed_ms": elapsed_ms,
             "records_found": count, "status": status,
@@ -443,6 +561,9 @@ class _GraphRequestRunner:
             metadata["payload_bytes"] = int(metadata.get("payload_bytes", 0)) + raw_bytes
             metadata["llm_payload_bytes"] = int(metadata.get("llm_payload_bytes", 0)) + model_bytes
             metadata["compacted_tools_count"] = int(metadata.get("compacted_tools_count", 0)) + int(compacted)
+            self.usage_totals["payload_bytes"] = metadata["payload_bytes"]
+            self.usage_totals["llm_payload_bytes"] = metadata["llm_payload_bytes"]
+            self.usage_totals["compacted_tools_count"] = metadata["compacted_tools_count"]
             messages.append(ToolMessage(name=call["name"], tool_call_id=call["id"], content=serialized))
             if tool is None:
                 unresolved = True
@@ -468,6 +589,7 @@ class _GraphRequestRunner:
                 spec,
                 self._followup_context(metadata, session),
             )
+            finished["ui_metadata"]["usage_details"] = self.build_usage_details(finished["ui_metadata"])
             messages.extend(finished["messages"])
             metadata = finished["ui_metadata"]
         return {"messages": messages, "ui_metadata": metadata, "tool_iterations": state["tool_iterations"] + 1}
@@ -489,7 +611,7 @@ def _build_graph(spec: AgentSpec, saver, query: str, context: dict, *, stream_to
         [END, "execute_tools"],
     )
     graph.add_conditional_edges("execute_tools", after_context, [END, "agent"])
-    return graph.compile(checkpointer=saver)
+    return graph.compile(checkpointer=saver), runner
 
 
 _default_checkpointer = CheckpointerFactory()
@@ -513,7 +635,7 @@ async def _execution(
         "recursion_limit": 2 * spec.max_tool_iterations + 5,
     }
     async with checkpointer.thread(effective_thread, ephemeral=not thread) as saver:
-        graph = _build_graph(spec, saver, query, context, stream_tokens=stream_tokens)
+        graph, runner = _build_graph(spec, saver, query, context, stream_tokens=stream_tokens)
         previous = (await graph.aget_state(config)).values if thread else {}
         messages = [] if previous.get("messages") else _history_messages(history)
         messages.append(HumanMessage(content=query))
@@ -522,7 +644,7 @@ async def _execution(
             session_context={**previous.get("session_context", {}), **(session_context or {})},
             conversation_summary=previous.get("conversation_summary", ""),
         )
-        yield graph, state, config
+        yield graph, state, config, runner
 
 
 def _complete(state: CoreAgentState) -> dict:
@@ -533,36 +655,50 @@ def _complete(state: CoreAgentState) -> dict:
 
 async def arun_agent(spec: AgentSpec, query: str, **kwargs) -> dict:
     """Run the agent and return the response with plugin UI metadata."""
-    async with _execution(spec, query, **kwargs) as (graph, state, config):
-        return _complete(await graph.ainvoke(state, config))
+    async with _execution(spec, query, **kwargs) as (graph, state, config, runner):
+        try:
+            return _complete(await graph.ainvoke(state, config))
+        except Exception as exc:
+            try:
+                exc._usage_details = runner.build_usage_details()
+            except Exception:
+                pass
+            raise
 
 
 async def astream_agent_events(spec: AgentSpec, query: str, **kwargs) -> AsyncIterator[tuple[str, dict]]:
     """Stream progress and safe answer tokens, then publish the complete response."""
-    async with _execution(spec, query, stream_tokens=True, **kwargs) as (graph, state, config):
-        async with aclosing(graph.astream_events(state, config, version="v2")) as events:
-            started = {}
-            emitted_live_tokens = False
-            async for event in events:
-                kind, name, data = event["event"], event["name"], event["data"]
-                if kind == "on_custom_event" and name in {"tool_start", "tool_end", "token"}:
-                    emitted_live_tokens |= name == "token"
-                    yield name, data
-                elif name in {"prepare_context", "agent", "execute_tools"} and event["metadata"].get("langgraph_node") == name:
-                    if kind == "on_chain_start":
-                        started[event["run_id"]] = time.perf_counter()
-                    elif kind == "on_chain_end":
-                        began = started.pop(event["run_id"], time.perf_counter())
-                        metadata = data["output"].get("ui_metadata", {})
-                        yield "step", {
-                            "node": name, "status": "completed",
-                            "elapsed_ms": round((time.perf_counter() - began) * 1000, 2),
-                            "model": metadata.get("active_model"),
-                        }
-                elif kind == "on_chain_end" and not event["parent_ids"]:
-                    final = _complete(data["output"])
-                    answer = final["final_answer"]
-                    if not emitted_live_tokens:
-                        for offset in range(0, len(answer), 64):
-                            yield "token", {"content": answer[offset:offset + 64]}
-                    yield "complete", final
+    async with _execution(spec, query, stream_tokens=True, **kwargs) as (graph, state, config, runner):
+        try:
+            async with aclosing(graph.astream_events(state, config, version="v2")) as events:
+                started = {}
+                emitted_live_tokens = False
+                async for event in events:
+                    kind, name, data = event["event"], event["name"], event["data"]
+                    if kind == "on_custom_event" and name in {"tool_start", "tool_end", "token"}:
+                        emitted_live_tokens |= name == "token"
+                        yield name, data
+                    elif name in {"prepare_context", "agent", "execute_tools"} and event["metadata"].get("langgraph_node") == name:
+                        if kind == "on_chain_start":
+                            started[event["run_id"]] = time.perf_counter()
+                        elif kind == "on_chain_end":
+                            began = started.pop(event["run_id"], time.perf_counter())
+                            metadata = data["output"].get("ui_metadata", {})
+                            yield "step", {
+                                "node": name, "status": "completed",
+                                "elapsed_ms": round((time.perf_counter() - began) * 1000, 2),
+                                "model": metadata.get("active_model"),
+                            }
+                    elif kind == "on_chain_end" and not event["parent_ids"]:
+                        final = _complete(data["output"])
+                        answer = final["final_answer"]
+                        if not emitted_live_tokens:
+                            for offset in range(0, len(answer), 64):
+                                yield "token", {"content": answer[offset:offset + 64]}
+                        yield "complete", final
+        except Exception as exc:
+            try:
+                exc._usage_details = runner.build_usage_details()
+            except Exception:
+                pass
+            raise
