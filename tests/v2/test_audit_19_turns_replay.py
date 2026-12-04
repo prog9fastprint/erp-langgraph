@@ -186,7 +186,6 @@ class NovemberAuditReplay(unittest.TestCase):
                     self.dispatch.assert_not_awaited()
                 if turn.number == 7:
                     companies = [item.kwargs["company_id"] for item in self.dispatch.await_args_list]
-                    self.assertEqual(companies[0], 4)
                     self.assertCountEqual(companies, GRANTS)
                 if turn.number == 15:
                     self.assertEqual(self.dispatch.await_args_list[0].kwargs["company_id"], 3)

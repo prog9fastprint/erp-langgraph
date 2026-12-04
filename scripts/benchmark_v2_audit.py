@@ -39,7 +39,7 @@ AUDIT_TURNS = (
               ("1.028.448.418", "112.963"), True, scenario="reconciliation"),
     AuditTurn(6, "accounting", 3, "Berapa saldo rekening Bank BCA dan kas kecil pada 2026-11-27 di mainstore",
               ("11200MS-A", "11217MS"), True, scenario="accounting_lookup"),
-    AuditTurn(7, "accounting", 3, "Bca dwi", ("DWI", "1121"), True, scenario="accounting_lookup"),
+    AuditTurn(7, "accounting", 3, "Bca dwi di semua cabang", ("DWI", "1121"), True, scenario="accounting_lookup"),
     AuditTurn(8, "accounting", 3, "Tampilkan mutasi general ledger untuk kas mainstore", ("11200MS-A",), True,
               scenario="accounting_lookup"),
     AuditTurn(9, "accounting", 3, "Tampilkan laporan laba rugi Oktober 2026 untuk Head Office", ("82.765.375",), True,

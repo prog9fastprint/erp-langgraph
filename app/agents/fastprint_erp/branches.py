@@ -123,6 +123,13 @@ ALL_COMPANIES_KEYWORDS = (
     "all branches",
     "all branch",
     "all companies",
+    "all company",
+    "seluruh company",
+    "lintas cabang",
+    "lintas company",
+    "antar cabang",
+    "antar company",
+    "semua outlet",
     "total nasional",
 )
 
@@ -131,7 +138,19 @@ _ALL_COMPANIES_RE = re.compile(
     + r"|(?:semua|seluruh|setiap|tiap|masing[- ]masing)\s+compan(?:y|ies))\b",
     re.IGNORECASE,
 )
-_PER_BRANCH_SCOPE_RE = re.compile(r"\bper\s+(?:cabang|compan(?:y|ies)|toko|branch)\b", re.IGNORECASE)
+_COMPARATIVE_ALL_SCOPE_RE = re.compile(
+    r"\b(?:lintas|antar)\s+(?:cabang|compan(?:y|ies))\b",
+    re.IGNORECASE,
+)
+_PER_BRANCH_SCOPE_RE = re.compile(
+    r"\b(?:"
+    r"per\s+(?:cabang|compan(?:y|ies)|toko|branch)"
+    r"|cabang\s+mana(?:\s+(?:yang|yg|saja))?"
+    r"|compan(?:y|ies)\s+mana(?:\s+(?:yang|yg|saja))?"
+    r"|(?:bandingkan|perbandingan|compare)\s+(?:antar\s+|tiap\s+|semua\s+)?(?:cabang|toko|compan(?:y|ies)|branch(?:es)?)"
+    r")\b",
+    re.IGNORECASE,
+)
 
 LOCATION_STOP_WORDS = {
     "setiap", "semua", "seluruh", "tiap", "masing-masing", "all", "every", "each", "gudang", "rak",
@@ -256,11 +275,20 @@ def resolve_all_branch_company_ids(
     active_name_map = branch_registry.get_name_map(tenant_id)
     active_branch_map = branch_registry.get_branch_map(tenant_id)
 
-    # Check for all-companies / network-wide rollup keywords
-    if any(
-        not _CONTRASTIVE_NEGATED_BRANCH_RE.search(cleaned[max(0, match.start() - 32):match.start()])
-        for match in _ALL_COMPANIES_RE.finditer(cleaned)
-    ):
+    # Named branches narrow comparative requests such as "antar cabang Bandung
+    # dan Surabaya". Other network-wide phrases keep their all-branch priority.
+    all_matches = [
+        match for match in _ALL_COMPANIES_RE.finditer(cleaned)
+        if not _CONTRASTIVE_NEGATED_BRANCH_RE.search(cleaned[max(0, match.start() - 32):match.start()])
+    ]
+    comparative_matches = list(_COMPARATIVE_ALL_SCOPE_RE.finditer(cleaned))
+    has_explicit_all_phrase = any(
+        not any(max(match.start(), comparative.start()) < min(match.end(), comparative.end())
+                for comparative in comparative_matches)
+        for match in all_matches
+    )
+    all_requested = bool(all_matches)
+    if all_requested and (not comparative_matches or has_explicit_all_phrase):
         return sorted(list(active_name_map.keys())), True
 
     matched_spans: List[Tuple[int, int, int, bool]] = []  # (start_idx, end_idx, company_id, is_negated)
@@ -292,6 +320,12 @@ def resolve_all_branch_company_ids(
         if cid not in seen:
             seen.add(cid)
             ordered_ids.append(cid)
+
+    if ordered_ids:
+        return ordered_ids, False
+
+    if all_requested:
+        return sorted(list(active_name_map.keys())), True
 
     if not ordered_ids and _PER_BRANCH_SCOPE_RE.search(cleaned):
         return sorted(list(active_name_map.keys())), True

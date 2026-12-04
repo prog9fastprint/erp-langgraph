@@ -3,11 +3,13 @@ from unittest.mock import AsyncMock, Mock
 
 from pydantic import BaseModel
 
+from app.agents.fastprint_erp.branches import COMPANY_NAME_MAP, resolve_all_branch_company_ids
 from app.agents.fastprint_erp.formatters import format_report
 from app.agents.fastprint_erp.hooks import (
     fastprint_attachment_pre_hook,
     fastprint_branch_scope_pre_hook,
     fastprint_post_tool_hook,
+    resolve_requested_scope,
     sanitize_fastprint_followups,
 )
 from app.framework.spec import ToolDefinition
@@ -18,6 +20,110 @@ def tool(name):
 
 
 class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
+    async def test_all_company_and_comparative_branch_phrases_resolve_all_when_unqualified(self):
+        for query in (
+            "Cek omzet all company bulan ini",
+            "Cek omzet seluruh company bulan ini",
+            "Cek penjualan lintas cabang",
+            "Cek penjualan antar company",
+            "Cek penjualan semua outlet",
+            "Cabang mana yang memiliki customer aktif terbanyak?",
+            "Bandingkan cabang berdasarkan omzet",
+            "Analisis penjualan antar cabang",
+            "Tren penjualan lintas company",
+        ):
+            with self.subTest(query=query):
+                ids, all_branches = resolve_all_branch_company_ids(query)
+                self.assertTrue(all_branches)
+                self.assertEqual(set(ids), set(COMPANY_NAME_MAP))
+
+    async def test_comparative_branch_phrase_keeps_explicit_named_branches(self):
+        ids, pinned = resolve_requested_scope(
+            "Dari Bandung dan Surabaya, cabang mana yang omzetnya lebih tinggi?",
+            {"company_id": 4, "authorized_company_ids": [3, 4, 5, 6, 7]},
+            {},
+        )
+        self.assertEqual(ids, [6, 7])
+        self.assertTrue(pinned)
+
+        for query in (
+            "Bandingkan antar cabang Bandung dan Surabaya",
+            "Analisis penjualan lintas cabang Bandung dan Surabaya",
+        ):
+            with self.subTest(query=query):
+                ids, all_branches = resolve_all_branch_company_ids(query)
+                self.assertEqual(ids, [6, 7])
+                self.assertFalse(all_branches)
+
+        ids, all_branches = resolve_all_branch_company_ids(
+            "Bandingkan antar cabang Bandung dan Surabaya dengan seluruh cabang lainnya"
+        )
+        self.assertTrue(all_branches)
+        self.assertEqual(set(ids), set(COMPANY_NAME_MAP))
+
+    async def test_cross_company_restriction_explains_erp_permission_boundary(self):
+        result = await fastprint_post_tool_hook(
+            "Cek dokumen SO/2026/00123", tool("get_sales_orders"), {},
+            {
+                "cross_company_restricted": True,
+                "found_company_name": "Surabaya",
+                "original_company_name": "Main Store",
+                "original_company_id": 4,
+                "found_company_id": 7,
+            }, {}, {},
+        )
+        self.assertIn(
+            "Akun ERP Anda belum memiliki hak akses untuk cabang Surabaya. "
+            "Hubungi administrator ERP bila memerlukan akses cabang ini.",
+            result.deterministic_answer,
+        )
+        self.assertNotIn("navbar", result.deterministic_answer.lower())
+        self.assertNotIn("centang", result.deterministic_answer.lower())
+
+    async def test_payload_selection_and_sticky_scope_follow_navbar_changes(self):
+        context = {
+            "company_id": 4,
+            "company_ids": [3, 4, 5],
+            "authorized_company_ids": [3, 4, 5, 6, 7],
+        }
+        initial = await fastprint_branch_scope_pre_hook("Ringkas penjualan", context, {})
+        self.assertEqual(initial.session_context["company_ids"], [3, 4, 5])
+        self.assertEqual(initial.session_context["payload_company_ids"], [3, 4, 5])
+        self.assertEqual(initial.session_context["payload_company_id"], 4)
+        self.assertFalse(initial.session_context["branch_pinned"])
+
+        narrowed = await fastprint_branch_scope_pre_hook(
+            "Cek penjualan di Surabaya", context, initial.session_context,
+        )
+        self.assertEqual(narrowed.session_context["company_ids"], [7])
+        self.assertTrue(narrowed.session_context["branch_pinned"])
+
+        followup = await fastprint_branch_scope_pre_hook(
+            "Berapa jumlah ordernya?", context, narrowed.session_context,
+        )
+        self.assertEqual(followup.session_context["company_ids"], [7])
+        self.assertTrue(followup.session_context["branch_pinned"])
+
+        changed = await fastprint_branch_scope_pre_hook(
+            "Lanjutkan ringkasan", {**context, "company_ids": [3, 4]}, followup.session_context,
+        )
+        self.assertEqual(changed.session_context["company_ids"], [3, 4])
+        self.assertFalse(changed.session_context["branch_pinned"])
+
+    async def test_empty_navbar_selection_change_replaces_previous_default_scope(self):
+        context = {"company_id": 4, "company_ids": [], "authorized_company_ids": [3, 4]}
+        initial = await fastprint_branch_scope_pre_hook("Ringkas penjualan", context, {})
+        self.assertEqual(initial.session_context["company_ids"], [4])
+        self.assertEqual(initial.session_context["payload_company_ids"], [])
+
+        changed = await fastprint_branch_scope_pre_hook(
+            "Lanjutkan ringkasan",
+            {**context, "company_ids": [3, 4]},
+            initial.session_context,
+        )
+        self.assertEqual(changed.session_context["company_ids"], [3, 4])
+        self.assertFalse(changed.session_context["branch_pinned"])
+
     async def test_sticky_scope_and_exact_journal_reset(self):
         ctx = {"company_id": 3, "authorized_company_ids": [3, 4]}
         initial = await fastprint_branch_scope_pre_hook("Saldo di mainstore", ctx, {})
