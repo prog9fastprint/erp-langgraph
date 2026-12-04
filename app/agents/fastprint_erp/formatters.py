@@ -230,10 +230,19 @@ def _report(name, data, title=None, *, partial_scope=False):
         ):
             entries = _list(data, key)
             if entries and (not incomplete or key == "by_branch"):
-                _table(lines, (column, "Pesanan", "Omzet"), [
-                    (identify(row), _value(row.get("order_count"), "orders_count"), _value(row.get("total_revenue")))
-                    for row in entries
-                ])
+                has_customer_metrics = key == "by_branch" and any(
+                    row.get("active_customers_count") is not None for row in entries
+                )
+                headers = (column, "Pesanan", "Customer Aktif", "Customer Baru (CB)", "Customer Lama (CL)", "Omzet") if has_customer_metrics else (column, "Pesanan", "Omzet")
+                table_rows = []
+                for row in entries:
+                    base = (identify(row), _value(row.get("order_count"), "orders_count"))
+                    if has_customer_metrics:
+                        base += (_value(row.get("active_customers_count")), _value(row.get("new_customers_count")), _value(row.get("repeat_customers_count")), _value(row.get("total_revenue")))
+                    else:
+                        base += (_value(row.get("total_revenue")),)
+                    table_rows.append(base)
+                _table(lines, headers, table_rows)
 
     breakdown = []
     for group in _list(data, "breakdown"):

@@ -297,6 +297,18 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Rp 9.000,00", sales)
         self.assertIn("Rp 3.000,00", sales)
 
+    def test_sales_summary_renders_customer_metrics_by_branch(self):
+        report = format_report("get_sales_summary", {
+            "is_multi_company": True,
+            "company_ids": [4],
+            "confirmed_metrics": {"orders_count": 2, "realized_revenue": 9000},
+            "by_branch": [{"company_id": 4, "order_count": 2, "total_revenue": 3000,
+                           "active_customers_count": 2, "new_customers_count": 1, "repeat_customers_count": 1}],
+        })
+        self.assertIn("Customer Aktif", report)
+        self.assertIn("Customer Baru (CB)", report)
+        self.assertIn("Customer Lama (CL)", report)
+
     async def test_attachment_hook_excludes_reconcile_without_pdf(self):
         connector = Mock(execute_tool=AsyncMock())
         no_pdf = await fastprint_attachment_pre_hook(

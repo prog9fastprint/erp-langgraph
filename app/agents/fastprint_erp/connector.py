@@ -54,16 +54,17 @@ def _location_mention(query: str, label: str):
 
 HQ_COMPANIES = {1, 3}
 DOCUMENT_NUMBER = re.compile(r"\b(?:[A-Za-z0-9_-]+/)+\d{4}/\d+\b")
-SALES_PROBE_TOOLS = {"get_contacts", "get_sales_orders", "get_top_selling_products"}
+SALES_PROBE_TOOLS = {"get_contacts", "get_sales_orders", "get_top_selling_products", "get_customer_analytics", "get_customer_product_recommendations"}
 NATIVE_MULTI_TOOLS = {
     "get_contacts", "get_sales_orders", "get_sales_summary", "get_top_selling_products",
     "get_inventory_velocity_forecast", "get_price_history", "reconcile_bank_statement",
+    "get_customer_analytics", "get_customer_product_recommendations", "get_frequently_bought_out_of_stock",
 }
 _PRODUCT_TOOLS = {
     "get_product_info", "get_stock_level", "get_stock_history", "get_price_history",
     "get_product_mapping_status", "get_price_comparison",
 }
-_RELATIVE_PERIOD = re.compile(r"\b(?:bulan (?:lalu|kemarin|ini)|hari ini|kemarin|minggu ini)\b", re.I)
+_RELATIVE_PERIOD = re.compile(r"\b(?:bulan (?:lalu|kemarin|ini)|\d+\s+bulan\s+terakhir|hari ini|kemarin|minggu ini)\b", re.I)
 _GENERIC_BANK_CASH_TERMS = {
     "kas", "cash", "bank", "bca", "mandiri", "bri", "bni", "cimb", "danamon", "permata",
     "kas kecil", "petty cash", "uang kas", "bank bca", "bank mandiri", "bank bri", "bank bni",
@@ -192,10 +193,19 @@ class FastPrintConnectorV2(FastPrintConnector):
         if _RELATIVE_PERIOD.search(period_query) or ctx.get("prior_branch_query"):
             start, end = resolve_relative_dates(period_query)
             if start and tool_name in {"get_journal_entries", "get_vendor_bills", "get_profit_and_loss",
-                             "get_bank_reconciliation_summary", "get_sales_summary", "get_fee_and_escrow_anomalies"}:
-                args["date_from"] = start
-                if end:
-                    args["date_to"] = end
+                             "get_bank_reconciliation_summary", "get_sales_summary", "get_fee_and_escrow_anomalies",
+                             "get_customer_analytics", "get_frequently_bought_out_of_stock"}:
+                period_compare_auto = (
+                    tool_name == "get_customer_analytics"
+                    and args.get("mode") == "period_comparison"
+                    and args.get("compare_months")
+                    and not args.get("compare_date_from")
+                    and not args.get("compare_date_to")
+                )
+                if not period_compare_auto:
+                    args["date_from"] = start
+                    if end:
+                        args["date_to"] = end
             elif start and tool_name == "get_balance_sheet":
                 args["as_of_date"] = end or start
         if tool_name == "get_journal_entries" and args.get("status") == "posted":

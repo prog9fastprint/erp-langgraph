@@ -473,6 +473,8 @@ class SalesOrdersFilterSchema(BaseModel):
     status: Optional[str] = Field("confirmed", description="Filter status: 'confirmed', 'active', 'quotation', 'cancel', 'all', atau status spesifik")
     customer_name: Optional[str] = Field(None, description="Filter nama pelanggan / customer")
     customer_id: Optional[int] = Field(None, description="Filter ID kontak customer")
+    type_customer: Optional[str] = Field(None, description="Filter Customer Baru/CB atau Customer Lama/CL")
+    brand: Optional[str] = Field(None, description="Filter merek order")
     channel_name: Optional[str] = Field(None, description="Filter nama sales channel (e.g. 'WA', 'Shopee', 'Tokopedia')")
     product_search: Optional[str] = Field(None, description="Filter nama produk atau kode SKU pada baris pesanan")
     search: Optional[str] = Field(None, description="Pencarian bebas nomor SO, alias, resi kurir, atau nama pelanggan")
@@ -536,6 +538,8 @@ class SalesSummaryFilterSchema(BaseModel):
     date_to: Optional[str] = Field(None, description="Tanggal akhir periode pelaporan (YYYY-MM-DD)")
     channel: Optional[str] = Field(None, description="Filter sales channel tertentu")
     status: Optional[str] = Field("confirmed", description="Filter status ('confirmed' default, 'all', 'quotation', 'cancel')")
+    include_customer_metrics: bool = Field(False, description="Sertakan jumlah customer aktif, baru, lama, dan klasifikasi inferred")
+    include_product_mix: bool = Field(False, description="Sertakan tren merek, pelanggan lintas merek, dan kategori produk")
 
     @field_validator("date_from")
     @classmethod
@@ -546,6 +550,83 @@ class SalesSummaryFilterSchema(BaseModel):
     @classmethod
     def validate_date_to(cls, v: Optional[str]) -> Optional[str]:
         return _validate_date_str(v, "date_to")
+
+
+class CustomerAnalyticsFilterSchema(BaseModel):
+    """Input filters for sales.get_customer_analytics."""
+    company_id: Optional[int] = None
+    company_ids: Optional[List[int]] = None
+    mode: Literal["rfm", "lapsed", "period_comparison", "branch_overview"] = "rfm"
+    date_from: Optional[str] = None
+    date_to: Optional[str] = None
+    as_of_date: Optional[str] = None
+    compare_date_from: Optional[str] = None
+    compare_date_to: Optional[str] = None
+    compare_months: int = Field(3, ge=1, le=24)
+    inactive_days: Optional[int] = Field(None, ge=1, le=3650)
+    inactive_months: Optional[int] = Field(None, ge=1, le=120)
+    min_lifetime_spent: Optional[float] = Field(None, ge=0)
+    min_orders: int = Field(1, ge=1)
+    recency_thresholds: Optional[List[int]] = None
+    frequency_thresholds: Optional[List[int]] = None
+    monetary_thresholds: Optional[List[float]] = None
+    segment: Optional[Literal["loyal", "potensial", "baru", "at_risk", "dormant"]] = None
+    direction: Optional[Literal["all", "increased", "decreased", "churned", "new"]] = "all"
+    min_change_abs: Optional[float] = Field(None, ge=0)
+    channel_name: Optional[str] = None
+    brand: Optional[str] = None
+    consolidate_customers: bool = True
+    exclude_masked: bool = False
+    sort_by: Optional[Literal["lifetime_spent_desc", "days_inactive_desc", "orders_count_desc"]] = None
+    limit: int = Field(20, ge=1, le=100)
+    offset: int = Field(0, ge=0)
+
+    @field_validator("date_from", "date_to", "as_of_date", "compare_date_from", "compare_date_to")
+    @classmethod
+    def validate_dates(cls, value: Optional[str], info) -> Optional[str]:
+        return _validate_date_str(value, info.field_name)
+
+    @field_validator("recency_thresholds", "frequency_thresholds", "monetary_thresholds")
+    @classmethod
+    def validate_thresholds(cls, value):
+        if value is not None and (len(value) != 4 or any(item <= 0 for item in value) or value != sorted(set(value))):
+            raise ValueError("thresholds must contain four strictly ascending positive values")
+        return value
+
+
+class CustomerProductRecommendationsFilterSchema(BaseModel):
+    """Input filters for sales.get_customer_product_recommendations."""
+    company_id: Optional[int] = None
+    company_ids: Optional[List[int]] = None
+    customer_id: Optional[int] = None
+    customer_name: Optional[str] = None
+    search: Optional[str] = None
+    inactive_days: int = Field(90, ge=1, le=3650)
+    lookback_days: int = Field(365, ge=1, le=3650)
+    only_in_stock: bool = True
+    customer_limit: int = Field(5, ge=1, le=20)
+    product_limit: int = Field(5, ge=1, le=20)
+
+
+class FrequentlyBoughtOutOfStockFilterSchema(BaseModel):
+    """Input filters for inventory.get_frequently_bought_out_of_stock."""
+    company_id: Optional[int] = None
+    company_ids: Optional[List[int]] = None
+    date_from: Optional[str] = None
+    date_to: Optional[str] = None
+    stock_threshold: float = 0.0
+    min_order_count: int = Field(2, ge=1)
+    min_unique_buyers: int = Field(2, ge=1)
+    category_id: Optional[int] = None
+    search: Optional[str] = None
+    include_alternatives: bool = True
+    limit: int = Field(20, ge=1, le=100)
+    offset: int = Field(0, ge=0)
+
+    @field_validator("date_from", "date_to")
+    @classmethod
+    def validate_dates(cls, value: Optional[str], info) -> Optional[str]:
+        return _validate_date_str(value, info.field_name)
 
 
 class AccountHealthFilterSchema(BaseModel):

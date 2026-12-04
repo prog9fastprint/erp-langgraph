@@ -40,6 +40,16 @@ class FastPrintConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["company_name"], "Sebagian Cabang (3/4 berhasil)")
         self.assertEqual(self.client.execute_tool.await_args.kwargs["params"]["company_ids"], [3, 4, 5])
 
+    async def test_period_comparison_keeps_explicit_comparison_dates(self):
+        self.client.execute_tool.return_value = {"mode": "period_comparison"}
+        await self.connector.execute_tool("get_customer_analytics", {
+            "mode": "period_comparison", "compare_months": 3,
+            "compare_date_from": "2026-01-01", "compare_date_to": "2026-03-31",
+        }, {"company_id": 4, "user_token": "user", "query": "bandingkan pembelian 3 bulan terakhir"})
+        params = self.client.execute_tool.await_args.kwargs["params"]
+        self.assertEqual(params["compare_date_from"], "2026-01-01")
+        self.assertEqual(params["compare_date_to"], "2026-03-31")
+
     async def test_strict_token_and_empty_grants_are_fail_closed(self):
         with patch("app.agents.fastprint_erp.connector.settings.REQUIRE_USER_TOKEN", True):
             result = await self.connector.execute_tool("get_contacts", {}, {"company_id": 4})

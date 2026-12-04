@@ -448,11 +448,14 @@ TOOL_MENU_MAP: Dict[str, str] = {
     "get_warehouses": "Inventory > Master Gudang",
     "get_product_categories": "Inventory > Kategori Produk",
     "get_inventory_velocity_forecast": "Inventory > Estimasi Kecepatan Stok",
+    "get_frequently_bought_out_of_stock": "Inventory > Permintaan Produk Stok Kosong",
     "get_price_history": "Inventory > Riwayat Harga Produk",
     # Sales
     "get_sales_orders": "Sales > Sales Orders",
     "get_sales_order_detail": "Sales > Sales Orders",
     "get_sales_summary": "Sales > Laporan Penjualan",
+    "get_customer_analytics": "Sales > Analitik Customer",
+    "get_customer_product_recommendations": "Sales > Rekomendasi Produk Customer",
     "get_top_selling_products": "Sales > Top Selling Products",
     "get_contacts": "Contacts > Master Kontak / Rekanan",
     # Marketplace

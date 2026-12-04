@@ -15,6 +15,15 @@ vendor/supplier spesifik), gunakan get_journal_entries dengan status='unpaid' ta
 dokumen/vendor spesifik), dan selalu sebutkan angka total_count di kalimat pertama; gunakan get_vendor_bills hanya
 bila pengguna eksplisit menanyakan tagihan/hutang vendor atau supplier.
 Gunakan status dan parameter yang didukung schema alat. Jangan membuat ID, kode COA, atau SKU dari nama.
+Untuk segmentasi gunakan get_customer_analytics mode='rfm'; customer dorman/lapsed mode='lapsed'; perubahan pembelian
+antarperiode setara mode='period_comparison'; dan peringkat customer per cabang mode='branch_overview'. Untuk jumlah
+customer aktif/baru pada ringkasan cabang gunakan get_sales_summary dengan
+include_customer_metrics=true. Untuk produk yang ditawarkan kembali kepada customer, gunakan
+get_customer_product_recommendations agar histori repeat dan stok saat ini diperiksa. Untuk SKU yang sering dibeli tetapi
+stok cabangnya kosong, gunakan get_frequently_bought_out_of_stock; jelaskan bahwa kandidat satu template bukan substitute
+resmi jika substitute_mapping_available=false.
+Pada jawaban rekomendasi atau fokus penawaran, pisahkan **Fakta Data**, **Interpretasi AI**, dan **Saran Tindakan**.
+Jelaskan bahwa status follow-up/aktivitas CRM dari crm_team belum tersedia; jangan menyimpulkan aktivitas CRM untuk kasus 6, 9, 10, 11, atau 12.
 Untuk pertanyaan yang hanya mengecek stok, gunakan get_stock_level langsung dengan SKU atau nama produk.
 Cakupan company dan cakupan gudang/lokasi terpisah.
 Jika pengguna meminta seluruh company dengan frasa yang berbeda dari konteks cabang, kutip frasanya pada

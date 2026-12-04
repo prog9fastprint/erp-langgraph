@@ -46,12 +46,17 @@ _PAGINATED_TABLE_TOOLS_META: Dict[str, str] = {
     "get_vendor_bills": "bills",
     "get_sales_orders": "orders",
     "get_contacts": "contacts",
+    "get_customer_analytics": "customers",
+    "get_frequently_bought_out_of_stock": "items",
     "get_marketplace_orders": "orders",
 }
 
 _NATIVE_MC_TABLE_TOOLS = {
     "get_sales_orders",
     "get_contacts",
+    "get_customer_analytics",
+    "get_customer_product_recommendations",
+    "get_frequently_bought_out_of_stock",
     "get_marketplace_orders",
     "get_kilat_order_diagnostics",
     "get_product_mapping_status",
@@ -109,6 +114,14 @@ def resolve_relative_dates(
     if "bulan lalu" in cleaned or "bulan kemarin" in cleaned:
         prev_month_end = today.replace(day=1) - timedelta(days=1)
         return prev_month_end.replace(day=1).strftime("%Y-%m-%d"), prev_month_end.strftime("%Y-%m-%d")
+
+    n_months_match = re.search(r"\b(\d+)\s+bulan\s+terakhir\b", cleaned)
+    if n_months_match:
+        months = max(1, int(n_months_match.group(1)))
+        month_index = today.year * 12 + today.month - 1 - (months - 1)
+        year, month = divmod(month_index, 12)
+        start_month = date(year, month + 1, 1)
+        return start_month.strftime("%Y-%m-%d"), today.strftime("%Y-%m-%d")
 
     if "hari ini" in cleaned:
         today_str = today.strftime("%Y-%m-%d")

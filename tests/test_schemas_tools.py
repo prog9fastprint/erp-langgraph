@@ -11,6 +11,9 @@ from app.agents.fastprint_erp.schemas import (
     JournalEntriesFilterSchema,
     StockLevelFilterSchema,
     ProductInfoFilterSchema,
+    CustomerAnalyticsFilterSchema,
+    CustomerProductRecommendationsFilterSchema,
+    FrequentlyBoughtOutOfStockFilterSchema,
     # Envelope & Error
     ERPResponseEnvelope,
     # Output schemas
@@ -23,6 +26,17 @@ from app.agents.fastprint_erp.schemas import (
 
 class TestInputFilterSchemas(unittest.TestCase):
     """Test suite for LLM tool input parameters validation."""
+
+    def test_customer_analytics_thresholds_are_gemini_safe_and_bounded(self):
+        schema = CustomerAnalyticsFilterSchema(mode="rfm", recency_thresholds=[30, 60, 90, 180], monetary_thresholds=[1.0, 2.0, 3.0, 4.0])
+        self.assertEqual(schema.mode, "rfm")
+        self.assertTrue(schema.consolidate_customers)
+        with self.assertRaises(ValidationError):
+            CustomerAnalyticsFilterSchema(mode="rfm", recency_thresholds=[30, 60])
+
+    def test_customer_recommendation_and_stockout_schemas(self):
+        self.assertEqual(CustomerProductRecommendationsFilterSchema().customer_limit, 5)
+        self.assertTrue(FrequentlyBoughtOutOfStockFilterSchema().include_alternatives)
 
     def test_account_balance_valid(self):
         """Valid account balance input should parse successfully."""

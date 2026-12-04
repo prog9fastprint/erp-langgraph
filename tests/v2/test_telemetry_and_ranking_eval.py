@@ -454,7 +454,7 @@ class ExtendedBenchmarkTests(unittest.TestCase):
 
 
 class ToolRankingEvalTests(unittest.IsolatedAsyncioTestCase):
-    async def test_metrics_and_lexical_vs_hybrid_comparison_over_37_tool_catalog(self):
+    async def test_metrics_and_lexical_vs_hybrid_comparison_over_40_tool_catalog(self):
         from scripts.eval_tool_ranking import (
             EVAL_CASES,
             compare_modes,
@@ -469,7 +469,7 @@ class ToolRankingEvalTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(len(EVAL_CASES), 20)
 
         lexical = await evaluate_ranker("lexical", top_k=10)
-        self.assertEqual(lexical["catalog_size"], 37)
+        self.assertEqual(lexical["catalog_size"], 40)
         self.assertEqual(lexical["total_cases"], len(EVAL_CASES))
         self.assertEqual(lexical["recall_at_10"], 1.0)
         self.assertGreaterEqual(lexical["mrr"], 0.90)
@@ -504,6 +504,6 @@ class ToolRankingEvalCLITests(unittest.TestCase):
             code = eval_main(["--mode", "lexical", "--compact"])
         self.assertEqual(code, 0)
         cli_report = json.loads(buf.getvalue())
-        self.assertEqual(cli_report["catalog_size"], 37)
+        self.assertEqual(cli_report["catalog_size"], 40)
         self.assertEqual(cli_report["mode"], "lexical")
         self.assertNotIn("cases", cli_report)

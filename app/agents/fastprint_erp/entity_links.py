@@ -943,6 +943,40 @@ def _links_get_contacts(data: Dict[str, Any], company_id: Optional[int]) -> List
     return links
 
 
+def _links_get_customer_analytics(data: Dict[str, Any], company_id: Optional[int]) -> List[Dict[str, Any]]:
+    return _links_get_contacts({"contacts": data.get("customers") or []}, company_id)
+
+
+def _links_get_customer_product_recommendations(data: Dict[str, Any], company_id: Optional[int]) -> List[Dict[str, Any]]:
+    links: List[Dict[str, Any]] = []
+    for customer in data.get("customers") or []:
+        if not isinstance(customer, Mapping):
+            continue
+        cid = _positive_int(customer.get("customer_id") or customer.get("id"))
+        if cid is not None:
+            _append_valid(links, _make_link(customer.get("name"), "contact", cid, f"/contact/contact/{cid}/update/", field="name", company_id=company_id))
+        for product in customer.get("products") or []:
+            if isinstance(product, Mapping):
+                _append_valid(links, _extract_product_link(product, allow_plain_id=False, company_id=company_id))
+    return links
+
+
+def _links_get_frequently_bought_out_of_stock(data: Dict[str, Any], company_id: Optional[int]) -> List[Dict[str, Any]]:
+    links: List[Dict[str, Any]] = []
+    for item in data.get("items") or []:
+        if not isinstance(item, Mapping):
+            continue
+        item_company = _row_company_id(item, company_id)
+        _append_valid(links, _extract_product_link(item, allow_plain_id=False, company_id=item_company))
+        category_id = _positive_int(item.get("category_id"))
+        if category_id is not None:
+            _append_valid(links, _make_link(item.get("category"), "category", category_id, f"/inventory/product_categories/{category_id}/edit/", field="category", company_id=item_company))
+        for alternative in item.get("alternatives") or []:
+            if isinstance(alternative, Mapping):
+                _append_valid(links, _extract_product_link(alternative, allow_plain_id=False, company_id=item_company))
+    return links
+
+
 def _links_marketplace_orders(data: Dict[str, Any], company_id: Optional[int]) -> List[Dict[str, Any]]:
     links: List[Dict[str, Any]] = []
     rows = data.get("orders") or data.get("anomalies") or data.get("records") or []
@@ -1161,10 +1195,13 @@ _TOOL_LINK_EXTRACTORS: Dict[str, Callable[[Dict[str, Any], Optional[int]], List[
     "get_warehouses": _links_get_warehouses,
     "get_locations": _links_get_locations,
     "get_product_categories": _links_get_product_categories,
+    "get_frequently_bought_out_of_stock": _links_get_frequently_bought_out_of_stock,
     # Sales & Contact
     "get_sales_orders": _links_get_sales_orders,
     "get_sales_order_detail": _links_get_sales_order_detail,
     "get_contacts": _links_get_contacts,
+    "get_customer_analytics": _links_get_customer_analytics,
+    "get_customer_product_recommendations": _links_get_customer_product_recommendations,
     "get_top_selling_products": _links_product_list,
     # Marketplace
     "get_marketplace_orders": _links_marketplace_orders,

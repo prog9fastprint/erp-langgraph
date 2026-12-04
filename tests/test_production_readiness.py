@@ -313,6 +313,9 @@ class TestTimezoneWibConsistency(unittest.TestCase):
         self.assertEqual(today_range, ("2026-11-01", "2026-11-01"))
         self.assertEqual(month_range, ("2026-11-01", "2026-11-30"))
 
+    def test_resolve_relative_dates_supports_trailing_months(self):
+        self.assertEqual(resolve_relative_dates("3 bulan terakhir", date(2026, 12, 4)), ("2026-10-01", "2026-12-04"))
+
     def test_clients_generate_secret_key_uses_wib_timestamp(self):
         utc_instant = datetime(2026, 11, 13, 17, 30, 0, tzinfo=timezone.utc)
 

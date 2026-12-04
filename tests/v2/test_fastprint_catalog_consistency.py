@@ -21,8 +21,8 @@ class FastPrintCatalogTests(unittest.IsolatedAsyncioTestCase):
         registry.register(spec)
 
         catalog = {definition["tool_name"]: definition for definition in CORE_TOOL_DEFINITIONS}
-        self.assertEqual(len(CORE_TOOL_DEFINITIONS), 37)
-        self.assertEqual(len(catalog), 37)
+        self.assertEqual(len(CORE_TOOL_DEFINITIONS), 40)
+        self.assertEqual(len(catalog), 40)
         self.assertEqual(set(catalog), {tool.name for tool in FASTPRINT_TOOLS})
         domains = {
             name: domain for name, domain in TOOL_DOMAIN_MAP.items()
