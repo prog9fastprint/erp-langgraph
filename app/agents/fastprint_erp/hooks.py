@@ -76,29 +76,50 @@ def resolve_requested_scope(query, user_context, session_context):
     named, all_branches = resolve_all_branch_company_ids(query)
     payload_id = user_context.get("company_id") or settings.DEFAULT_COMPANY_ID
     payload_ids = company_ids(user_context.get("company_ids"))
-    allowed = user_context.get("authorized_company_ids")
-    requested = named or payload_ids
+    raw_allowed = user_context.get("authorized_company_ids")
+    allowed = company_ids(raw_allowed) if raw_allowed is not None else None
+    document_number = bool(DOCUMENT_NUMBER.search(query))
+
     if all_branches:
         requested = company_ids(allowed) if allowed is not None else [payload_id]
-    elif not requested:
-        if DOCUMENT_NUMBER.search(query):
-            hq = payload_id if payload_id in HQ_COMPANIES else settings.DEFAULT_COMPANY_ID
-            choices = [hq, *(cid for cid in sorted(HQ_COMPANIES) if cid != hq)]
-            if allowed is not None:
-                choices = [cid for cid in choices if cid in allowed]
-            requested = choices[:1] or [payload_id]
-        elif (
-            user_context.get("company_id_explicit") and session_context.get("payload_company_id") is not None
-            and payload_id != session_context["payload_company_id"]
-        ):
-            requested = [payload_id]
+        pinned = True
+    elif named:
+        requested = company_ids(named)
+        pinned = True
+    elif document_number and not payload_ids:
+        hq = payload_id if payload_id in HQ_COMPANIES else settings.DEFAULT_COMPANY_ID
+        choices = [hq, *(cid for cid in sorted(HQ_COMPANIES) if cid != hq)]
+        if allowed is not None:
+            choices = [cid for cid in choices if cid in allowed]
+        requested = choices[:1] or [payload_id]
+        pinned = False
+    else:
+        prior_ids = company_ids(session_context.get("payload_company_ids"))
+        prior_id = session_context.get("payload_company_id")
+        navbar_changed = (
+            "payload_company_id" in session_context and payload_id != prior_id
+        ) or (
+            "payload_company_ids" in session_context and payload_ids != prior_ids
+        )
+        has_sticky_scope = bool(session_context.get("company_ids") or session_context.get("company_id"))
+
+        if has_sticky_scope and not navbar_changed and not document_number:
+            sticky_ids = company_ids(session_context.get("company_ids"))
+            sticky_id = session_context.get("company_id")
+            requested = sticky_ids or ([sticky_id] if type(sticky_id) is int and sticky_id > 0 else [])
+            pinned = bool(session_context.get("branch_pinned"))
+        elif payload_ids:
+            requested = payload_ids
+            pinned = False
         else:
             sticky = (session_context.get("company_id")
                       or resolve_sticky_branch_from_history(_history(user_context.get("history"))))
             if not sticky and not user_context.get("company_id_explicit") and allowed and payload_id not in allowed:
                 payload_id = allowed[0]
             requested = [sticky or payload_id]
-    return company_ids(requested), bool(named or all_branches or payload_ids)
+            pinned = False
+
+    return company_ids(requested), pinned
 
 
 async def fastprint_erp_preflight_hook(query: str, user_context: dict) -> PreflightResult:
@@ -179,6 +200,8 @@ async def fastprint_branch_scope_pre_hook(query, user_context, session_context):
         session_context={
             "company_id": allowed[0], "company_ids": allowed,
             "payload_company_id": user_context.get("company_id") or settings.DEFAULT_COMPANY_ID,
+            "payload_company_ids": company_ids(user_context.get("company_ids")),
+            "branch_pinned": pinned,
             "tool_context": tool_context,
         },
         prompt_context=f"Tanggal saat ini (WIB): {get_current_erp_date().isoformat()}. Cabang aktif: {names}.{warnings}{branch_switch_note}{balance_note}",
@@ -501,9 +524,9 @@ async def fastprint_post_tool_hook(
             f"- **Perusahaan / Cabang**: **{found_name}**\n"
             f"- **Menu ERP**: **{menu}**\n\n"
             f"> **Pemberitahuan Hak Akses**:\n"
-            f"> Cabang **{found_name}** saat ini **tidak dicentang** pada pilihan cabang aktif Anda di navbar (dropdown *Select Company*).\n"
-            f"> Sesuai kebijakan keamanan ERP, rincian transaksi dan tautan redirect langsung tidak dapat ditampilkan. "
-            f"Silakan centang cabang **{found_name}** pada menu navbar di atas jika Anda memiliki wewenang untuk membuka transaksi ini."
+            f"> Akun ERP Anda belum memiliki hak akses untuk cabang {found_name}. "
+            f"Hubungi administrator ERP bila memerlukan akses cabang ini.\n"
+            f"> Sesuai kebijakan keamanan ERP, rincian transaksi dan tautan redirect langsung tidak dapat ditampilkan."
         )
         return PostToolResult(
             {
