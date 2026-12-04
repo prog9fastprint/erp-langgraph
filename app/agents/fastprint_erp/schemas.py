@@ -145,6 +145,7 @@ class BankReconciliationFilterSchema(BaseModel):
     date_to: Optional[str] = Field(None, description="Tanggal akhir rentang rekonsiliasi (YYYY-MM-DD)")
     consolidate_branches: bool = Field(False, description="Agregasi akun kembar lintas cabang jika nomor rekening dipakai bersama")
     company_ids: Optional[List[int]] = Field(None, description="Cabang terpilih yang diizinkan untuk konsolidasi")
+    include_details: bool = Field(False, description="Sertakan sampel 20 baris mutasi/jurnal belum cocok; biarkan False untuk pertanyaan ringkasan/hitungan")
 
     @field_validator("date_from")
     @classmethod
@@ -178,6 +179,8 @@ class JournalEntriesFilterSchema(BaseModel):
     """Input filter schema for accounting.get_journal_entries."""
     company_id: Optional[int] = Field(None, description="Company ID (defaults to default company)")
     journal_id: Optional[int] = Field(None, description="Filter by specific journal book ID")
+    journal_name: Optional[str] = Field(None, description="Filter nama buku jurnal atau akun bank (mis. 'Bank TikTok', 'BCA')")
+    only_unbalanced: bool = Field(False, description="Jika True, hanya tampilkan jurnal tidak seimbang (Debit != Kredit)")
     entry_number: Optional[str] = Field(None, description="Exact or partial journal entry number (e.g. 'JE/2026/001')")
     vendor_id: Optional[int] = Field(None, description="Filter by specific vendor ID")
     vendor_name: Optional[str] = Field(None, description="Filter by vendor or supplier name")
