@@ -68,9 +68,9 @@ CORE_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "tool_name": "get_journal_entries",
         "domain": "accounting",
-        "description": "Pencarian dan penelusuran buku jurnal umum akuntansi, entri voucher debit/kredit, nomor dokumen transaksi, dan baris pembukuan keuangan.",
+        "description": "Pencarian dan penelusuran buku jurnal umum akuntansi, entri voucher debit/kredit, nomor dokumen transaksi, baris pembukuan keuangan, serta filter jurnal tidak balance (Debit != Kredit) per buku jurnal atau akun bank.",
         "schema_cls": JournalEntriesFilterSchema,
-        "keywords": ["jurnal", "journal", "voucher", "memorial", "debit kredit"],
+        "keywords": ["jurnal", "journal", "voucher", "memorial", "debit kredit", "tidak balance", "jurnal tidak seimbang"],
         "sample_queries": [
             "cek jurnal umum JE/2026/00012",
             "tampilkan daftar entri jurnal akuntansi minggu ini",
@@ -132,9 +132,9 @@ CORE_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "tool_name": "get_balance_sheet",
         "domain": "accounting",
-        "description": "Laporan neraca keuangan (Balance Sheet / Statement of Financial Position), posisi total aset, kewajiban liabilitas, dan ekuitas modal.",
+        "description": "Laporan neraca keuangan (Balance Sheet / Statement of Financial Position), posisi total aset, kewajiban liabilitas, ekuitas modal, cek keseimbangan neraca, dan daftar jurnal tidak seimbang (Debit != Kredit).",
         "schema_cls": BalanceSheetFilterSchema,
-        "keywords": ["neraca", "balance sheet", "aset", "liabilitas", "ekuitas", "kewajiban"],
+        "keywords": ["neraca", "balance sheet", "aset", "liabilitas", "ekuitas", "kewajiban", "tidak balance", "jurnal tidak seimbang"],
         "sample_queries": [
             "tampilkan laporan neraca keuangan per hari ini",
             "cek posisi total aset, hutang, dan modal perusahaan",
@@ -173,7 +173,7 @@ CORE_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             "ringkasan bank recon dan selisih saldo buku vs bank",
             "lihat mutasi bank belum terekonsiliasi minggu ini",
         ],
-        "negative_hints": "Bukan untuk sekadar cek saldo akhir akun kas/bank COA (gunakan get_account_balance), settlement dana dompet marketplace (gunakan get_cashflow_and_balance_summary), atau rekonsiliasi file PDF rekening koran yang diunggah (gunakan reconcile_bank_statement).",
+        "negative_hints": "Bukan untuk mengecek Neraca (Balance Sheet) atau jumlah jurnal yang tidak balance (Debit != Kredit) pada suatu buku jurnal/bank (gunakan get_balance_sheet atau get_journal_entries dengan only_unbalanced=true). Juga bukan untuk sekadar cek saldo akhir akun kas/bank COA (gunakan get_account_balance), settlement dana dompet marketplace (gunakan get_cashflow_and_balance_summary), atau rekonsiliasi file PDF rekening koran yang diunggah (gunakan reconcile_bank_statement).",
         "required_permission": "accounting.view_bank",
         "is_write": False,
     },

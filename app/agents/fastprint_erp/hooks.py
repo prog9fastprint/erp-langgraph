@@ -56,6 +56,9 @@ _DB_ONLY_RECON = re.compile(
 )
 _BRANCH_SWITCH = re.compile(r"^(?:coba\s+)?(?:cek\s+)?(?:untuk|di|ke)\s+cabang\s+[a-z -]+[?.!]*$", re.I)
 _REUSE_FILTERS = {"date_from", "date_to", "as_of_date", "status", "due_status", "search", "entry_number"}
+_BALANCE_SHEET_HISTORY = re.compile(r"\b(?:neraca|balance\s+sheet|jurnal\s+tidak\s+seimbang|tidak\s+seimbang|aset|liabilitas|ekuitas)\b", re.I)
+_UNBALANCED_FOLLOWUP = re.compile(r"\b(?:tidak\s+balance|unbalance(?:d)?|tidak\s+seimbang|selisih)\b", re.I)
+_EXPLICIT_RECON = re.compile(r"\b(?:rekonsiliasi|rekening\s+koran|bank\s+recon|mutasi\s+bank|pdf)\b", re.I)
 
 
 def _history(messages):
@@ -143,14 +146,44 @@ async def fastprint_branch_scope_pre_hook(query, user_context, session_context):
                 f"({', '.join(prior)}) dengan cakupan cabang baru tanpa memasukkan nama cabang ke parameter search."
             )
     bank_comparison = re.search(r"\bmutasi\s+cr\b", query, re.I) and re.search(r"\bmutasi\s+db\b", query, re.I)
+    prior_names = {call.get("name") for call in (user_context.get("prior_tool_calls") or ())}
+    recent_history_text = " ".join(
+        msg.content for msg in _history(user_context.get("history"))[-4:]
+        if isinstance(getattr(msg, "content", None), str)
+    )
+    in_balance_sheet_flow = (
+        "get_balance_sheet" in prior_names
+        or bool(_BALANCE_SHEET_HISTORY.search(recent_history_text))
+    )
+    balance_sheet_followup = (
+        in_balance_sheet_flow
+        and bool(_UNBALANCED_FOLLOWUP.search(query))
+        and not bool(_EXPLICIT_RECON.search(query))
+    )
+    pinned_tools = (
+        ("get_account_balance", "get_general_ledger")
+        if bank_comparison
+        else ("get_balance_sheet", "get_journal_entries")
+        if balance_sheet_followup
+        else ()
+    )
+    excluded_tools = ("get_bank_reconciliation_summary",) if balance_sheet_followup else ()
+    balance_note = (
+        " Konteks percakapan sebelumnya membahas Neraca (Balance Sheet). Pertanyaan lanjutan tentang data/jurnal yang "
+        "'tidak balance' mengacu pada ketidakseimbangan Debit vs Kredit di Neraca/Jurnal — gunakan "
+        "get_journal_entries(only_unbalanced=true, journal_name=...) atau get_balance_sheet, BUKAN rekonsiliasi bank."
+        if balance_sheet_followup
+        else ""
+    )
     return PreRunResult(
         session_context={
             "company_id": allowed[0], "company_ids": allowed,
             "payload_company_id": user_context.get("company_id") or settings.DEFAULT_COMPANY_ID,
             "tool_context": tool_context,
         },
-        prompt_context=f"Tanggal saat ini (WIB): {get_current_erp_date().isoformat()}. Cabang aktif: {names}.{warnings}{branch_switch_note}",
-        pinned_tools=("get_account_balance", "get_general_ledger") if bank_comparison else (),
+        prompt_context=f"Tanggal saat ini (WIB): {get_current_erp_date().isoformat()}. Cabang aktif: {names}.{warnings}{branch_switch_note}{balance_note}",
+        pinned_tools=pinned_tools,
+        excluded_tools=excluded_tools,
         ui_metadata={"company_id": allowed[0], "company_ids": allowed},
     )
 

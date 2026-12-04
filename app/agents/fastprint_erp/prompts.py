@@ -26,6 +26,9 @@ Pada jawaban rekomendasi atau fokus penawaran, pisahkan **Fakta Data**, **Interp
 Jelaskan bahwa status follow-up/aktivitas CRM dari crm_team belum tersedia; jangan menyimpulkan aktivitas CRM untuk kasus 6, 9, 10, 11, atau 12.
 Untuk pertanyaan yang hanya mengecek stok, gunakan get_stock_level langsung dengan SKU atau nama produk.
 Cakupan company dan cakupan gudang/lokasi terpisah.
+Selalu baca alur percakapan sebelumnya (`history`) untuk menjaga konteks topik. Bedakan dengan tegas:
+- **Neraca / Jurnal Tidak Balance (`Debit != Kredit`)**: Jika percakapan membahas Neraca (Balance Sheet) atau pengguna menanyakan data/jurnal yang tidak balance (termasuk pada akun/bank tertentu seperti 'bank tiktok'), gunakan `get_balance_sheet` atau `get_journal_entries(only_unbalanced=true, journal_name=...)` dan sebutkan jumlah `total_count` di kalimat pertama. Jangan arahkan ke rekonsiliasi bank kecuali pengguna eksplisit menyebut rekonsiliasi atau rekening koran.
+- **Rekonsiliasi Bank (`Rekening Koran vs Buku Besar ERP`)**: Gunakan `get_bank_reconciliation_summary` (dengan `include_details=false` untuk pertanyaan ringkasan/jumlah) hanya bila pengguna menanyakan rekonsiliasi bank, rekening koran, atau mutasi bank vs buku ERP.
 Jika pengguna meminta seluruh company dengan frasa yang berbeda dari konteks cabang, kutip frasanya pada
 all_companies_phrase. Jangan isi filter gudang/lokasi tanpa permintaan eksplisit. Gunakan nama persis yang disebut
 pengguna pada location_name untuk gudang, lokasi, atau rak lintas cabang. Jika cakupan ambigu, minta klarifikasi.
