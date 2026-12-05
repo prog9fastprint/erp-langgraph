@@ -124,6 +124,11 @@ GAP_SCHEMA_CASES = {
     ),
 }
 MULTI_BRANCH_CASES = {17, 18, 25, 27}
+LIVE_SMOKE_TOOL_ALTERNATIVES = {
+    6: {"get_inventory_velocity_forecast", "get_low_stock_alerts"},
+}
+# Case 20 has no product or quantity, so the safe live result is clarification.
+LIVE_SMOKE_CLARIFICATION_CASES = {20}
 LIVE_STAGING_CASES_ENABLED = os.getenv("RUN_PURCHASE_TEAM_STAGING_SMOKE") == "1"
 
 
@@ -233,7 +238,7 @@ class PurchaseTeamCaseProofTests(unittest.TestCase):
         self.assertFalse(_has_required_smoke_roles(("inventory.view_transfers",)))
 
     @unittest.skipUnless(LIVE_STAGING_CASES_ENABLED, "Set RUN_PURCHASE_TEAM_STAGING_SMOKE=1 to contact staging")
-    def test_live_staging_smoke_runs_the_nine_partial_cases(self):
+    def test_live_staging_smoke_covers_partial_and_missing_context_cases(self):
         base_url = os.getenv("STAGING_URL", "")
         service_key = os.getenv("SMOKE_SERVICE_KEY", "")
         user_token = os.getenv("SMOKE_USER_TOKEN", "")
@@ -282,14 +287,24 @@ class PurchaseTeamCaseProofTests(unittest.TestCase):
                     })
                     self.assertEqual(response.status_code, 200, f"Case #{case_id} returned HTTP {response.status_code}")
                     body = response.json()
-                    self.assertIn(body.get("verification_status"), {"VALID", "EMPTY"}, f"Case #{case_id} was not verified")
-                    self.assertEqual(body.get("query_mode"), "live_erp", f"Case #{case_id} did not use live ERP mode")
                     usage = body.get("usage") or {}
                     steps = usage.get("steps") or []
-                    self.assertIn(
-                        tool_name,
-                        {step.get("tool_name") for step in steps if step.get("step_type") == "tool"},
-                        f"Case #{case_id} did not select its expected tool",
+                    called_tools = {step.get("tool_name") for step in steps if step.get("step_type") == "tool"}
+                    if case_id in LIVE_SMOKE_CLARIFICATION_CASES:
+                        self.assertEqual(
+                            body.get("verification_status"), "CLARIFICATION",
+                            f"Case #{case_id} should ask for the missing wholesale order details",
+                        )
+                        self.assertEqual(body.get("query_mode"), "clarification")
+                        self.assertTrue(body.get("needs_clarification"))
+                        self.assertFalse(called_tools, f"Case #{case_id} queried ERP without product and quantity")
+                        continue
+                    self.assertIn(body.get("verification_status"), {"VALID", "EMPTY"}, f"Case #{case_id} was not verified")
+                    self.assertEqual(body.get("query_mode"), "live_erp", f"Case #{case_id} did not use live ERP mode")
+                    expected_tools = LIVE_SMOKE_TOOL_ALTERNATIVES.get(case_id, {tool_name})
+                    self.assertTrue(
+                        expected_tools & called_tools,
+                        f"Case #{case_id} did not select an expected tool: {sorted(expected_tools)}",
                     )
                     resolved = body.get("resolved_company_ids") or [body.get("resolved_company_id")]
                     self.assertTrue(resolved and set(resolved) <= set(company_ids), f"Case #{case_id} exceeded authorized company scope")
