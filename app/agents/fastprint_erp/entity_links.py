@@ -588,7 +588,10 @@ def _links_get_low_stock_alerts(data: Dict[str, Any], company_id: Optional[int])
 def _links_product_list(data: Dict[str, Any], company_id: Optional[int]) -> List[Dict[str, Any]]:
     links: List[Dict[str, Any]] = []
     _append_valid(links, _extract_product_link(data, allow_plain_id=False, company_id=company_id))
-    for key in ("products", "items", "forecasts", "velocity", "history", "records"):
+    for key in (
+        "products", "items", "forecasts", "velocity", "fast_moving", "slow_moving",
+        "restock_recommendations", "history", "records",
+    ):
         rows = data.get(key)
         if not isinstance(rows, list):
             continue

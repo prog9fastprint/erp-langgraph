@@ -226,6 +226,28 @@ class TestInventorySalesAndMarketplaceEntityLinks(unittest.TestCase):
         }
         self.assertEqual(cat_links["Stempel Flash"]["url"], "/inventory/product_categories/9/edit/")
 
+    def test_inventory_velocity_lists_generate_product_links(self):
+        for key, product_id, code in (
+            ("fast_moving", 401, "FAST-401"),
+            ("slow_moving", 402, "SLOW-402"),
+            ("restock_recommendations", 403, "RESTOCK-403"),
+        ):
+            with self.subTest(key=key):
+                links = build_entity_links_for_tool(
+                    "get_inventory_velocity_forecast",
+                    {key: [{"product_id": product_id, "code": code}]},
+                    company_id=4,
+                )
+
+                self.assertEqual(links, [{
+                    "label": code,
+                    "type": "product",
+                    "id": product_id,
+                    "url": f"/inventory/product-variants/{product_id}/edit/",
+                    "field": "code",
+                    "company_id": 4,
+                }])
+
     def test_sales_and_contact_entities(self):
         contact_links = {
             item["label"]: item
