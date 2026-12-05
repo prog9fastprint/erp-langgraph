@@ -37,6 +37,26 @@ class FastPrintTextUtilsTests(unittest.TestCase):
         self.assertEqual(resolve_tool_record_count({"exclude_zero": True, "out_of_stock_count": 3}), 1)
         self.assertEqual(resolve_tool_record_count({}), 0)
 
+    def test_resolve_tool_record_count_checks_other_velocity_lists_after_empty_fast_moving(self):
+        from app.agents.fastprint_erp.text_utils import resolve_tool_record_count
+
+        self.assertEqual(
+            resolve_tool_record_count({
+                "fast_moving": [],
+                "slow_moving": [{"id": 1}, {"id": 2}],
+                "restock_recommendations": [],
+            }),
+            2,
+        )
+        self.assertEqual(
+            resolve_tool_record_count({
+                "fast_moving": [],
+                "slow_moving": [],
+                "restock_recommendations": [{"id": 3}],
+            }),
+            1,
+        )
+
     def test_has_anaphoric_reference_detects_pronouns_and_clitics(self):
         from app.agents.fastprint_erp.text_utils import has_anaphoric_reference
 

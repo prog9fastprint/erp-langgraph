@@ -271,6 +271,11 @@ def resolve_tool_record_count(tool_result: Any) -> int:
         if isinstance(collection, list):
             if len(collection) > 0:
                 return len(collection)
+            if list_key in ("fast_moving", "slow_moving", "restock_recommendations"):
+                for velocity_key in ("fast_moving", "slow_moving", "restock_recommendations"):
+                    velocity_rows = tool_result.get(velocity_key)
+                    if isinstance(velocity_rows, list) and velocity_rows:
+                        return len(velocity_rows)
             summary_blk = tool_result.get("summary")
             if isinstance(summary_blk, dict) and any(
                 int(summary_blk.get(sk) or 0) > 0 for sk in _CLEAN_AUDIT_SCANNED_KEYS

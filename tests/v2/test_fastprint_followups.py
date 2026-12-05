@@ -236,6 +236,27 @@ class FastPrintFollowupIntegrationTests(unittest.TestCase):
         complete = [payload for name, payload in events if name == "complete"][0]
         self.assertEqual(complete["suggested_followups"], body["suggested_followups"])
 
+    def test_empty_fast_moving_with_restock_data_stays_valid_and_returns_followups(self):
+        self.erp.return_value = {
+            "company_id": 3,
+            "fast_moving": [],
+            "slow_moving": [],
+            "restock_recommendations": [{"product_id": 2, "code": "2610128", "name": "HEAD"}],
+        }
+        self.model.ainvoke.side_effect = [
+            _call("get_inventory_velocity_forecast"),
+            AIMessage(content="Ada rekomendasi restock untuk produk 2610128."),
+        ]
+
+        response = self._chat("Analisis fast moving dan rekomendasi restock")
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["verification_status"], "VALID")
+        self.assertTrue(body["suggested_followups"])
+        self.assertTrue(any("2610128" in chip["label"] or "2610128" in chip["query"]
+                            for chip in body["suggested_followups"]))
+
     def test_llm_clarification_respects_rbac_and_company_scope(self):
         self.model.ainvoke.return_value = AIMessage(
             content=(
