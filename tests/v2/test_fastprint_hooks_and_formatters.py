@@ -26,6 +26,7 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
             "Cek omzet seluruh company bulan ini",
             "Cek penjualan lintas cabang",
             "Cek penjualan antar company",
+            "Cek transfer antarcabang yang belum diterima",
             "Cek penjualan semua outlet",
             "Cabang mana yang memiliki customer aktif terbanyak?",
             "Bandingkan cabang berdasarkan omzet",
@@ -48,6 +49,7 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
 
         for query in (
             "Bandingkan antar cabang Bandung dan Surabaya",
+            "Bandingkan antarcabang Bandung dan Surabaya",
             "Analisis penjualan lintas cabang Bandung dan Surabaya",
         ):
             with self.subTest(query=query):

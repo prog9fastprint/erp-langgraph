@@ -128,6 +128,7 @@ ALL_COMPANIES_KEYWORDS = (
     "lintas cabang",
     "lintas company",
     "antar cabang",
+    "antarcabang",
     "antar company",
     "semua outlet",
     "total nasional",
@@ -139,7 +140,7 @@ _ALL_COMPANIES_RE = re.compile(
     re.IGNORECASE,
 )
 _COMPARATIVE_ALL_SCOPE_RE = re.compile(
-    r"\b(?:lintas|antar)\s+(?:cabang|compan(?:y|ies))\b",
+    r"\b(?:(?:lintas|antar)\s+(?:cabang|compan(?:y|ies))|antarcabang)\b",
     re.IGNORECASE,
 )
 _PER_BRANCH_SCOPE_RE = re.compile(

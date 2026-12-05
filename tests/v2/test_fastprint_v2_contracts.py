@@ -166,6 +166,25 @@ class FastPrintV2Contracts(unittest.TestCase):
                         if event == "complete")
         self.assertEqual(complete["final_answer"], answer)
 
+    def test_antarcabang_query_uses_all_authorized_companies(self):
+        self.erp.side_effect = [{"transfers": []}, {"transfers": []}]
+        self.model.ainvoke.side_effect = [
+            _call("get_transfers"),
+            AIMessage(content="Tidak ada transfer yang ditemukan."),
+        ]
+
+        response = self.chat(
+            "Cek transfer antarcabang yang belum diterima",
+            company_id=4,
+            authorized_company_ids=[4, 7],
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [call.kwargs["company_id"] for call in self.erp.await_args_list],
+            [4, 7],
+        )
+
     def test_pdf_attach_inspect_then_reconcile(self):
         self.erp.side_effect = [
             {"mode": "inspect", "statement_meta": {"bank_code": "BCA", "saldo_akhir": 4400}},
