@@ -127,6 +127,14 @@ MULTI_BRANCH_CASES = {17, 18, 25, 27}
 LIVE_STAGING_CASES_ENABLED = os.getenv("RUN_PURCHASE_TEAM_STAGING_SMOKE") == "1"
 
 
+def _has_required_smoke_roles(roles):
+    role_set = set(roles)
+    return "admin" in role_set or {
+        "inventory.view_transfers",
+        "inventory.manage_adjustments",
+    }.issubset(role_set)
+
+
 def _tool_call(name, **args):
     return AIMessage(content="", tool_calls=[{"name": name, "id": f"purchase-case-{name}", "args": args}])
 
@@ -219,6 +227,11 @@ class PurchaseTeamCaseProofTests(unittest.TestCase):
                 for schema, fields in missing_schemas:
                     self.assertTrue(set(fields).isdisjoint(schema.model_fields))
 
+    def test_live_smoke_role_gate_accepts_superuser_or_required_grants(self):
+        self.assertTrue(_has_required_smoke_roles(("admin",)))
+        self.assertTrue(_has_required_smoke_roles(("inventory.view_transfers", "inventory.manage_adjustments")))
+        self.assertFalse(_has_required_smoke_roles(("inventory.view_transfers",)))
+
     @unittest.skipUnless(LIVE_STAGING_CASES_ENABLED, "Set RUN_PURCHASE_TEAM_STAGING_SMOKE=1 to contact staging")
     def test_live_staging_smoke_runs_the_nine_partial_cases(self):
         base_url = os.getenv("STAGING_URL", "")
@@ -248,8 +261,10 @@ class PurchaseTeamCaseProofTests(unittest.TestCase):
         self.assertIn(company_id, company_ids)
         self.assertGreaterEqual(len(company_ids), 2, "Authorized company IDs must include multiple branches")
         self.assertLessEqual(len(company_ids), 50)
-        self.assertIn("inventory.view_transfers", roles)
-        self.assertIn("inventory.manage_adjustments", roles)
+        self.assertTrue(
+            _has_required_smoke_roles(roles),
+            "SMOKE_USER_ROLES must contain admin or both transfer and adjustment roles",
+        )
 
         headers = {
             "X-Internal-Service-Key": service_key,
