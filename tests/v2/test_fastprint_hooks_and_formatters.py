@@ -267,6 +267,52 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
                      "05/10", "JE/123", "11201MDN", "PURBA", "Cocok 4", "Rekomendasi Jurnal Penyesuaian"):
             self.assertIn(text, answer)
 
+    async def test_multi_branch_inventory_reports_keep_branch_records_and_partial_scope(self):
+        cases = (
+            ("get_low_stock_alerts", {"alerts": [{"code": "SKU-1", "qty_on_hand": 2}]}, "SKU-1"),
+            ("get_transfers", {"transfers": [{
+                "ref": "WH/OUT/1", "lines": [{"product_code": "SKU-1", "quantity": 4}],
+            }]}, "SKU-1"),
+            ("get_stock_adjustments", {"adjustments": [{"reference": "ADJ/1", "difference": -2}]}, "ADJ/1"),
+            ("get_inventory_velocity_forecast", {
+                "restock_recommendations": [{"code": "SKU-1", "name": "Kertas", "days_of_cover": 1}],
+            }, "SKU-1"),
+        )
+        for tool_name, branch_data, marker in cases:
+            with self.subTest(tool=tool_name):
+                result = {
+                    "is_multi_company": True,
+                    "company_ids": [3, 7],
+                    "unauthorized_companies": [7],
+                    "multi_company_results": {
+                        3: {"company_id": 3, "company_name": "Bandung", **branch_data},
+                        7: {"company_id": 7, "company_name": "Restricted", **branch_data},
+                    },
+                }
+                answer = format_report(tool_name, result)
+                self.assertIsNotNone(answer)
+                self.assertIn("Bandung", answer)
+                self.assertIn(marker, answer)
+                self.assertIn("Akses ke cabang ini tidak tersedia.", answer)
+                self.assertIn("total lintas cabang tidak dihitung", answer)
+                self.assertNotIn("Restricted", answer)
+
+        result = {
+            "is_multi_company": True,
+            "company_ids": [3],
+            "multi_company_results": {
+                3: {"company_id": 3, "company_name": "Bandung", "restock_recommendations": [
+                    {"code": "SKU-1", "auth_token": "secret-value"},
+                ]},
+            },
+        }
+        post = await fastprint_post_tool_hook(
+            "Analisis stok antar cabang", tool("get_inventory_velocity_forecast"), {}, result, {}, {},
+        )
+        self.assertIsNotNone(post.deterministic_answer)
+        self.assertIn("SKU-1", post.deterministic_answer)
+        self.assertNotIn("secret-value", post.deterministic_answer)
+
     def test_summary_without_bank_statement_does_not_present_statement_balance_as_zero(self):
         answer = format_report("get_bank_reconciliation_summary", {
             "statement_found": False,

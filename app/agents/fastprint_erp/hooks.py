@@ -20,7 +20,9 @@ from app.agents.fastprint_erp.followups import (
     make_followup_chip,
     sanitize_fastprint_followups,
 )
-from app.agents.fastprint_erp.formatters import INCOMPLETE_TOTAL_NOTE, format_report, format_stock_by_company
+from app.agents.fastprint_erp.formatters import (
+    INCOMPLETE_TOTAL_NOTE, MULTI_BRANCH_INVENTORY_TOOLS, format_report, format_stock_by_company,
+)
 from app.agents.fastprint_erp.helpers import build_table_query_meta
 from app.agents.fastprint_erp.text_utils import (
     ATTACHMENT_MARKER,
@@ -607,6 +609,7 @@ async def fastprint_post_tool_hook(
     unbalanced = tool.name == "get_balance_sheet" and re.search(r"tidak (?:seimbang|balance)|unbalanced", query, re.I)
     pdf = tool.name == "reconcile_bank_statement"
     answer = format_report(tool.name, result)
+    deterministic_inventory_report = tool.name in MULTI_BRANCH_INVENTORY_TOOLS and result.get("is_multi_company")
     if result.get("cross_company_found"):
         orig_name = result.get("original_company_name") or f"Cabang {result.get('original_company_id')}"
         found_name = result.get("found_company_name") or f"Cabang {result.get('found_company_id')}"
@@ -629,7 +632,8 @@ async def fastprint_post_tool_hook(
         and not result.get("unauthorized_companies") and not incomplete
     )
     if recon_analytical_ok or (
-        not recon and (analytical or sales_matrix) and not (unbalanced or pdf or incomplete)
+        not deterministic_inventory_report and not recon and (analytical or sales_matrix)
+        and not (unbalanced or pdf or incomplete)
     ):
         answer = None
     if "suggested_followups" not in metadata:

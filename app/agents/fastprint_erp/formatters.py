@@ -1,8 +1,10 @@
 """Deterministic reports based on FastPrint ERP payloads."""
 
+import json
 from decimal import Decimal, InvalidOperation
 
 from app.agents.fastprint_erp.branches import COMPANY_NAME_MAP, format_scope_label
+from app.framework.graph.telemetry import scrub_secrets
 
 P_AND_L = (
     ("total_revenue", "Pendapatan Usaha"), ("cogs", "Beban Pokok Penjualan"),
@@ -30,6 +32,22 @@ REPORTS = {
 }
 CRITICAL = {"get_profit_and_loss", "get_balance_sheet", "get_bank_reconciliation_summary", "reconcile_bank_statement"}
 INCOMPLETE_TOTAL_NOTE = "Total tidak dapat dihitung (sebagian data metrik/cabang tidak tersedia)"
+MULTI_BRANCH_INVENTORY_TOOLS = {
+    "get_low_stock_alerts": (("alerts", "Peringatan Stok Kritis"),),
+    "get_transfers": (("transfers", "Transfer"),),
+    "get_stock_adjustments": (("adjustments", "Penyesuaian Stok"),),
+    "get_inventory_velocity_forecast": (
+        ("fast_moving", "Fast Moving"),
+        ("slow_moving", "Slow Moving"),
+        ("restock_recommendations", "Rekomendasi Restock"),
+    ),
+}
+MULTI_BRANCH_INVENTORY_TITLES = {
+    "get_low_stock_alerts": "Peringatan Stok Kritis",
+    "get_transfers": "Transfer Barang",
+    "get_stock_adjustments": "Penyesuaian Stok",
+    "get_inventory_velocity_forecast": "Analisis Perputaran Stok",
+}
 
 
 def _number(value):
@@ -100,6 +118,54 @@ def _list(data, key):
 def _company(data, fallback=None):
     cid = data.get("company_id", fallback)
     return data.get("company_name") or COMPANY_NAME_MAP.get(cid) or ("Cabang " + str(cid) if cid else "Cabang")
+
+
+def _multi_branch_inventory_report(tool, data, branches):
+    targets = data.get("company_ids") or list(branches)
+    missing = _missing_companies(data, targets, branches)
+    title = MULTI_BRANCH_INVENTORY_TITLES[tool]
+    lines = [f"### {title} ({_cell(_scope_title(data, targets, missing))})"]
+    denied = {int(cid) for cid in (data.get("unauthorized_companies") or ())
+              if type(cid) is int or (isinstance(cid, str) and cid.isdecimal())}
+    row_ids = list(dict.fromkeys((*targets, *missing)))
+
+    for cid in row_ids:
+        if cid in denied:
+            lines.extend(("", f"#### {_cell(_company({}, cid))}", "Akses ke cabang ini tidak tersedia."))
+            continue
+        branch = branches.get(cid, branches.get(str(cid)))
+        if not isinstance(branch, dict):
+            lines.extend(("", f"#### {_cell(_company({}, cid))}", "Data cabang gagal diambil."))
+            continue
+
+        lines.extend(("", f"#### {_cell(_company(branch, cid))}"))
+        for key, label in MULTI_BRANCH_INVENTORY_TOOLS[tool]:
+            records = _list(branch, key)
+            lines.append(f"\n##### {label} ({len(records)} data)")
+            if not records:
+                lines.append("Tidak ada data pada cabang ini.")
+                continue
+            safe_records = [scrub_secrets(record) for record in records]
+            columns = list(dict.fromkeys(
+                field for record in safe_records for field in record
+                if not field.startswith("_") and field not in {"company_id", "company_name"}
+            ))
+            _table(lines, columns, [
+                tuple(
+                    json.dumps(record.get(field), ensure_ascii=False, default=str)
+                    if isinstance(record.get(field), (dict, list)) else record.get(field)
+                    for field in columns
+                )
+                for record in safe_records
+            ])
+
+        if any(branch.get(key) is not None for key in ("total_found", "total_count")):
+            total = branch.get("total_found", branch.get("total_count"))
+            lines.append(f"\nJumlah menurut ERP: {_cell(total)}")
+
+    if missing or data.get("partial_scope") or data.get("company_errors") or denied:
+        lines.append("\nSebagian hasil cabang tidak tersedia; total lintas cabang tidak dihitung.")
+    return "\n".join(lines)
 
 
 def format_stock_by_company(data):
@@ -768,6 +834,10 @@ def _format_top_selling_products(data, branches):
 
 def format_report(tool, data) -> str | None:
     branches = data.get("multi_company_results") or {}
+    if not isinstance(branches, dict):
+        branches = {}
+    if tool in MULTI_BRANCH_INVENTORY_TOOLS and data.get("is_multi_company"):
+        return _multi_branch_inventory_report(tool, data, branches)
     if tool == "reconcile_bank_statement":
         targets = data.get("company_ids") or list(branches)
         missing = _missing_companies(data, targets, branches)
