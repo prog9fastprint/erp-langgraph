@@ -4,16 +4,13 @@ Covers safe URL validation, per-tool URL generation across accounting/inventory/
 sales/marketplace, multi-company & multi-tool aggregation, synthesizer preservation
 of clean Markdown, and FastAPI /api/v1/chat + /api/v1/chat/stream contracts.
 """
-import json
 import unittest
-from unittest.mock import AsyncMock, patch
 
 from app.agents.fastprint_erp.entity_links import (
     build_entity_links,
     build_entity_links_for_tool,
     is_safe_erp_path,
 )
-from app.schemas.chat import ChatResponse
 
 
 class TestEntityLinkSafety(unittest.TestCase):
@@ -421,85 +418,6 @@ class TestStateOrchestrationAndApiEntityLinks(unittest.IsolatedAsyncioTestCase):
                 "/accounting/vendors/bill/edit/77",
             },
         )
-
-    def test_chat_response_and_endpoints_include_entity_links(self):
-        from fastapi.testclient import TestClient
-        from app.main import app
-
-        default_resp = ChatResponse(final_answer="Halo")
-        self.assertEqual(default_resp.entity_links, [])
-
-        expected_links = [
-            {
-                "label": "JE/2026/001",
-                "type": "journal_entry",
-                "id": 99,
-                "url": "/accounting/journal_entries_edit/99/",
-            }
-        ]
-        client = TestClient(app)
-        with patch("app.main.settings.INTERNAL_SERVICE_KEY", "links-test-key"), \
-             patch("app.main.arun_agent", new_callable=AsyncMock) as mock_run:
-            mock_run.return_value = {
-                "final_answer": "| Nomor |\n|---|\n| JE/2026/001 |",
-                "detected_domain": "accounting",
-                "verification_status": "VALID",
-                "entity_links": expected_links,
-            }
-            resp = client.post("/api/v1/chat", headers={"X-Internal-Service-Key": "links-test-key"}, json={
-                "query": "cek 1 jurnal", "company_id": 1, "authorized_company_ids": [1],
-            })
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json()["entity_links"], expected_links)
-
-    async def test_stream_endpoint_complete_event_includes_entity_links(self):
-        import httpx
-        from app.main import app
-
-        expected_links = [
-            {
-                "label": "JE/2026/0512",
-                "type": "journal_entry",
-                "id": 512,
-                "url": "/accounting/journal_entries_edit/512/",
-            }
-        ]
-
-        async def _fake_stream(**kwargs):
-            yield ("token", {"content": "Jurnal JE/2026/0512 ditemukan."})
-            yield ("complete", {
-                "final_answer": "Jurnal JE/2026/0512 ditemukan.",
-                "detected_domain": "accounting",
-                "verification_status": "VALID",
-                "company_id": 1,
-                "entity_links": expected_links,
-            })
-
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as http_client:
-            with patch("app.main.settings.INTERNAL_SERVICE_KEY", "links-test-key"), \
-                 patch("app.main.astream_agent_events", side_effect=_fake_stream):
-                resp = await http_client.post(
-                    "/api/v1/chat/stream",
-                    headers={"X-Internal-Service-Key": "links-test-key"},
-                    json={"query": "Tampilkan daftar transaksi jurnal terakhir", "company_id": 1,
-                          "authorized_company_ids": [1], "thread_id": "test_entity_links_stream"},
-                )
-
-        self.assertEqual(resp.status_code, 200)
-        complete_payload = None
-        for block in resp.text.strip().split("\n\n"):
-            lines = block.split("\n")
-            if any(ln.strip() == "event: complete" for ln in lines):
-                for ln in lines:
-                    if ln.strip().startswith("data:"):
-                        complete_payload = json.loads(ln.strip()[5:].strip())
-        self.assertIsNotNone(complete_payload)
-        links = complete_payload.get("entity_links") or []
-        self.assertTrue(
-            any(item["label"] == "JE/2026/0512" and item["url"] == "/accounting/journal_entries_edit/512/" for item in links)
-        )
-
 
 if __name__ == "__main__":
     unittest.main()

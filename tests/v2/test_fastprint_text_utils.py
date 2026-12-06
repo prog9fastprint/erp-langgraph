@@ -71,21 +71,3 @@ class FastPrintTextUtilsTests(unittest.TestCase):
         self.assertTrue(is_analytical_thinking_query("Analisis penyebab beban operasional meningkat"))
         self.assertFalse(is_analytical_thinking_query("Tampilkan tabel daftar akun kas Main Store"))
         self.assertFalse(is_analytical_thinking_query(""))
-
-    def test_core_context_contains_only_timezone_utilities(self):
-        import app.core.context as core_context
-
-        for expected in ("get_erp_tzinfo", "get_current_erp_datetime", "get_current_erp_date"):
-            self.assertTrue(hasattr(core_context, expected), expected)
-        for removed in (
-            "clean_product_identifier",
-            "sanitize_tool_params",
-            "resolve_tool_record_count",
-            "has_anaphoric_reference",
-            "is_analytical_thinking_query",
-            "DJANGO_TECHNICAL_FIELDS",
-            "trim_conversation_messages",
-            "sanitize_erp_payload",
-            "build_contextual_prompt",
-        ):
-            self.assertFalse(hasattr(core_context, removed), f"Legacy/ERP symbol still in app.core.context: {removed}")

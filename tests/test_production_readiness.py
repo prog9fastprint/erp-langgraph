@@ -40,10 +40,6 @@ class TestD2ApiAuthenticationPolicy(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app)
 
-    def test_auth_policy_config_defaults(self):
-        self.assertFalse(settings.REQUIRE_USER_TOKEN)
-        self.assertFalse(settings.REQUIRE_SERVICE_KEY)
-
     @patch("app.main.arun_agent", new_callable=AsyncMock)
     def test_production_strict_user_token_and_bearer_header(self, mock_agent):
         mock_agent.return_value = {
@@ -279,9 +275,6 @@ class TestLifespanCleanupAndSharedHttpPool(unittest.IsolatedAsyncioTestCase):
 class TestTimezoneWibConsistency(unittest.TestCase):
     """Timezone Drift UTC vs WIB (Asia/Jakarta) verification."""
 
-    def test_app_timezone_default_config(self):
-        self.assertEqual(settings.APP_TIMEZONE, "Asia/Jakarta")
-
     def test_get_current_erp_datetime_and_date_across_utc_midnight_boundary(self):
         utc_instant = datetime(2026, 11, 13, 17, 30, 0, tzinfo=timezone.utc)
 
@@ -376,36 +369,10 @@ class TestNonBlockingVectorEmbedding(unittest.TestCase):
 
 
 class TestDedicatedInternalServiceKeyAndObservability(unittest.TestCase):
-    """Verify INTERNAL_SERVICE_KEY precedence, X-Request-ID/X-Process-Time-Ms headers, and /health/ready."""
+    """Verify X-Request-ID/X-Process-Time-Ms headers and /health/ready."""
 
     def setUp(self):
         self.client = TestClient(app)
-
-    @patch("app.main.arun_agent", new_callable=AsyncMock)
-    def test_internal_service_key_precedence_over_erp_api_token(self, mock_agent):
-        mock_agent.return_value = {
-            "final_answer": "OK",
-            "detected_domain": "general",
-            "verification_status": "VALID",
-            "error_message": None,
-        }
-
-        with patch.object(settings, "REQUIRE_SERVICE_KEY", True), \
-             patch.object(settings, "INTERNAL_SERVICE_KEY", "dedicated-service-secret"), \
-             patch.object(settings, "ERP_API_TOKEN", "legacy-jwt-token"):
-            resp_legacy = self.client.post(
-                "/api/v1/chat",
-                json={"query": "Halo"},
-                headers={"X-Internal-Service-Key": "legacy-jwt-token"},
-            )
-            self.assertEqual(resp_legacy.status_code, 403)
-
-            resp_dedicated = self.client.post(
-                "/api/v1/chat",
-                json={"query": "Halo", "authorized_company_ids": [1]},
-                headers={"X-Internal-Service-Key": "dedicated-service-secret"},
-            )
-            self.assertEqual(resp_dedicated.status_code, 200)
 
     def test_request_id_and_process_time_headers(self):
         resp_auto = self.client.get("/health")

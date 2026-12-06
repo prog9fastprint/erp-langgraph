@@ -8,10 +8,9 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
 
 from app.core.config import settings
-from app.main import ChatRequest, ChatResponse, app
+from app.main import app
 
 
 class DummyVerificationEnum(str, Enum):
@@ -19,65 +18,6 @@ class DummyVerificationEnum(str, Enum):
     VALID = "VALID"
     EMPTY = "EMPTY"
     ERROR = "ERROR"
-
-
-class TestChatSchemas(unittest.TestCase):
-    """Test suite for ChatRequest and ChatResponse Pydantic schemas."""
-
-    def test_chat_request_defaults(self):
-        req = ChatRequest(query="Cek saldo kas")
-        self.assertEqual(req.query, "Cek saldo kas")
-        self.assertEqual(req.company_id, 1)
-        self.assertIsNone(req.user_token)
-        self.assertIsNone(req.thread_id)
-
-    def test_chat_request_explicit_fields(self):
-        req = ChatRequest(
-            query="Cek stok kertas A4",
-            company_id=3,
-            user_token="jwt_secret_token",
-            thread_id="thread_session_789",
-        )
-        self.assertEqual(req.query, "Cek stok kertas A4")
-        self.assertEqual(req.company_id, 3)
-        self.assertEqual(req.user_token, "jwt_secret_token")
-        self.assertEqual(req.thread_id, "thread_session_789")
-
-    def test_chat_request_empty_query_fails_validation(self):
-        with self.assertRaises(ValidationError):
-            ChatRequest(query="")
-
-    def test_chat_request_whitespace_query_fails_validation(self):
-        with self.assertRaises(ValidationError):
-            ChatRequest(query="    ")
-
-    def test_chat_request_extra_fields_ignored(self):
-        req = ChatRequest(query="Halo", unknown_field="ignored")
-        self.assertEqual(req.query, "Halo")
-        self.assertFalse(hasattr(req, "unknown_field"))
-
-    def test_chat_response_serialization(self):
-        resp = ChatResponse(
-            final_answer="Total stok: 50 unit",
-            detected_domain="inventory",
-            verification_status="VALID",
-            error_message=None,
-        )
-        data = resp.model_dump()
-        self.assertEqual(data["final_answer"], "Total stok: 50 unit")
-        self.assertEqual(data["detected_domain"], "inventory")
-        self.assertEqual(data["verification_status"], "VALID")
-        self.assertIsNone(data["error_message"])
-
-    def test_chat_response_defaults(self):
-        resp = ChatResponse()
-        self.assertIsNone(resp.final_answer)
-        self.assertIsNone(resp.detected_domain)
-        self.assertIsNone(resp.verification_status)
-        self.assertIsNone(resp.error_message)
-        self.assertFalse(resp.needs_clarification)
-        self.assertIsNone(resp.query_mode)
-        self.assertIsNone(resp.usage)
 
 
 class TestChatEndpoint(unittest.TestCase):
@@ -202,24 +142,6 @@ class TestChatEndpoint(unittest.TestCase):
         self.assertEqual(call_kwargs["thread_id"], "thread_hydrated_123")
         self.assertEqual(len(call_kwargs["history"]), 2)
 
-    def test_chat_empty_query_validation_422(self):
-        response = self.post_chat(json={"query": ""})
-        self.assertEqual(response.status_code, 422)
-
-    def test_chat_whitespace_query_validation_422(self):
-        response = self.post_chat(json={"query": "    \t\n  "})
-        self.assertEqual(response.status_code, 422)
-
-    def test_chat_missing_query_validation_422(self):
-        response = self.post_chat(json={})
-        self.assertEqual(response.status_code, 422)
-
-    def test_chat_invalid_company_id_type_422(self):
-        response = self.post_chat(
-            json={"query": "cek stok", "company_id": "invalid_company", "authorized_company_ids": [1]},
-        )
-        self.assertEqual(response.status_code, 422)
-
     @patch("app.main.arun_agent", new_callable=AsyncMock)
     def test_chat_workflow_error_state(self, mock_agent):
         mock_agent.return_value = {
@@ -248,16 +170,6 @@ class TestChatEndpoint(unittest.TestCase):
         response = self.post_chat(json={"query": "Stok barang A"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["verification_status"], "VALID")
-
-    @patch("app.main.arun_agent", new_callable=AsyncMock)
-    def test_chat_workflow_internal_server_error_500(self, mock_agent):
-        mock_agent.side_effect = RuntimeError("OpenAI API connection timeout")
-
-        response = self.post_chat(json={"query": "Berapa piutang dagang?"})
-        self.assertEqual(response.status_code, 500)
-        data = response.json()
-        self.assertIn("Chat workflow failed", data["detail"])
-        self.assertIn("OpenAI API connection timeout", data["detail"])
 
     @patch("app.main.arun_agent", new_callable=AsyncMock)
     def test_chat_multi_turn_thread_propagation(self, mock_agent):

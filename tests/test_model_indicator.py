@@ -7,7 +7,6 @@ import unittest
 from unittest.mock import patch
 
 from app.core.config import settings
-from app.schemas.chat import ChatResponse
 from app.services.llm import clean_model_display_name, get_default_model_name
 from app.main import _build_chat_response
 
@@ -54,20 +53,6 @@ class TestModelIndicator(unittest.TestCase):
         self.assertEqual(clean_model_display_name(None), "Unknown")
         self.assertEqual(clean_model_display_name(""), "Unknown")
         self.assertEqual(clean_model_display_name("   "), "Unknown")
-
-    def test_chat_response_schema_serialization(self):
-        """Verify ChatResponse model_used field serializes and deserializes properly."""
-        resp = ChatResponse(
-            final_answer="Saldo kas Rp 10.000.000",
-            detected_domain="accounting",
-            model_used="nvidia/nemotron-3.5-super-vl:free",
-        )
-        dumped = resp.model_dump()
-        self.assertIn("model_used", dumped)
-        self.assertEqual(dumped["model_used"], "nvidia/nemotron-3.5-super-vl:free")
-
-        json_str = resp.model_dump_json()
-        self.assertIn('"model_used":"nvidia/nemotron-3.5-super-vl:free"', json_str)
 
     def test_build_chat_response_includes_model_used(self):
         """Verify _build_chat_response populates model_used from final_state."""

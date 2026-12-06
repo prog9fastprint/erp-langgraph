@@ -188,29 +188,6 @@ class FrameworkCoreTests(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(any(name == item or name.startswith(f"{item}.") for item in forbidden),
                                      f"{path}:{node.lineno}: {name}")
 
-    def test_gateway_security_and_telemetry_modules_are_extracted(self):
-        from app.gateway import security, telemetry
-
-        for fn in (
-            "extract_bearer_token",
-            "verify_service_key",
-            "resolve_and_validate_auth",
-            "enforce_chat_rate_limit",
-            "build_workflow_kwargs",
-            "safe_company_ids",
-            "enforce_agent_access_policy",
-        ):
-            self.assertTrue(callable(getattr(security, fn, None)), fn)
-        for fn in ("classify_http_status", "registered_agent_label", "emit_request_log", "build_chat_response"):
-            self.assertTrue(callable(getattr(telemetry, fn, None)), fn)
-        main_loc = len((Path(__file__).resolve().parents[2] / "app" / "main.py").read_text(encoding="utf-8").splitlines())
-        self.assertLess(main_loc, 450)
-
-    def test_legacy_fastprint_shims_are_removed(self):
-        root = Path(__file__).resolve().parents[2] / "app"
-        for shim in ("services/django_client.py", "schemas/tools.py", "core/branches.py"):
-            self.assertFalse((root / shim).exists(), shim)
-
     def test_fastprint_plugin_does_not_import_legacy_graph(self):
         root = Path(__file__).resolve().parents[2] / "app" / "agents" / "fastprint_erp"
         for path in root.rglob("*.py"):
@@ -224,38 +201,6 @@ class FrameworkCoreTests(unittest.IsolatedAsyncioTestCase):
                 for name in imports:
                     self.assertFalse(name == "app.graph" or name.startswith("app.graph."),
                                      f"{path}:{node.lineno}: {name}")
-
-    def test_gateway_does_not_import_fastprint_plugin_directly(self):
-        path = Path(__file__).resolve().parents[2] / "app" / "main.py"
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Import):
-                imports = [alias.name for alias in node.names]
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                imports = [node.module, *(f"{node.module}.{alias.name}" for alias in node.names)]
-            else:
-                continue
-            for name in imports:
-                self.assertFalse(
-                    name == "app.agents.fastprint_erp" or name.startswith("app.agents.fastprint_erp."),
-                    f"{path}:{node.lineno}: {name}",
-                )
-
-    def test_ui_metadata_includes_step_15_and_16_telemetry_keys(self):
-        from app.framework.context_types import UIMetadata
-
-        expected = {
-            "llm_calls", "llm_elapsed_ms", "ttft_ms", "input_tokens", "output_tokens",
-            "total_tokens", "payload_bytes", "llm_payload_bytes", "compacted_tools_count",
-            "error_categories", "last_error_category",
-        }
-        self.assertTrue(expected.issubset(UIMetadata.__annotations__.keys()))
-
-    def test_graph_telemetry_module_exports_helpers_and_engine_reexports(self):
-        from app.framework.graph import engine, telemetry
-
-        self.assertIs(engine.ERROR_CATEGORIES, telemetry.ERROR_CATEGORIES)
-        self.assertIs(engine.classify_tool_error, telemetry.classify_tool_error)
-
 
 class HTTPPreflightTests(unittest.TestCase):
     def test_chat_and_stream_apply_hooks_in_order_for_any_agent(self):

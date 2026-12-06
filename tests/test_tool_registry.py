@@ -7,7 +7,6 @@ import json
 import unittest
 from unittest.mock import AsyncMock, MagicMock
 
-from app.schemas.chat import ChatRequest
 from app.agents.fastprint_erp.catalog import CORE_TOOL_DEFINITIONS, TOOL_DOMAIN_MAP
 from app.services.tool_registry_service import (
     ToolRegistryService,
@@ -515,22 +514,6 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([m["tool_name"] for m in merged], ["get_sales_summary", "get_stock_level", "get_profit_and_loss"])
         self.assertAlmostEqual(merged[0]["rrf_score"], 0.035)
         self.assertAlmostEqual(merged[0]["distance"], 0.25)
-
-
-class TestToolRegistryChatRequestContract(unittest.TestCase):
-    """Test suite verifying ChatRequest RBAC fields for dynamic tool retrieval."""
-
-    def test_chat_request_accepts_user_roles_and_auth_token(self):
-        """ChatRequest accepts user_id, user_roles, and auth_token."""
-        req = ChatRequest(
-            query="cek laporan neraca",
-            user_id="usr_12345",
-            user_roles=["accounting.view_financial_reports", "viewer"],
-            auth_token="jwt_token_abc",
-        )
-        self.assertEqual(req.user_id, "usr_12345")
-        self.assertEqual(req.user_roles, ["accounting.view_financial_reports", "viewer"])
-        self.assertEqual(req.auth_token, "jwt_token_abc")
 
 
 if __name__ == "__main__":

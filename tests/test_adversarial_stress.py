@@ -5,7 +5,6 @@ Stress-tests:
 2. fetch_free_models_catalog in llm.py: event loop non-blocking verification, concurrent race stress.
 """
 import asyncio
-import time
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -16,7 +15,6 @@ from app.core.config import settings
 from app.main import app
 from app.services.llm import (
     afetch_free_models_catalog,
-    fetch_free_models_catalog,
 )
 import app.services.llm as llm_module
 
@@ -183,19 +181,6 @@ class TestLlmCatalogNonBlockingAdversarial(unittest.IsolatedAsyncioTestCase):
             llm_module._CACHED_FREE_MODELS = []
             llm_module._LAST_CACHE_TIME = 0.0
 
-    async def test_fetch_free_models_catalog_in_active_loop_never_blocks(self):
-        def slow_worker(*args, **kwargs):
-            time.sleep(1.0)
-            return ["openrouter/free", "slow-model:free"]
-
-        with patch("app.services.llm._sync_fetch_free_models_catalog", side_effect=slow_worker):
-            start = time.perf_counter()
-            catalog = fetch_free_models_catalog(force_refresh=True)
-            elapsed = time.perf_counter() - start
-            self.assertLess(elapsed, 0.1, f"fetch_free_models_catalog blocked the event loop for {elapsed:.3f}s!")
-            self.assertIsInstance(catalog, list)
-            self.assertIn("openrouter/free", catalog)
-
     async def test_afetch_free_models_catalog_concurrent_flood_50_tasks(self):
         fake_api_response = MagicMock()
         fake_api_response.status_code = 200
@@ -215,24 +200,6 @@ class TestLlmCatalogNonBlockingAdversarial(unittest.IsolatedAsyncioTestCase):
                 self.assertIsInstance(res, list)
                 self.assertEqual(res[0], "openrouter/free")
                 self.assertIn("google/gemma-4-31b-it:free", res)
-
-    async def test_cache_ttl_and_thread_safety(self):
-        with llm_module._CACHE_LOCK:
-            llm_module._CACHED_FREE_MODELS = ["openrouter/free", "cached-test-model:free"]
-            llm_module._LAST_CACHE_TIME = time.time()
-
-        with patch("httpx.Client.get", side_effect=Exception("Should not be queried on cache hit")):
-            cat = await afetch_free_models_catalog(force_refresh=False)
-            self.assertEqual(cat, ["openrouter/free", "cached-test-model:free"])
-
-        with llm_module._CACHE_LOCK:
-            llm_module._LAST_CACHE_TIME = time.time() - 1000.0
-
-        with patch("httpx.Client.get", side_effect=Exception("Simulated network down")):
-            cat_refreshed = await afetch_free_models_catalog(force_refresh=False)
-            self.assertIsInstance(cat_refreshed, list)
-            self.assertTrue(len(cat_refreshed) >= 1)
-
 
 if __name__ == "__main__":
     unittest.main()

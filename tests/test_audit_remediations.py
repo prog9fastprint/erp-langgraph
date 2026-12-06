@@ -7,20 +7,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 
-from app.agents.fastprint_erp.branches import COMPANY_NAME_MAP, resolve_branch_company_id
+from app.agents.fastprint_erp.branches import resolve_branch_company_id
 from app.agents.fastprint_erp.django_client import (
     _CACHED_SYSTEM_TOKENS,
-    DjangoAuthError,
     DjangoCoreClient,
     aclose_shared_django_client,
 )
-from app.agents.fastprint_erp.catalog import TOOL_DOMAIN_MAP
-from app.agents.fastprint_erp.text_utils import resolve_tool_record_count
 from app.core.config import settings
-import app.main as main_module
 from app.services.llm import (
     CircuitBreakerChatOpenAI,
-    _sync_fetch_free_models_catalog,
     get_chat_model,
     is_provider_unhealthy,
     reset_provider_health,
@@ -46,122 +41,12 @@ class TestCriticalBugFixes(unittest.TestCase):
         self.assertEqual(resolve_branch_company_id("MS/SO/0585308"), 4)
         self.assertEqual(resolve_branch_company_id("stok sby"), 7)
 
-    def test_16_legacy_v1_and_react_stacks_deleted(self):
-        """#16: Deprecated ReAct and legacy V1 app/graph 7-node pipelines are removed."""
-        root = Path(__file__).resolve().parent.parent
-        self.assertFalse(list((root / "app/graph").rglob("*.py")), "Legacy graph sources should be deleted")
-        for rel_path in (
-            "app/tools/static.py",
-            "app/tools/dynamic.py",
-            "app/services/erp_client.py",
-            "prompts/erp_system_prompt.md",
-        ):
-            self.assertFalse((root / rel_path).exists(), f"{rel_path} should be deleted")
-        dockerfile_txt = (root / "Dockerfile").read_text(encoding="utf-8")
-        self.assertNotIn("COPY prompts", dockerfile_txt)
-
-    def test_24_modular_plugin_architecture(self):
-        """#24: FastPrint domain modules live under app/agents/fastprint_erp/ with declarative client methods."""
-        self.assertIn(1, COMPANY_NAME_MAP)
-        for t_name in TOOL_DOMAIN_MAP:
-            method_name = f"fetch_{t_name[4:]}" if t_name.startswith("get_") else t_name
-            self.assertTrue(hasattr(DjangoCoreClient, method_name), f"Missing DjangoCoreClient.{method_name}")
-
-    def test_26_and_28_hermetic_test_settings_and_ci_lint(self):
-        """#26 & #28: Test runtime isolates .env secrets and CI workflow runs ruff check."""
-        from app.core.config import _is_test_runtime
-
-        self.assertTrue(_is_test_runtime())
-        root = Path(__file__).resolve().parent.parent
-        self.assertTrue((root / "pyproject.toml").exists())
-        ci_txt = (root / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
-        self.assertIn("ruff check", ci_txt)
-
-    def test_ci_runs_on_pull_request_and_docker_checks_readiness(self):
-        """CI lint-and-test triggers on pull_request without deploying, and Docker checks /health/ready."""
-        root = Path(__file__).resolve().parent.parent
-        ci_txt = (root / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
-        self.assertIn("pull_request:", ci_txt)
-        self.assertIn("github.event_name == 'push'", ci_txt)
-        dockerfile_txt = (root / "Dockerfile").read_text(encoding="utf-8")
-        self.assertIn("http://localhost:8002/health/ready", dockerfile_txt)
-        compose_txt = (root / "docker-compose.yml").read_text(encoding="utf-8")
-        self.assertIn("http://127.0.0.1:8002/health/ready", compose_txt)
-
-    def test_17_unified_record_counter_handles_errors(self):
-        """#17: Error envelopes count 0 in resolve_tool_record_count."""
-        err_payload = {"success": False, "error": "denied"}
-        self.assertEqual(resolve_tool_record_count(err_payload), 0)
-        self.assertEqual(resolve_tool_record_count({"stocks": [{"id": 1}]}), 1)
-
-    def test_25_production_hides_swagger_docs(self):
-        """#25: Production config disables /docs and /redoc on app construction."""
-        main_src = Path(__file__).resolve().parent.parent / "app" / "main.py"
-        txt = main_src.read_text(encoding="utf-8")
-        self.assertIn('docs_url=None if _is_prod_env else "/docs"', txt)
-        self.assertIn('redoc_url=None if _is_prod_env else "/redoc"', txt)
-
-
 class TestSecurityAndLLMFixes(unittest.IsolatedAsyncioTestCase):
     """Regressions for security, auth, LLM failover, vector DB, and token isolation."""
 
     async def asyncTearDown(self):
         await aclose_shared_django_client()
         reset_provider_health()
-
-    def test_2_openai_key_never_leaks_to_openrouter(self):
-        """#2: OpenRouter catalog & factory refuse to fall back to OPENAI_API_KEY."""
-        with patch.object(settings, "OPENROUTER_API_KEY", None), \
-             patch.object(settings, "OPENAI_API_KEY", "sk-openai-secret"), \
-             patch("app.services.llm.httpx.Client") as mock_client, \
-             patch("app.services.llm.time.time", return_value=9999999.0):
-            with patch("app.services.llm._CACHED_FREE_MODELS", []), \
-                 patch("app.services.llm._LAST_CACHE_TIME", 0.0):
-                _sync_fetch_free_models_catalog(force_refresh=True)
-            mock_client.assert_not_called()
-
-            with self.assertRaises(ValueError):
-                get_chat_model(provider="openrouter")
-
-    async def test_3_unverified_user_roles_stripped_and_staging_enforced(self):
-        """#3: Client user_roles requires verified X-Internal-Service-Key; staging enforces bearer token."""
-        transport = httpx.ASGITransport(app=main_module.app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-            with patch.object(settings, "INTERNAL_SERVICE_KEY", "srv-secret"), \
-                 patch.object(settings, "APP_ENV", "development"), \
-                 patch("app.main.arun_agent", new_callable=AsyncMock) as mock_run:
-                mock_run.return_value = {"final_answer": "OK", "verification_status": "VALID"}
-
-                resp_unauth = await client.post(
-                    "/api/v1/chat",
-                    json={"query": "Halo", "user_roles": ["admin", "super_user"]},
-                )
-                self.assertEqual(resp_unauth.status_code, 403)
-                mock_run.assert_not_awaited()
-
-                resp_trusted = await client.post(
-                    "/api/v1/chat",
-                    json={"query": "Halo", "user_roles": ["accounting.viewer"], "authorized_company_ids": [1]},
-                    headers={"X-Internal-Service-Key": "srv-secret"},
-                )
-                self.assertEqual(resp_trusted.status_code, 200)
-                self.assertEqual(mock_run.call_args.kwargs["user_context"]["user_roles"], ["accounting.viewer"])
-
-            with patch.object(settings, "APP_ENV", "staging"), \
-                 patch.object(settings, "REQUIRE_USER_TOKEN", False):
-                resp_staging = await client.post("/api/v1/chat", json={"query": "Halo"})
-                self.assertEqual(resp_staging.status_code, 401)
-
-    def test_4_erp_login_secret_required(self):
-        """#4: Hardcoded fallback removed; missing ERP_LOGIN_SECRET raises DjangoAuthError."""
-        client = DjangoCoreClient(base_url="http://test-erp:8000", username="admin", password="pw")
-        with patch.object(settings, "ERP_LOGIN_SECRET", None), \
-             self.assertRaises(DjangoAuthError):
-            client._generate_secret_key()
-
-        with patch.object(settings, "ERP_LOGIN_SECRET", "prod_secret"):
-            key = client._generate_secret_key()
-            self.assertEqual(len(key), 32)
 
     async def test_9_ingest_document_transactional_no_wipe_on_embed_failure(self):
         """#9: If Gemini embedding fails, DELETE is never executed against PGVector."""

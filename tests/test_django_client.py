@@ -10,7 +10,6 @@ import httpx
 from app.core.config import settings
 from app.agents.fastprint_erp.django_client import (
     DjangoCoreClient,
-    AsyncERPClient,
     DjangoCoreClientError,
     DjangoAuthError,
     DjangoPermissionError,
@@ -316,85 +315,26 @@ class TestToolExecutionAndHelperMethods(unittest.IsolatedAsyncioTestCase):
             client=self.mock_client,
         )
 
-    async def test_fetch_account_balance_with_pydantic_schema(self):
-        """fetch_account_balance passes cleaned Pydantic schema parameters."""
-        resp = MagicMock(spec=httpx.Response)
-        resp.status_code = 200
-        resp.json.return_value = {
-            "success": True,
-            "data": {"net_balance": 500000.0, "total_debit": 1000000.0, "total_credit": 500000.0},
-        }
-        self.mock_client.request = AsyncMock(return_value=resp)
+    async def test_fetch_helpers_pass_validated_pydantic_params(self):
+        """Each fetch helper forwards validated Pydantic parameters."""
+        cases = [
+            (self.client.fetch_account_balance, AccountBalanceFilterSchema(account_code="111100", date_from="2026-01-01", date_to="2026-06-30"), "http://test-erp:8000/ai/tools/accounting/get_account_balance/", {"account_code": "111100", "date_from": "2026-01-01", "date_to": "2026-06-30"}),
+            (self.client.fetch_journal_entries, JournalEntriesFilterSchema(status="posted", limit=25), "http://test-erp:8000/ai/tools/accounting/get_journal_entries/", {"only_unbalanced": False, "status": "posted", "limit": 25, "offset": 0}),
+            (self.client.fetch_stock_level, StockLevelFilterSchema(code="SKU-TEST-99"), "http://test-erp:8000/ai/tools/inventory/get_stock_level/", {"code": "SKU-TEST-99", "limit": 20, "offset": 0}),
+            (self.client.fetch_product_info, ProductInfoFilterSchema(search="Cyan", limit=5), "http://test-erp:8000/ai/tools/inventory/get_product_info/", {"search": "Cyan", "limit": 5, "include_variants": True}),
+        ]
+        for fetch, schema, expected_url, expected_params in cases:
+            with self.subTest(url=expected_url):
+                response = MagicMock(spec=httpx.Response)
+                response.status_code = 200
+                response.json.return_value = {"success": True, "data": {}}
+                self.mock_client.request = AsyncMock(return_value=response)
 
-        schema = AccountBalanceFilterSchema(
-            account_code="111100",
-            date_from="2026-01-01",
-            date_to="2026-06-30",
-        )
-        res = await self.client.fetch_account_balance(params=schema, user_token="token-abc")
+                await fetch(params=schema)
 
-        self.assertEqual(res["net_balance"], 500000.0)
-        call_kwargs = self.mock_client.request.call_args.kwargs
-        self.assertEqual(call_kwargs["url"], "http://test-erp:8000/ai/tools/accounting/get_account_balance/")
-        self.assertEqual(
-            call_kwargs["json"]["parameters"],
-            {"account_code": "111100", "date_from": "2026-01-01", "date_to": "2026-06-30"},
-        )
-
-    async def test_fetch_journal_entries_with_pydantic_schema(self):
-        """fetch_journal_entries passes pagination and filter parameters."""
-        resp = MagicMock(spec=httpx.Response)
-        resp.status_code = 200
-        resp.json.return_value = {
-            "success": True,
-            "data": {"total_count": 1, "entries": [{"id": 1, "number": "JE/001"}]},
-        }
-        self.mock_client.request = AsyncMock(return_value=resp)
-
-        schema = JournalEntriesFilterSchema(status="posted", limit=25)
-        res = await self.client.fetch_journal_entries(params=schema)
-
-        self.assertEqual(res["total_count"], 1)
-        call_kwargs = self.mock_client.request.call_args.kwargs
-        self.assertEqual(call_kwargs["url"], "http://test-erp:8000/ai/tools/accounting/get_journal_entries/")
-        self.assertEqual(call_kwargs["json"]["parameters"]["status"], "posted")
-        self.assertEqual(call_kwargs["json"]["parameters"]["limit"], 25)
-
-    async def test_fetch_stock_level_with_pydantic_schema(self):
-        """fetch_stock_level correctly calls inventory.get_stock_level."""
-        resp = MagicMock(spec=httpx.Response)
-        resp.status_code = 200
-        resp.json.return_value = {
-            "success": True,
-            "data": {"product_id": 101, "qty_on_hand": 150.0},
-        }
-        self.mock_client.request = AsyncMock(return_value=resp)
-
-        schema = StockLevelFilterSchema(code="SKU-TEST-99")
-        res = await self.client.fetch_stock_level(params=schema)
-
-        self.assertEqual(res["qty_on_hand"], 150.0)
-        call_kwargs = self.mock_client.request.call_args.kwargs
-        self.assertEqual(call_kwargs["url"], "http://test-erp:8000/ai/tools/inventory/get_stock_level/")
-        self.assertEqual(call_kwargs["json"]["parameters"], {"code": "SKU-TEST-99", "limit": 20, "offset": 0})
-
-    async def test_fetch_product_info_with_pydantic_schema(self):
-        """fetch_product_info correctly calls inventory.get_product_info."""
-        resp = MagicMock(spec=httpx.Response)
-        resp.status_code = 200
-        resp.json.return_value = {
-            "success": True,
-            "data": {"total_found": 1, "products": [{"id": 1, "name": "Ink Cyan"}]},
-        }
-        self.mock_client.request = AsyncMock(return_value=resp)
-
-        schema = ProductInfoFilterSchema(search="Cyan", limit=5)
-        res = await self.client.fetch_product_info(params=schema)
-
-        self.assertEqual(res["total_found"], 1)
-        call_kwargs = self.mock_client.request.call_args.kwargs
-        self.assertEqual(call_kwargs["url"], "http://test-erp:8000/ai/tools/inventory/get_product_info/")
-        self.assertEqual(call_kwargs["json"]["parameters"], {"search": "Cyan", "limit": 5, "include_variants": True})
+                call_kwargs = self.mock_client.request.call_args.kwargs
+                self.assertEqual(call_kwargs["url"], expected_url)
+                self.assertEqual(call_kwargs["json"]["parameters"], expected_params)
 
     async def test_fetch_vendor_invoices_delegation(self):
         """fetch_vendor_invoices compatibility alias delegates to fetch_journal_entries."""
@@ -446,11 +386,6 @@ class TestContextManagerAndAliases(unittest.IsolatedAsyncioTestCase):
             client=mock_async_client,
         ) as client:
             self.assertIsInstance(client, DjangoCoreClient)
-
-    def test_async_erp_client_alias(self):
-        """AsyncERPClient is a direct alias to DjangoCoreClient."""
-        self.assertIs(AsyncERPClient, DjangoCoreClient)
-
 
 if __name__ == "__main__":
     unittest.main()
