@@ -120,6 +120,28 @@ def _company(data, fallback=None):
     return data.get("company_name") or COMPANY_NAME_MAP.get(cid) or ("Cabang " + str(cid) if cid else "Cabang")
 
 
+def _append_inventory_sections(lines, tool, source):
+    for key, label in MULTI_BRANCH_INVENTORY_TOOLS[tool]:
+        records = _list(source, key)
+        lines.append(f"\n##### {label} ({len(records)} data)")
+        if not records:
+            lines.append("Tidak ada data pada cabang ini.")
+            continue
+        safe_records = [scrub_secrets(record) for record in records]
+        columns = list(dict.fromkeys(
+            field for record in safe_records for field in record
+            if not field.startswith("_") and field not in {"company_id", "company_name"}
+        ))
+        _table(lines, columns, [
+            tuple(
+                json.dumps(record.get(field), ensure_ascii=False, default=str)
+                if isinstance(record.get(field), (dict, list)) else record.get(field)
+                for field in columns
+            )
+            for record in safe_records
+        ])
+
+
 def _multi_branch_inventory_report(tool, data, branches):
     targets = data.get("company_ids") or list(branches)
     missing = _missing_companies(data, targets, branches)
@@ -127,6 +149,14 @@ def _multi_branch_inventory_report(tool, data, branches):
     lines = [f"### {title} ({_cell(_scope_title(data, targets, missing))})"]
     denied = {int(cid) for cid in (data.get("unauthorized_companies") or ())
               if type(cid) is int or (isinstance(cid, str) and cid.isdecimal())}
+    # Native consolidated multi-company payloads (e.g. velocity group_by="consolidated")
+    # carry top-level section lists without per-branch breakdown dicts.
+    if not branches and any(isinstance(data.get(key), list) for key, _ in MULTI_BRANCH_INVENTORY_TOOLS[tool]):
+        _append_inventory_sections(lines, tool, data)
+        if missing or data.get("partial_scope") or data.get("company_errors") or denied:
+            lines.append("\nSebagian hasil cabang tidak tersedia; total lintas cabang tidak dihitung.")
+        return "\n".join(lines)
+
     row_ids = list(dict.fromkeys((*targets, *missing)))
 
     for cid in row_ids:
@@ -139,25 +169,7 @@ def _multi_branch_inventory_report(tool, data, branches):
             continue
 
         lines.extend(("", f"#### {_cell(_company(branch, cid))}"))
-        for key, label in MULTI_BRANCH_INVENTORY_TOOLS[tool]:
-            records = _list(branch, key)
-            lines.append(f"\n##### {label} ({len(records)} data)")
-            if not records:
-                lines.append("Tidak ada data pada cabang ini.")
-                continue
-            safe_records = [scrub_secrets(record) for record in records]
-            columns = list(dict.fromkeys(
-                field for record in safe_records for field in record
-                if not field.startswith("_") and field not in {"company_id", "company_name"}
-            ))
-            _table(lines, columns, [
-                tuple(
-                    json.dumps(record.get(field), ensure_ascii=False, default=str)
-                    if isinstance(record.get(field), (dict, list)) else record.get(field)
-                    for field in columns
-                )
-                for record in safe_records
-            ])
+        _append_inventory_sections(lines, tool, branch)
 
         if any(branch.get(key) is not None for key in ("total_found", "total_count")):
             total = branch.get("total_found", branch.get("total_count"))

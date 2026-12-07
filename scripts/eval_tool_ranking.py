@@ -49,6 +49,9 @@ EVAL_CASES: tuple[RankingCase, ...] = (
     RankingCase("Tampilkan daftar kategori produk di ERP", ("get_product_categories",), "inventory"),
     RankingCase("Prediksi kebutuhan stok velocity forecast dan berapa hari lagi stok habis", ("get_inventory_velocity_forecast",), "inventory"),
     RankingCase("Cek riwayat perubahan harga jual dan harga modal produk", ("get_price_history",), "inventory"),
+    RankingCase("Saran rebalancing stok antarcabang untuk transfer kelebihan stok ke cabang defisit", ("get_branch_rebalancing_suggestions",), "inventory"),
+    RankingCase("Produk apa yang paling sering mengalami stockout berulang di cabang", ("get_stockout_recurrence",), "inventory"),
+    RankingCase("Simulasi kesiapan stok promo uplift 50% dan kelayakan diskon clearance margin floor", ("simulate_promo_stock",), "inventory"),
     # Sales (5 tools)
     RankingCase("Produk terlaris top selling products bulan Oktober 2026 di semua cabang", ("get_top_selling_products",), "sales"),
     RankingCase("Daftar pesanan penjualan sales orders bulan ini", ("get_sales_orders",), "sales"),

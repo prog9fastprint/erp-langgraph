@@ -313,6 +313,24 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("SKU-1", post.deterministic_answer)
         self.assertNotIn("secret-value", post.deterministic_answer)
 
+    async def test_native_consolidated_velocity_report_renders_without_branch_error(self):
+        result = {
+            "is_multi_company": True,
+            "company_ids": [3, 4],
+            "multi_company_results": {},
+            "group_by": "consolidated",
+            "fast_moving": [{"code": "SKU-FAST", "total_qty_sold": 50}],
+            "slow_moving": [],
+            "restock_recommendations": [{"code": "SKU-LOW", "days_of_cover": 2}],
+        }
+        post = await fastprint_post_tool_hook(
+            "Analisis perputaran stok semua cabang", tool("get_inventory_velocity_forecast"), {}, result, {}, {},
+        )
+        self.assertIsNotNone(post.deterministic_answer)
+        self.assertIn("SKU-FAST", post.deterministic_answer)
+        self.assertIn("SKU-LOW", post.deterministic_answer)
+        self.assertNotIn("Data cabang gagal diambil.", post.deterministic_answer)
+
     def test_summary_without_bank_statement_does_not_present_statement_balance_as_zero(self):
         answer = format_report("get_bank_reconciliation_summary", {
             "statement_found": False,
