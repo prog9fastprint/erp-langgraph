@@ -6,6 +6,7 @@ from app.agents.fastprint_erp.hooks import (
     fastprint_branch_scope_pre_hook,
     fastprint_erp_preflight_hook,
     fastprint_post_tool_hook,
+    fastprint_production_pre_hook,
     sanitize_fastprint_followups,
 )
 from app.agents.fastprint_erp.prompts import FASTPRINT_SYSTEM_PROMPT
@@ -22,7 +23,7 @@ def build_fastprint_agent(*, enable_rag: bool | None = None) -> AgentSpec:
         tools=FASTPRINT_TOOLS,
         connectors={"fastprint_erp": connector},
         preflight_hooks=(fastprint_erp_preflight_hook,),
-        pre_run_hooks=(fastprint_branch_scope_pre_hook, attachment_hook_for(connector)),
+        pre_run_hooks=(fastprint_branch_scope_pre_hook, fastprint_production_pre_hook, attachment_hook_for(connector)),
         post_tool_hooks=(fastprint_post_tool_hook,),
         enable_rag=bool(settings.ENABLE_RAG) if enable_rag is None else enable_rag,
         rag_fallback_connector="fastprint_erp",

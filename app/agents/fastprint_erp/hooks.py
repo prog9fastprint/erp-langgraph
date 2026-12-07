@@ -35,6 +35,8 @@ from app.core.context import get_current_erp_date
 from app.framework.spec import PostToolResult, PreflightResult, PreRunResult, ToolDefinition
 
 _CLARIFICATION = {"verification_status": "CLARIFICATION", "needs_clarification": True, "query_mode": "clarification"}
+_PRODUCTION_NEED = re.compile(r"\b(?:(?:butuh|perlu|membutuhkan)\s+produksi|(?:harus|belum)\s+diproduksi)\b", re.I)
+_ORDER_REFERENCE = re.compile(r"\b(?:pesanan|order|so)\b", re.I)
 _PDF_INTENT = re.compile(
     r"\b(?:rekonsil(?:iasi)?|rekonseiliasi|rekon|reconcil(?:e|iation)?|rekening\s*koran|bank\s*statement|"
     r"cocok(?:kan|in)?|sesuai|klop|detail(?:nya)?|rincian(?:nya)?|tab(?:el|le)|bandingkan|"
@@ -211,6 +213,19 @@ async def fastprint_branch_scope_pre_hook(query, user_context, session_context):
         excluded_tools=excluded_tools,
         ui_metadata={"company_id": allowed[0], "company_ids": allowed},
     )
+
+
+async def fastprint_production_pre_hook(query, user_context, session_context):
+    query = strip_attachment_marker(query)
+    if _ORDER_REFERENCE.search(query) and _PRODUCTION_NEED.search(query):
+        return PreRunResult(
+            ui_metadata={"query_mode": "general"},
+            short_circuit_answer=(
+                "Saya belum bisa memastikan pesanan mana yang membutuhkan produksi. "
+                "Data pesanan yang tersedia di chat ini hanya memuat status packing."
+            ),
+        )
+    return PreRunResult()
 
 
 def _pdf(item):

@@ -45,6 +45,69 @@ class FastPrintV2Contracts(unittest.TestCase):
         payload = {"query": query, "user_roles": ["admin"], "authorized_company_ids": [3, 4], "company_id": 3, **kwargs}
         return self.client.post("/api/v1/chat" + ("/stream" if stream else ""), headers=self.headers, json=payload)
 
+    def test_production_order_requests_short_circuit_on_chat_and_stream(self):
+        answer = ("Saya belum bisa memastikan pesanan mana yang membutuhkan produksi. "
+                  "Data pesanan yang tersedia di chat ini hanya memuat status packing.")
+        self.model.ainvoke.return_value = AIMessage(content="Jawaban model")
+        for stream in (False, True):
+            for query in (
+                "Pesanan customer mana yang membutuhkan produksi?",
+                "Order pelanggan mana yang perlu produksi?",
+                "SO/2026/00123 belum diproduksi?",
+                "Pesanan mana yang harus diproduksi?",
+                "Order mana yang butuh produksi?",
+            ):
+                with self.subTest(stream=stream, query=query):
+                    response = self.chat(query, stream=stream)
+                    self.assertEqual(response.status_code, 200)
+                    events = _parse_sse(response.text) if stream else []
+                    body = next(data for event, data in events if event == "complete") if stream else response.json()
+                    self.assertEqual(body["final_answer"], answer)
+                    self.assertEqual(body["query_mode"], "general")
+                    self.assertIsNone(body["verification_status"])
+                    self.assertFalse(body["needs_clarification"])
+                    self.assertEqual(body["entity_links"], [])
+                    self.assertIsNone(body["table_query_meta"])
+                    if stream:
+                        self.assertEqual("".join(data["content"] for event, data in events if event == "token"), answer)
+        self.model.ainvoke.assert_not_awaited()
+        self.erp.assert_not_awaited()
+
+    def test_packing_queries_continue_to_erp_and_denied_branch_is_rejected(self):
+        for stream in (False, True):
+            with self.subTest(stream=stream):
+                self.model.ainvoke.reset_mock()
+                self.erp.reset_mock()
+                self.model.ainvoke.side_effect = [
+                    _call("get_sales_orders"), AIMessage(content="Status packing tersedia."),
+                ]
+                self.erp.return_value = {"orders": [{"id": 1, "number": "SO/2026/00123", "status": "packing"}]}
+                response = self.chat("Tampilkan status packing pesanan pelanggan", stream=stream)
+                self.assertEqual(response.status_code, 200)
+                self.erp.assert_awaited_once()
+                self.assertEqual(self.erp.await_args.kwargs["company_id"], 3)
+                self.assertGreaterEqual(self.model.ainvoke.await_count, 1)
+
+                self.model.ainvoke.reset_mock()
+                self.erp.reset_mock()
+                denied = self.chat("Pesanan Surabaya yang butuh produksi?", stream=stream)
+                self.assertEqual(denied.status_code, 403)
+                self.model.ainvoke.assert_not_awaited()
+                self.erp.assert_not_awaited()
+
+    def test_production_without_order_reference_or_need_uses_normal_flow(self):
+        self.model.ainvoke.return_value = AIMessage(content="Jawaban model")
+        for stream in (False, True):
+            for query in ("Produk apa yang butuh produksi?", "Bagaimana status produksi pesanan?"):
+                with self.subTest(stream=stream, query=query):
+                    self.model.ainvoke.reset_mock()
+                    response = self.chat(query, stream=stream)
+                    self.assertEqual(response.status_code, 200)
+                    body = (next(data for event, data in _parse_sse(response.text) if event == "complete")
+                            if stream else response.json())
+                    self.assertEqual(body["final_answer"], "Jawaban model")
+                    self.model.ainvoke.assert_awaited_once()
+
     def test_auth_scope_unknown_agent_and_rate_limit(self):
         with patch.object(settings, "INTERNAL_SERVICE_KEY", None):
             self.assertEqual(self.chat("Halo").status_code, 403)
