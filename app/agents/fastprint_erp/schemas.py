@@ -589,6 +589,30 @@ class ContactsFilterSchema(BaseModel):
         return _validate_date_str(v, "date_to")
 
 
+class PurchaseOrdersFilterSchema(BaseModel):
+    """Filters for company-scoped purchase orders."""
+    company_id: Optional[int] = Field(None, description="Company ID")
+    status: Literal["open", "all"] = Field("open", description="Open orders with incomplete receipts, or all orders")
+    search: Optional[str] = Field(None, description="Nomor PO atau nama supplier")
+    supplier_name: Optional[str] = Field(None, description="Nama supplier")
+    product_search: Optional[str] = Field(None, description="Nama produk atau SKU")
+    date_from: Optional[str] = Field(None, description="Tanggal awal (YYYY-MM-DD)")
+    date_to: Optional[str] = Field(None, description="Tanggal akhir (YYYY-MM-DD)")
+    limit: int = Field(20, ge=1, le=100)
+    offset: int = Field(0, ge=0)
+
+    @field_validator("date_from", "date_to")
+    @classmethod
+    def validate_date(cls, value: Optional[str], info: Any) -> Optional[str]:
+        return _validate_date_str(value, info.field_name)
+
+
+class PurchaseOrderDetailFilterSchema(BaseModel):
+    """Input for a single purchase order."""
+    company_id: Optional[int] = Field(None, description="Company ID")
+    order_ref: str = Field(..., description="Nomor atau ID purchase order")
+
+
 class SalesOrderDetailFilterSchema(BaseModel):
     """Input filter schema for sales.get_sales_order_detail."""
     company_id: Optional[int] = Field(None, description="Company ID")

@@ -43,7 +43,7 @@ class ConnectorRegistry:
         self.register(fastprint, is_default=True)
         for t in fastprint.get_supported_tools():
             self._tool_connector_map[t] = fastprint.name
-        for d in ("accounting", "inventory", "sales", "marketplace", "knowledge"):
+        for d in ("accounting", "inventory", "sales", "purchase", "marketplace", "knowledge"):
             self._domain_connector_map[d] = fastprint.name
 
         # 2. Odoo ERP (if configured or loaded as plugin)

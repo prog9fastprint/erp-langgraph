@@ -45,6 +45,7 @@ _PAGINATED_TABLE_TOOLS_META: Dict[str, str] = {
     "get_general_ledger": "accounts",
     "get_vendor_bills": "bills",
     "get_sales_orders": "orders",
+    "get_purchase_orders": "orders",
     "get_contacts": "contacts",
     "get_customer_analytics": "customers",
     "get_frequently_bought_out_of_stock": "items",
