@@ -486,6 +486,7 @@ TOOL_MENU_MAP: Dict[str, str] = {
     "get_frequently_bought_out_of_stock": "Inventory > Permintaan Produk Stok Kosong",
     "get_branch_rebalancing_suggestions": "Inventory > Saran Rebalancing Stok Cabang",
     "get_stockout_recurrence": "Inventory > Frekuensi Stockout Berulang",
+    "simulate_promo_stock": "Inventory > Simulasi Stok Promo & Clearance",
     "get_price_history": "Inventory > Riwayat Harga Produk",
     # Sales
     "get_sales_orders": "Sales > Sales Orders",

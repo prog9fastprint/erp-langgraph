@@ -437,6 +437,22 @@ class StockoutRecurrenceFilterSchema(BaseModel):
     limit: int = Field(20, ge=1, le=50, description="Max items to return (1-50)")
 
 
+class SimulatePromoStockFilterSchema(BaseModel):
+    """Input filters for inventory.simulate_promo_stock (TASK-P2A-07)."""
+    company_ids: Optional[List[int]] = Field(None, description="Optional list of authorized company IDs")
+    promo_uplift_pct: float = Field(30.0, ge=0.0, le=500.0, description="Expected promo demand uplift % (default 30)")
+    promo_days: int = Field(14, ge=1, le=90, description="Promo duration in days (default 14)")
+    discount_pct: float = Field(10.0, ge=0.0, le=90.0, description="Proposed promo/clearance discount % (default 10)")
+    min_margin_pct: float = Field(5.0, ge=-50.0, le=90.0, description="Minimum gross margin floor % (default 5)")
+    lookback_days: int = Field(30, ge=7, le=180, description="Baseline velocity lookback days (default 30)")
+    min_stock_age_days: int = Field(0, ge=0, le=365, description="Optional minimum stock age in days")
+    product_id: Optional[int] = Field(None, description="Optional ProductVariant ID")
+    code: Optional[str] = Field(None, description="Optional SKU code")
+    category_id: Optional[int] = Field(None, description="Filter ID kategori produk")
+    search: Optional[str] = Field(None, description="Keyword SKU atau nama produk")
+    limit: int = Field(20, ge=1, le=50, description="Max items to return (1-50)")
+
+
 class PriceHistoryFilterSchema(BaseModel):
     """Input filter schema for inventory.get_price_history."""
     company_id: Optional[int] = Field(None, description="Company ID")

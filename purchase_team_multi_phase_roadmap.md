@@ -12,10 +12,10 @@ Update the checkboxes and counts below as tasks move from `Not Started` → `In 
 | Phase / Wave | Priority Focus | Tasks Done | Total Tasks | Progress | Cases Directly Upgraded / Unlocked | Repo Scope | Status |
 | :--- | :--- | ---: | ---: | ---: | :--- | :--- | :--- |
 | **Phase 1: Foundation, Bug Fixes & CI Proof** | P0–P1 (Stabilize & Prove) | 6 | 6 | 100% | Stabilizes all 9 partial (`#5, #6, #17, #18, #20, #25, #27, #28, #29`) + CI baseline for `#1–#30` | `erp-langgraph` only | Done |
-| **Phase 2A: Branch Inventory Control Upgrades** | P0–P3 (Highest Immediate ROI) | 6 | 7 | 86% | Unlocks / completes 14 cases (`#3, #5, #6, #17–#30`) | `ERP/ai_tools` + `erp-langgraph` | In Progress |
+| **Phase 2A: Branch Inventory Control Upgrades** | P0–P3 (Highest Immediate ROI) | 7 | 7 | 100% | Unlocks / completes 14 cases (`#3, #5, #6, #17–#30`) | `ERP/ai_tools` + `erp-langgraph` | Done (Unit) |
 | **Phase 2B: Purchase, FastPOS MTH & China RMB** | P0–P3 (Core Purchase Gaps) | 0 | 7 | 0% | Unlocks 11 cases (`#1–#4, #6–#13`) | `ERP/ai_tools` + `erp-langgraph` + 1 ERP schema change | Not Started |
 | **Phase 2C: PPIC & Manufacturing** | P1–P3 (Production Visibility) | 0 | 3 | 0% | Unlocks 3 PPIC cases (`#14–#16`) + completes `#6` manufacturing demand | `ERP/ai_tools` + `erp-langgraph` | Not Started |
-| **Total Roadmap** | **All Tiers** | **12** | **23** | **52%** | **30 / 30 Cases Targeted** | **Both Repos** | **In Progress** |
+| **Total Roadmap** | **All Tiers** | **13** | **23** | **57%** | **30 / 30 Cases Targeted** | **Both Repos** | **In Progress** |
 
 ### Case Readiness Rollup
 
@@ -81,7 +81,7 @@ Every task in this roadmap is assigned a priority tier (`P0`–`P3`) based on **
 | **P2A-04** | `[x]` | **P1 — High** | Upgrade `get_stock_adjustments` to return `created_by`, `desc` (already on `InventoryAdjustment`), `adjustment_value` (Rp), and frequency/outlier flags | S | `#28` (1) | **Quick-win audit effect:** Minimal effort (`created_by` & `desc` already exist in DB) with strong shrinkage/fraud-review value for unusual adjustments. | `P1-05` | Django unit + Staging E2E (`#28`) |
 | **P2A-05** | `[x]` | **P2 — Medium** | Build `get_branch_rebalancing_suggestions` comparing surplus `days_of_cover` in one branch against deficit in another across catalog SKUs | M | `#19` (1) | **Cash-saving effect:** Prevents unnecessary POs by surfacing internal inter-branch transfers before buying new stock. | `P2A-01`, `P2A-02` | Django unit + Staging E2E (`#19`) |
 | **P2A-06** | `[x]` | **P2 — Medium** | Build `get_stockout_recurrence` using `ProductStockRecap` / daily stock snapshots to measure stockout frequency, duration, and pre-stockout replenishment | M | `#24` (1) | **Root-cause effect:** Moves beyond current-day stockout snapshots to expose chronically under-stocked SKUs per branch. | Confirm `ProductStockRecap` history depth | Django unit + Staging E2E (`#24`) |
-| **P2A-07** | `[ ]` | **P3 — Low** | Build `simulate_promo_stock` combining promo uplift %, baseline velocity, free stock, incoming shipments, stock age, item condition (good vs defect/scrap), and margin-floor rules | L | `#21, #30` (2) | **Planning & clearance effect:** Valuable for promo campaigns and dead-stock liquidation, but lower urgency than daily stock/PO visibility. | `P2A-02` + margin/condition rules | Django unit + Staging E2E (`#21, #30`) |
+| **P2A-07** | `[x]` | **P3 — Low** | Build `simulate_promo_stock` combining promo uplift %, baseline velocity, free stock, incoming shipments, stock age, item condition (good vs defect/scrap), and margin-floor rules | L | `#21, #30` (2) | **Planning & clearance effect:** Valuable for promo campaigns and dead-stock liquidation, but lower urgency than daily stock/PO visibility. | `P2A-02` + margin/condition rules | Django unit + Staging E2E (`#21, #30`) |
 
 **Phase 2A Progress Checklist:**
 - [x] `P2A-01` — Upgrade `get_stock_level` & `get_low_stock_alerts` (`reserved_qty`/`free_qty`/`days_of_cover`) *(Django unit passed; Staging E2E pending)*
@@ -90,7 +90,7 @@ Every task in this roadmap is assigned a priority tier (`P0`–`P3`) based on **
 - [x] `P2A-04` — Upgrade `get_stock_adjustments` (`created_by`, `desc`, Rp value, outlier flags) *(Django unit passed; Staging E2E pending)*
 - [x] `P2A-05` — Build `get_branch_rebalancing_suggestions` (`#19`) *(Django unit passed; Staging E2E pending)*
 - [x] `P2A-06` — Build `get_stockout_recurrence` (`#24`) *(Django unit passed; Staging E2E pending)*
-- [ ] `P2A-07` — Build `simulate_promo_stock` (`#21, #30`)
+- [x] `P2A-07` — Build `simulate_promo_stock` (`#21, #30`) *(Django unit passed; Staging E2E pending)*
 
 ### Phase 2B — New Purchase, FastPOS MTH & China RMB Domain (`ERP/ai_tools` + `erp-langgraph`)
 
