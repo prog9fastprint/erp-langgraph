@@ -427,6 +427,16 @@ class BranchRebalancingSuggestionsFilterSchema(BaseModel):
     limit: int = Field(20, ge=1, le=50, description="Max suggestions to return (1-50)")
 
 
+class StockoutRecurrenceFilterSchema(BaseModel):
+    """Input filters for inventory.get_stockout_recurrence (TASK-P2A-06)."""
+    company_ids: Optional[List[int]] = Field(None, description="Optional list of authorized company IDs")
+    lookback_days: int = Field(90, ge=7, le=365, description="Lookback window in days (default 90)")
+    min_episodes: int = Field(1, ge=1, le=100, description="Minimum stockout episodes to include (default 1)")
+    category_id: Optional[int] = Field(None, description="Filter ID kategori produk")
+    search: Optional[str] = Field(None, description="Keyword SKU atau nama produk")
+    limit: int = Field(20, ge=1, le=50, description="Max items to return (1-50)")
+
+
 class PriceHistoryFilterSchema(BaseModel):
     """Input filter schema for inventory.get_price_history."""
     company_id: Optional[int] = Field(None, description="Company ID")
