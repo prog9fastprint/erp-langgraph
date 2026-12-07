@@ -836,7 +836,13 @@ def format_report(tool, data) -> str | None:
     branches = data.get("multi_company_results") or {}
     if not isinstance(branches, dict):
         branches = {}
-    if tool in MULTI_BRANCH_INVENTORY_TOOLS and data.get("is_multi_company"):
+    if not branches and isinstance(data.get("branches"), list):
+        branches = {
+            b["company_id"]: b
+            for b in data["branches"]
+            if isinstance(b, dict) and b.get("company_id") is not None
+        }
+    if tool in MULTI_BRANCH_INVENTORY_TOOLS and (data.get("is_multi_company") or branches):
         return _multi_branch_inventory_report(tool, data, branches)
     if tool == "reconcile_bank_statement":
         targets = data.get("company_ids") or list(branches)

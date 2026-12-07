@@ -389,6 +389,12 @@ class InventoryVelocityForecastFilterSchema(BaseModel):
     company_ids: Optional[List[int]] = Field(None, description="Optional list of authorized company IDs")
     date_from: Optional[str] = Field(None, description="Tanggal awal periode observasi penjualan (YYYY-MM-DD)")
     date_to: Optional[str] = Field(None, description="Tanggal akhir periode observasi penjualan (YYYY-MM-DD)")
+    compare_date_from: Optional[str] = Field(None, description="Tanggal awal periode pembanding untuk growth_pct (YYYY-MM-DD)")
+    compare_date_to: Optional[str] = Field(None, description="Tanggal akhir periode pembanding untuk growth_pct (YYYY-MM-DD)")
+    group_by: Literal["consolidated", "per_branch"] = Field(
+        "consolidated",
+        description="Mode pengelompokan hasil: 'consolidated' (gabungan) atau 'per_branch' (per cabang tanpa pooling)",
+    )
     category_id: Optional[int] = Field(None, description="Filter ID kategori produk")
     warehouse_id: Optional[int] = Field(None, description="Filter ID gudang untuk perhitungan stok tersedia")
     search: Optional[str] = Field(None, description="Keyword SKU atau nama produk")
