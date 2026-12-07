@@ -613,6 +613,18 @@ class PurchaseOrderDetailFilterSchema(BaseModel):
     order_ref: str = Field(..., description="Nomor atau ID purchase order")
 
 
+class PoThreeWayMatchFilterSchema(BaseModel):
+    """Filters for 3-way/4-way PO reconciliation (ListOrder, PO, Transfer, Checklist, VendorBill, LandedCost)."""
+    company_id: Optional[int] = Field(None, description="Company ID")
+    order_ref: Optional[str] = Field(None, description="Nomor atau ID purchase order")
+    supplier_name: Optional[str] = Field(None, description="Nama supplier")
+    date_from: Optional[str] = Field(None, description="Tanggal PO awal (YYYY-MM-DD)")
+    date_to: Optional[str] = Field(None, description="Tanggal PO akhir (YYYY-MM-DD)")
+    discrepancy_only: bool = Field(False, description="Hanya tampilkan PO yang memiliki selisih qty/invoice")
+    limit: int = Field(20, ge=1, le=100, description="Jumlah maksimum PO yang dikembalikan")
+    offset: int = Field(0, ge=0, description="Offset pagination")
+
+
 class MthHistoryFilterSchema(BaseModel):
     """Filters for FastPOS MTH import/order history and expedition tracking."""
     company_id: Optional[int] = Field(None, description="Company ID")
