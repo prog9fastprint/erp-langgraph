@@ -63,6 +63,7 @@ def sanitize_tool_params(params: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 _RECORD_COUNT_KEYS = (
     "total_count",
     "total_found",
+    "total_suggestions",
     "count",
     "records_count",
     "total_products",
@@ -117,6 +118,7 @@ _COLLECTION_LIST_KEYS = (
     "fast_moving",
     "slow_moving",
     "restock_recommendations",
+    "suggestions",
     "changes",
 )
 

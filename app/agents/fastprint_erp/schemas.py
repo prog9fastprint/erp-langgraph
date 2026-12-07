@@ -401,7 +401,7 @@ class InventoryVelocityForecastFilterSchema(BaseModel):
     category_id: Optional[int] = Field(None, description="Filter ID kategori produk")
     warehouse_id: Optional[int] = Field(None, description="Filter ID gudang untuk perhitungan stok tersedia")
     search: Optional[str] = Field(None, description="Keyword SKU atau nama produk")
-    lead_time_days: int = Field(7, ge=1, le=90, description="Asumsi lead time supplier dalam hari (default 7)")
+    lead_time_days: int = Field(14, ge=1, le=180, description="Asumsi lead time supplier dalam hari (default 14)")
     target_cover_days: int = Field(30, ge=1, le=365, description="Target cakupan stok hari ke depan (default 30)")
     limit: int = Field(10, ge=1, le=50, description="Jumlah top fast-moving / slow-moving / restock per daftar (1-50)")
 
@@ -415,6 +415,16 @@ class InventoryVelocityForecastFilterSchema(BaseModel):
     def validate_date_to(cls, v: Optional[str]) -> Optional[str]:
         return _validate_date_str(v, "date_to")
 
+    @field_validator("compare_date_from")
+    @classmethod
+    def validate_compare_date_from(cls, v: Optional[str]) -> Optional[str]:
+        return _validate_date_str(v, "compare_date_from")
+
+    @field_validator("compare_date_to")
+    @classmethod
+    def validate_compare_date_to(cls, v: Optional[str]) -> Optional[str]:
+        return _validate_date_str(v, "compare_date_to")
+
 
 class BranchRebalancingSuggestionsFilterSchema(BaseModel):
     """Input filters for inventory.get_branch_rebalancing_suggestions (TASK-P2A-05)."""
@@ -425,6 +435,12 @@ class BranchRebalancingSuggestionsFilterSchema(BaseModel):
     category_id: Optional[int] = Field(None, description="Filter ID kategori produk")
     search: Optional[str] = Field(None, description="Keyword SKU atau nama produk")
     limit: int = Field(20, ge=1, le=50, description="Max suggestions to return (1-50)")
+
+    @model_validator(mode="after")
+    def validate_cover_thresholds(self) -> "BranchRebalancingSuggestionsFilterSchema":
+        if self.surplus_cover_days <= self.deficit_cover_days:
+            raise ValueError("surplus_cover_days must be greater than deficit_cover_days.")
+        return self
 
 
 class StockoutRecurrenceFilterSchema(BaseModel):

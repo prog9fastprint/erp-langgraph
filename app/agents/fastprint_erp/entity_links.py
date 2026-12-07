@@ -589,7 +589,7 @@ def _links_product_list(data: Dict[str, Any], company_id: Optional[int]) -> List
     links: List[Dict[str, Any]] = []
     _append_valid(links, _extract_product_link(data, allow_plain_id=False, company_id=company_id))
     for key in (
-        "products", "items", "forecasts", "velocity", "fast_moving", "slow_moving",
+        "products", "items", "suggestions", "forecasts", "velocity", "fast_moving", "slow_moving",
         "restock_recommendations", "history", "records",
     ):
         rows = data.get(key)
@@ -1199,6 +1199,9 @@ _TOOL_LINK_EXTRACTORS: Dict[str, Callable[[Dict[str, Any], Optional[int]], List[
     "get_locations": _links_get_locations,
     "get_product_categories": _links_get_product_categories,
     "get_frequently_bought_out_of_stock": _links_get_frequently_bought_out_of_stock,
+    "get_branch_rebalancing_suggestions": _links_product_list,
+    "get_stockout_recurrence": _links_product_list,
+    "simulate_promo_stock": _links_product_list,
     # Sales & Contact
     "get_sales_orders": _links_get_sales_orders,
     "get_sales_order_detail": _links_get_sales_order_detail,

@@ -185,20 +185,45 @@ def format_stock_by_company(data):
     results = data["multi_company_results"]
     denied = data["unauthorized_companies"]
     codes = data["requested_stock_codes"]
+    has_availability = any(
+        any(product.get(k) is not None for k in ("free_qty", "reserved_qty", "incoming_qty", "days_of_cover", "priority"))
+        for result in results.values()
+        if isinstance(result, dict)
+        for product in result.get("products", [result])
+        if isinstance(product, dict)
+    )
     rows = []
     checked = 0
     has_stock_record = False
+
+    def _row(company, code, qty_text, status_text, product=None):
+        if not has_availability:
+            return (company, code, qty_text, status_text)
+        if not product:
+            return (company, code, qty_text, None, None, None, None, None, status_text)
+        return (
+            company,
+            code,
+            qty_text,
+            _qty(product.get("reserved_qty")),
+            _qty(product.get("free_qty")),
+            _qty(product.get("incoming_qty")),
+            _qty(product.get("days_of_cover")),
+            product.get("priority") or "—",
+            status_text,
+        )
+
     for cid in dict.fromkeys([*data["company_ids"], *denied]):
         result = results.get(cid)
         company = _company(result or {}, cid)
         if result is None:
             message = "Akses ditolak" if cid in denied else "Gagal dicek"
-            rows.extend((company, code, None, message) for code in codes or [None])
+            rows.extend(_row(company, code, None, message) for code in codes or [None])
             continue
 
         products = result.get("products", [result])
         if not isinstance(products, list) or any(not isinstance(product, dict) for product in products):
-            rows.append((company, None, None, "Data stok tidak lengkap"))
+            rows.append(_row(company, None, None, "Data stok tidak lengkap"))
             continue
         seen_codes = set()
         complete = True
@@ -208,7 +233,7 @@ def format_stock_by_company(data):
                 seen_codes.add(code)
             qty = _number(product.get("qty_on_hand"))
             if qty is None or not code:
-                rows.append((company, code, None, "Data stok tidak lengkap"))
+                rows.append(_row(company, code, None, "Data stok tidak lengkap"))
                 complete = False
                 continue
             locations = []
@@ -218,11 +243,11 @@ def format_stock_by_company(data):
                 )
                 if label and label not in locations:
                     locations.append(label)
-            rows.append((company, code, format(qty, "f").removesuffix(".0"), ", ".join(locations)))
+            rows.append(_row(company, code, format(qty, "f").removesuffix(".0"), ", ".join(locations), product=product))
             has_stock_record = True
         missing = [code for code in codes if code not in seen_codes]
         if missing or not products:
-            rows.extend((company, code, None, "Produk tidak ditemukan") for code in missing or [None])
+            rows.extend(_row(company, code, None, "Produk tidak ditemukan") for code in missing or [None])
         checked += complete
 
     total = len(set(data["company_ids"]) | set(denied))
@@ -230,7 +255,12 @@ def format_stock_by_company(data):
     if checked < total:
         heading += " · Hasil parsial" if checked else " · Pengecekan gagal"
     lines = [f"**{heading}**"]
-    _table(lines, ("Cabang", "SKU", "Stok fisik", "Lokasi atau status"), rows)
+    headers = (
+        ("Cabang", "SKU", "Stok fisik", "Reserved", "Bebas", "Incoming", "Cover (hari)", "Prioritas", "Lokasi atau status")
+        if has_availability
+        else ("Cabang", "SKU", "Stok fisik", "Lokasi atau status")
+    )
+    _table(lines, headers, rows)
     status = "ERROR" if checked < total else ("VALID" if has_stock_record else "EMPTY")
     return "\n".join(lines), status
 

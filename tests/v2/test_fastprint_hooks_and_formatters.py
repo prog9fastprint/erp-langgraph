@@ -331,6 +331,64 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("SKU-LOW", post.deterministic_answer)
         self.assertNotIn("Data cabang gagal diambil.", post.deterministic_answer)
 
+    def test_format_stock_by_company_renders_p2a01_availability_columns(self):
+        from app.agents.fastprint_erp.formatters import format_stock_by_company
+        answer, status = format_stock_by_company({
+            "company_ids": [3],
+            "unauthorized_companies": [],
+            "requested_stock_codes": ["SKU-1"],
+            "multi_company_results": {
+                3: {
+                    "company_id": 3,
+                    "company_name": "Head Office",
+                    "products": [{
+                        "code": "SKU-1",
+                        "qty_on_hand": 20,
+                        "reserved_qty": 5,
+                        "free_qty": 15,
+                        "incoming_qty": 10,
+                        "days_of_cover": 7.5,
+                        "priority": "MEDIUM",
+                        "breakdown": [{"warehouse_name": "WH Pusat", "location_name": "Stock"}],
+                    }],
+                },
+            },
+        })
+        self.assertEqual(status, "VALID")
+        for col in ("Reserved", "Bebas", "Incoming", "Cover (hari)", "Prioritas", "MEDIUM", "7,5"):
+            self.assertIn(col, answer)
+
+    def test_p2a_medium_text_utils_entity_links_and_schema_guards(self):
+        from pydantic import ValidationError
+        from app.agents.fastprint_erp.entity_links import build_entity_links_for_tool
+        from app.agents.fastprint_erp.schemas import (
+            BranchRebalancingSuggestionsFilterSchema,
+            InventoryVelocityForecastFilterSchema,
+        )
+        from app.agents.fastprint_erp.text_utils import resolve_tool_record_count
+
+        self.assertEqual(
+            resolve_tool_record_count({
+                "total_suggestions": 0,
+                "summary": {"total_transfer_units": 0, "total_estimated_po_savings": 0.0},
+                "suggestions": [],
+            }),
+            0,
+        )
+        for tool_name, payload in (
+            ("get_branch_rebalancing_suggestions", {"suggestions": [{"product_id": 10, "code": "SKU-10"}]}),
+            ("get_stockout_recurrence", {"items": [{"product_id": 11, "code": "SKU-11", "company_id": 4}]}),
+            ("simulate_promo_stock", {"items": [{"product_id": 12, "code": "SKU-12", "company_id": 4}]}),
+        ):
+            links = build_entity_links_for_tool(tool_name, payload, company_id=3)
+            self.assertEqual(len(links), 1)
+            self.assertIn("/inventory/product-variants/", links[0]["url"])
+
+        with self.assertRaises(ValidationError):
+            InventoryVelocityForecastFilterSchema(compare_date_from="bad-date")
+        with self.assertRaises(ValidationError):
+            BranchRebalancingSuggestionsFilterSchema(deficit_cover_days=30, surplus_cover_days=20)
+
     def test_summary_without_bank_statement_does_not_present_statement_balance_as_zero(self):
         answer = format_report("get_bank_reconciliation_summary", {
             "statement_found": False,
