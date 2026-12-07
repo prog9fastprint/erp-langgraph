@@ -48,6 +48,7 @@ _PAGINATED_TABLE_TOOLS_META: Dict[str, str] = {
     "get_contacts": "contacts",
     "get_customer_analytics": "customers",
     "get_frequently_bought_out_of_stock": "items",
+    "get_branch_rebalancing_suggestions": "suggestions",
     "get_marketplace_orders": "orders",
 }
 
@@ -57,6 +58,7 @@ _NATIVE_MC_TABLE_TOOLS = {
     "get_customer_analytics",
     "get_customer_product_recommendations",
     "get_frequently_bought_out_of_stock",
+    "get_branch_rebalancing_suggestions",
     "get_marketplace_orders",
     "get_kilat_order_diagnostics",
     "get_product_mapping_status",

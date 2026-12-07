@@ -416,6 +416,17 @@ class InventoryVelocityForecastFilterSchema(BaseModel):
         return _validate_date_str(v, "date_to")
 
 
+class BranchRebalancingSuggestionsFilterSchema(BaseModel):
+    """Input filters for inventory.get_branch_rebalancing_suggestions (TASK-P2A-05)."""
+    company_ids: Optional[List[int]] = Field(None, description="Optional list of authorized company IDs to compare")
+    lookback_days: int = Field(30, ge=7, le=180, description="Lookback window in days for sales velocity (default 30)")
+    deficit_cover_days: int = Field(14, ge=1, le=90, description="Days of cover threshold for deficit branches (default 14)")
+    surplus_cover_days: int = Field(45, ge=7, le=365, description="Days of cover threshold for surplus donor branches (default 45)")
+    category_id: Optional[int] = Field(None, description="Filter ID kategori produk")
+    search: Optional[str] = Field(None, description="Keyword SKU atau nama produk")
+    limit: int = Field(20, ge=1, le=50, description="Max suggestions to return (1-50)")
+
+
 class PriceHistoryFilterSchema(BaseModel):
     """Input filter schema for inventory.get_price_history."""
     company_id: Optional[int] = Field(None, description="Company ID")

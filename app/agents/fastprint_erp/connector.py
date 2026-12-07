@@ -59,6 +59,7 @@ NATIVE_MULTI_TOOLS = {
     "get_contacts", "get_sales_orders", "get_sales_summary", "get_top_selling_products",
     "get_inventory_velocity_forecast", "get_price_history", "reconcile_bank_statement",
     "get_customer_analytics", "get_customer_product_recommendations", "get_frequently_bought_out_of_stock",
+    "get_branch_rebalancing_suggestions",
 }
 _PRODUCT_TOOLS = {
     "get_product_info", "get_stock_level", "get_stock_history", "get_price_history",

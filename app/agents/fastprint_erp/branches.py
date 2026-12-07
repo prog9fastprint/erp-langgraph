@@ -484,6 +484,7 @@ TOOL_MENU_MAP: Dict[str, str] = {
     "get_product_categories": "Inventory > Kategori Produk",
     "get_inventory_velocity_forecast": "Inventory > Estimasi Kecepatan Stok",
     "get_frequently_bought_out_of_stock": "Inventory > Permintaan Produk Stok Kosong",
+    "get_branch_rebalancing_suggestions": "Inventory > Saran Rebalancing Stok Cabang",
     "get_price_history": "Inventory > Riwayat Harga Produk",
     # Sales
     "get_sales_orders": "Sales > Sales Orders",
