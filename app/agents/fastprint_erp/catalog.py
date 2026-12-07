@@ -429,7 +429,7 @@ CORE_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
         "description": "Rincian satu purchase order, termasuk barang, kuantitas pesanan dan penerimaan dari checklist ERP, harga, dan tanggal penerimaan.",
         "schema_cls": PurchaseOrderDetailFilterSchema,
         "keywords": ["detail po", "rincian purchase order", "barang diterima", "nomor po"],
-        "sample_queries": ["lihat rincian PO/2026/001", "berapa barang diterima di PO ini?"],
+        "sample_queries": ["lihat rincian PO/2026/001", "berapa barang diterima di PO ini?", "tampilkan barang dalam purchase order PO/2026/001"],
         "negative_hints": "Untuk daftar PO gunakan get_purchase_orders.",
         "required_permission": None,
         "is_write": False,

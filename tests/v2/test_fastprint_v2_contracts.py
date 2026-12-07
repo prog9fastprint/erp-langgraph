@@ -95,6 +95,19 @@ class FastPrintV2Contracts(unittest.TestCase):
                 self.model.ainvoke.assert_not_awaited()
                 self.erp.assert_not_awaited()
 
+    def test_open_purchase_orders_dispatches_to_scoped_purchase_tool(self):
+        self.model.ainvoke.side_effect = [
+            _call("get_purchase_orders", status="open"), AIMessage(content="PO/001 belum selesai diterima."),
+        ]
+        self.erp.return_value = {"orders": [{"id": 1, "number": "PO/001"}], "total_count": 1}
+        response = self.chat("PO apa saja yang belum selesai diterima?")
+        self.assertEqual(response.status_code, 200)
+        self.erp.assert_awaited_once()
+        self.assertEqual(self.erp.await_args.kwargs["domain"], "purchase")
+        self.assertEqual(self.erp.await_args.kwargs["tool_name"], "get_purchase_orders")
+        self.assertEqual(self.erp.await_args.kwargs["company_id"], 3)
+        self.assertEqual(self.erp.await_args.kwargs["params"]["status"], "open")
+
     def test_production_without_order_reference_or_need_uses_normal_flow(self):
         self.model.ainvoke.return_value = AIMessage(content="Jawaban model")
         for stream in (False, True):
