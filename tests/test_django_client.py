@@ -6,6 +6,7 @@ handling (401, 403, 404, 500), tool execution, and helper methods.
 import unittest
 from unittest.mock import AsyncMock, patch, MagicMock
 import httpx
+from pydantic import BaseModel
 
 from app.core.config import settings
 from app.agents.fastprint_erp.django_client import (
@@ -15,12 +16,6 @@ from app.agents.fastprint_erp.django_client import (
     DjangoPermissionError,
     DjangoNotFoundError,
     DjangoServerError,
-)
-from app.agents.fastprint_erp.schemas import (
-    AccountBalanceFilterSchema,
-    JournalEntriesFilterSchema,
-    StockLevelFilterSchema,
-    ProductInfoFilterSchema,
 )
 
 
@@ -316,12 +311,19 @@ class TestToolExecutionAndHelperMethods(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_fetch_helpers_pass_validated_pydantic_params(self):
-        """Each fetch helper forwards validated Pydantic parameters."""
+        """Each fetch helper forwards Pydantic or dict parameters with None stripped."""
+
+        class _AccountParams(BaseModel):
+            account_code: str
+            date_from: str
+            date_to: str
+            search: str | None = None
+
         cases = [
-            (self.client.fetch_account_balance, AccountBalanceFilterSchema(account_code="111100", date_from="2026-01-01", date_to="2026-06-30"), "http://test-erp:8000/ai/tools/accounting/get_account_balance/", {"account_code": "111100", "date_from": "2026-01-01", "date_to": "2026-06-30"}),
-            (self.client.fetch_journal_entries, JournalEntriesFilterSchema(status="posted", limit=25), "http://test-erp:8000/ai/tools/accounting/get_journal_entries/", {"only_unbalanced": False, "status": "posted", "limit": 25, "offset": 0}),
-            (self.client.fetch_stock_level, StockLevelFilterSchema(code="SKU-TEST-99"), "http://test-erp:8000/ai/tools/inventory/get_stock_level/", {"code": "SKU-TEST-99", "limit": 20, "offset": 0}),
-            (self.client.fetch_product_info, ProductInfoFilterSchema(search="Cyan", limit=5), "http://test-erp:8000/ai/tools/inventory/get_product_info/", {"search": "Cyan", "limit": 5, "include_variants": True}),
+            (self.client.fetch_account_balance, _AccountParams(account_code="111100", date_from="2026-01-01", date_to="2026-06-30"), "http://test-erp:8000/ai/tools/accounting/get_account_balance/", {"account_code": "111100", "date_from": "2026-01-01", "date_to": "2026-06-30"}),
+            (self.client.fetch_journal_entries, {"only_unbalanced": False, "status": "posted", "limit": 25, "offset": 0}, "http://test-erp:8000/ai/tools/accounting/get_journal_entries/", {"only_unbalanced": False, "status": "posted", "limit": 25, "offset": 0}),
+            (self.client.fetch_stock_level, {"code": "SKU-TEST-99", "limit": 20, "offset": 0}, "http://test-erp:8000/ai/tools/inventory/get_stock_level/", {"code": "SKU-TEST-99", "limit": 20, "offset": 0}),
+            (self.client.fetch_product_info, {"search": "Cyan", "limit": 5, "include_variants": True}, "http://test-erp:8000/ai/tools/inventory/get_product_info/", {"search": "Cyan", "limit": 5, "include_variants": True}),
         ]
         for fetch, schema, expected_url, expected_params in cases:
             with self.subTest(url=expected_url):

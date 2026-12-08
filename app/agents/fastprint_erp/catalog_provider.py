@@ -1,7 +1,6 @@
-"""Dynamic HTTP Tool Manifest provider with Hybrid Overlay, quarantine, and LKG fallback."""
+"""Dynamic HTTP Tool Manifest provider with contract validation, quarantine, and LKG fallback."""
 
 import asyncio
-from collections.abc import Sequence
 import json
 import logging
 from pathlib import Path
@@ -12,8 +11,12 @@ from typing import Any
 import httpx
 
 from app.agents.fastprint_erp.branches import sync_companies_from_manifest
-from app.agents.fastprint_erp.catalog import CORE_TOOL_DEFINITIONS
-from app.agents.fastprint_erp.tools import FASTPRINT_TOOLS
+from app.agents.fastprint_erp.tools import (
+    BUNDLED_MANIFEST_PATH,
+    BUNDLED_TOOL_DEFINITIONS,
+    FASTPRINT_TOOLS,
+    manifest_entry_to_definitions,
+)
 from app.core.config import settings
 from app.core.metrics import MetricsRegistry, metrics as global_metrics
 from app.framework.json_schema_validator import validate_schema_definition
@@ -22,17 +25,7 @@ from app.services.tool_registry_service import ToolRegistryService, get_tool_reg
 
 logger = logging.getLogger("fastprint_catalog_provider")
 
-PILOT_MANIFEST_TOOLS = frozenset({
-    "get_purchase_orders",
-    "get_purchase_order_detail",
-    "get_po_three_way_match",
-    "get_mth_history",
-})
-
 _VALID_TOOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
-_DEFAULT_FALLBACK_MANIFEST_PATH = (
-    Path(__file__).resolve().parents[3] / "data" / "fallback_tool_manifest.json"
-)
 _VALID_MULTI_COMPANY_MODES = frozenset({"fan_out", "native", "single"})
 _MAX_USAGE_GUIDANCE_CHARS = 400
 _BOOL_CAPABILITY_KEYS = (
@@ -132,9 +125,6 @@ class DynamicToolCatalogProvider:
         erp_base_url: str | None = None,
         service_key: str | None = None,
         fallback_tools: tuple[ToolDefinition, ...] = FASTPRINT_TOOLS,
-        legacy_catalog: Sequence[dict[str, Any]] = CORE_TOOL_DEFINITIONS,
-        pilot_tools: frozenset[str] = PILOT_MANIFEST_TOOLS,
-        overlay_legacy: bool = True,
         tool_registry_service: ToolRegistryService | None = None,
         http_client: httpx.AsyncClient | None = None,
         lkg_path: str | Path | None = None,
@@ -148,11 +138,8 @@ class DynamicToolCatalogProvider:
             if service_key is not None
             else (settings.INTERNAL_SERVICE_KEY or settings.ERP_API_TOKEN or "")
         ).strip()
-        self._legacy_by_name = {item["tool_name"]: item for item in legacy_catalog}
-        self._pilot_tools = pilot_tools
-        self._overlay_legacy = overlay_legacy
         self._registry_service = tool_registry_service or get_tool_registry_service(
-            tool_definitions=list(legacy_catalog)
+            tool_definitions=BUNDLED_TOOL_DEFINITIONS
         )
         self._external_client = http_client is not None
         self._http_client = http_client
@@ -224,90 +211,7 @@ class DynamicToolCatalogProvider:
         return self._http_client
 
     def _build_tool_and_registry_def(self, entry: dict[str, Any]) -> tuple[ToolDefinition, dict[str, Any]]:
-        name = entry["name"]
-        domain = entry["domain"].strip()
-        legacy = self._legacy_by_name.get(name)
-        use_legacy_card = bool(self._overlay_legacy and legacy is not None and name not in self._pilot_tools)
-
-        retrieval = entry.get("retrieval") or {}
-        manifest_keywords = tuple(str(k).strip() for k in (retrieval.get("keywords") or []) if str(k).strip())
-        manifest_samples = tuple(str(q).strip() for q in (retrieval.get("sample_queries") or []) if str(q).strip())
-        manifest_neg = str(retrieval.get("negative_hints") or "").strip()
-        usage_guidance = str(entry.get("usage_guidance") or "").strip()[:_MAX_USAGE_GUIDANCE_CHARS]
-        capabilities = dict(entry.get("capabilities") or {})
-        version = str(entry.get("version") or "1.0.0").strip() or "1.0.0"
-
-        if use_legacy_card:
-            assert legacy is not None
-            keywords = tuple(legacy.get("keywords") or manifest_keywords)
-            sample_queries = tuple(legacy.get("sample_queries") or manifest_samples)
-            negative_hints = str(legacy.get("negative_hints") or manifest_neg).strip()
-            description = str(legacy.get("description") or entry["description"])
-            req_perm = legacy.get("required_permission", entry.get("required_permission"))
-            is_write = bool(legacy.get("is_write", entry.get("is_write", False)))
-            schema_cls = legacy.get("schema_cls")
-            tool_def = ToolDefinition(
-                name=name,
-                domain=domain,
-                description=description,
-                schema=schema_cls,
-                json_schema=None if schema_cls is not None else entry["params_schema"],
-                connector=self._agent_id,
-                required_permission=req_perm,
-                is_write=is_write,
-                always_include=bool(legacy.get("always_include", False)),
-                keywords=keywords,
-                sample_queries=sample_queries,
-                negative_hints=negative_hints,
-                usage_guidance=usage_guidance,
-                capabilities=capabilities,
-                version=version,
-            )
-            reg_def = {
-                "tool_name": name,
-                "domain": domain,
-                "description": description,
-                "schema_cls": schema_cls,
-                "params_schema": entry["params_schema"],
-                "required_permission": req_perm,
-                "is_write": is_write,
-                "keywords": list(keywords),
-                "sample_queries": list(sample_queries),
-                "negative_hints": negative_hints,
-            }
-            return tool_def, reg_def
-
-        req_perm = entry.get("required_permission")
-        is_write = bool(entry.get("is_write", False))
-        description = entry["description"].strip()
-        tool_def = ToolDefinition(
-            name=name,
-            domain=domain,
-            description=description,
-            schema=None,
-            json_schema=entry["params_schema"],
-            connector=self._agent_id,
-            required_permission=req_perm,
-            is_write=is_write,
-            keywords=manifest_keywords,
-            sample_queries=manifest_samples,
-            negative_hints=manifest_neg,
-            usage_guidance=usage_guidance,
-            capabilities=capabilities,
-            version=version,
-        )
-        reg_def = {
-            "tool_name": name,
-            "domain": domain,
-            "description": description,
-            "params_schema": entry["params_schema"],
-            "required_permission": req_perm,
-            "is_write": is_write,
-            "keywords": list(manifest_keywords),
-            "sample_queries": list(manifest_samples),
-            "negative_hints": manifest_neg,
-        }
-        return tool_def, reg_def
+        return manifest_entry_to_definitions(entry, connector=self._agent_id)
 
     async def _apply_manifest_data(
         self,
@@ -429,9 +333,9 @@ class DynamicToolCatalogProvider:
             )
             return True
 
-        if _DEFAULT_FALLBACK_MANIFEST_PATH.exists():
+        if BUNDLED_MANIFEST_PATH.exists():
             try:
-                bundled = json.loads(_DEFAULT_FALLBACK_MANIFEST_PATH.read_text(encoding="utf-8"))
+                bundled = json.loads(BUNDLED_MANIFEST_PATH.read_text(encoding="utf-8"))
                 if isinstance(bundled, dict) and isinstance(bundled.get("tools"), list):
                     await self._apply_manifest_data(
                         bundled, sync_db=False, persist_lkg=False, state_label="stale",
@@ -440,7 +344,7 @@ class DynamicToolCatalogProvider:
             except Exception as exc:
                 logger.warning(
                     "Failed to read bundled fallback manifest %s: %s",
-                    _DEFAULT_FALLBACK_MANIFEST_PATH,
+                    BUNDLED_MANIFEST_PATH,
                     exc,
                 )
         return False

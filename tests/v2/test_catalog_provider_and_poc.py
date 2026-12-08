@@ -12,11 +12,8 @@ from langchain_core.messages import AIMessage
 
 from app.agents.fastprint_erp.agent import build_fastprint_agent
 from app.agents.fastprint_erp.branches import COMPANY_NAME_MAP, resolve_branch_company_id
-from app.agents.fastprint_erp.catalog import CORE_TOOL_DEFINITIONS
-from app.agents.fastprint_erp.catalog_provider import (
-    PILOT_MANIFEST_TOOLS,
-    DynamicToolCatalogProvider,
-)
+from app.agents.fastprint_erp.catalog_provider import DynamicToolCatalogProvider
+from app.agents.fastprint_erp.tools import BUNDLED_TOOL_DEFINITIONS
 from app.core.config import settings
 from app.core.metrics import MetricsRegistry
 from app.framework.graph.checkpointer import CheckpointerFactory
@@ -216,7 +213,7 @@ class DynamicCatalogProviderTests(unittest.IsolatedAsyncioTestCase):
         http_client = httpx.AsyncClient(transport=httpx.MockTransport(manifest_handler))
         self.addAsyncCleanup(http_client.aclose)
 
-        registry_service = ToolRegistryService(tool_definitions=CORE_TOOL_DEFINITIONS)
+        registry_service = ToolRegistryService(tool_definitions=BUNDLED_TOOL_DEFINITIONS)
         metrics = MetricsRegistry()
         provider = DynamicToolCatalogProvider(
             erp_base_url="http://erp.local",
@@ -241,17 +238,22 @@ class DynamicCatalogProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(po_tool.json_schema)
         self.assertEqual(po_tool.description, "Daftar purchase order dari manifest ERP.")
 
-        # Legacy unmigrated tool preserves catalog.py retrieval card in Hybrid Overlay mode
+        # All tools come 100% from ERP manifest (no legacy overlay)
         acct_tool = provider.get_tool("get_account_balance")
         self.assertIsNotNone(acct_tool)
-        self.assertIn("coa", acct_tool.keywords)
+        self.assertEqual(acct_tool.description, "ERP short desc")
+        self.assertIsNone(acct_tool.schema)
+        self.assertIsNotNone(acct_tool.json_schema)
 
         # Brand-new dynamic tool works end-to-end through FastPrint agent + FastPrintConnectorV2
         spec = build_fastprint_agent(enable_rag=False, tool_provider=provider)
         connector = spec.connectors["fastprint_erp"]
         self.addAsyncCleanup(connector.aclose)
         self.assertIn("get_supplier_lead_time", connector.get_supported_tools())
-        self.assertTrue(PILOT_MANIFEST_TOOLS.issubset(set(connector.get_supported_tools())))
+        self.assertTrue(
+            {"get_purchase_orders", "get_purchase_order_detail", "get_po_three_way_match", "get_mth_history"}
+            .issubset(set(connector.get_supported_tools()))
+        )
 
         # 304 Not Modified on ETag match
         not_mod = await provider.sync_once()
@@ -388,7 +390,7 @@ class DynamicCatalogProviderTests(unittest.IsolatedAsyncioTestCase):
         provider = DynamicToolCatalogProvider(
             erp_base_url="http://erp.local",
             service_key="svc-secret",
-            tool_registry_service=ToolRegistryService(tool_definitions=CORE_TOOL_DEFINITIONS),
+            tool_registry_service=ToolRegistryService(tool_definitions=BUNDLED_TOOL_DEFINITIONS),
             http_client=http_client,
             metrics_registry=metrics,
         )
@@ -477,7 +479,7 @@ class DynamicCatalogProviderTests(unittest.IsolatedAsyncioTestCase):
         provider = DynamicToolCatalogProvider(
             erp_base_url="http://erp.local",
             service_key="svc-secret",
-            tool_registry_service=ToolRegistryService(tool_definitions=CORE_TOOL_DEFINITIONS),
+            tool_registry_service=ToolRegistryService(tool_definitions=BUNDLED_TOOL_DEFINITIONS),
             http_client=http_client,
         )
         await provider.sync_once()
@@ -533,7 +535,10 @@ class DynamicCatalogProviderTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(checks["catalog_quarantined_count"], 0)
 
     async def test_postgres_lkg_fallback_and_feature_flag_wiring(self):
-        self.assertFalse(settings.TOOL_CATALOG_DISCOVERY_ENABLED)
+        self.assertTrue(settings.TOOL_CATALOG_DISCOVERY_ENABLED)
+        default_spec = build_fastprint_agent(enable_rag=False)
+        self.addAsyncCleanup(default_spec.connectors["fastprint_erp"].aclose)
+        self.assertIsInstance(default_spec.tool_provider, DynamicToolCatalogProvider)
 
         async def failing_handler(_request: httpx.Request) -> httpx.Response:
             raise httpx.ConnectError("ERP down")

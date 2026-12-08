@@ -13,7 +13,6 @@ from app.agents.fastprint_erp.branches import (
     resolve_all_branch_company_ids,
     strip_company_scope_keywords,
 )
-from app.agents.fastprint_erp.catalog import FASTPRINT_TOOL_NAMES
 from app.agents.fastprint_erp.django_client import (
     DjangoCoreClient,
     DjangoCoreClientError,
@@ -25,12 +24,12 @@ from app.agents.fastprint_erp.helpers import (
     resolve_and_execute_gl_category,
     resolve_relative_dates,
 )
-from app.agents.fastprint_erp.catalog import TOOL_DOMAIN_MAP
 from app.agents.fastprint_erp.text_utils import (
     clean_product_identifier,
     resolve_tool_record_count,
     strip_attachment_marker,
 )
+from app.agents.fastprint_erp.tools import FASTPRINT_TOOL_MAP, FASTPRINT_TOOL_NAMES, TOOL_DOMAIN_MAP
 from app.connectors.fastprint import FastPrintConnector
 from app.core.config import settings
 from app.framework.spec import KNOWLEDGE_TOOL_NAME
@@ -54,28 +53,6 @@ def _location_mention(query: str, label: str):
 
 HQ_COMPANIES = {1, 3}
 DOCUMENT_NUMBER = re.compile(r"\b(?:[A-Za-z0-9_-]+/)+\d{4}/\d+\b")
-SALES_PROBE_TOOLS = {"get_contacts", "get_sales_orders", "get_top_selling_products", "get_customer_analytics", "get_customer_product_recommendations"}
-NATIVE_MULTI_TOOLS = {
-    "get_contacts", "get_sales_orders", "get_sales_summary", "get_top_selling_products",
-    "get_inventory_velocity_forecast", "get_price_history", "reconcile_bank_statement",
-    "get_customer_analytics", "get_customer_product_recommendations", "get_frequently_bought_out_of_stock",
-    "get_branch_rebalancing_suggestions", "get_stockout_recurrence", "simulate_promo_stock",
-}
-_PRODUCT_TOOLS = {
-    "get_product_info", "get_stock_level", "get_stock_history", "get_price_history",
-    "get_product_mapping_status", "get_price_comparison",
-}
-# Legacy fallbacks for unmigrated tools until Phase 4 domain backfill
-_RELATIVE_DATE_TOOLS = {
-    "get_journal_entries", "get_vendor_bills", "get_profit_and_loss",
-    "get_bank_reconciliation_summary", "get_sales_summary", "get_fee_and_escrow_anomalies",
-    "get_customer_analytics", "get_frequently_bought_out_of_stock",
-}
-_DOCUMENT_PROBE_TOOLS = {
-    "get_journal_entries", "get_vendor_bills",
-    "get_sales_orders", "get_sales_order_detail", "get_purchase_orders",
-    "get_purchase_order_detail", "get_transfers",
-}
 _RELATIVE_PERIOD = re.compile(r"\b(?:bulan (?:lalu|kemarin|ini)|\d+\s+bulan\s+terakhir|hari ini|kemarin|minggu ini)\b", re.I)
 _GENERIC_BANK_CASH_TERMS = {
     "kas", "cash", "bank", "bca", "mandiri", "bri", "bni", "cimb", "danamon", "permata",
@@ -186,7 +163,11 @@ class FastPrintConnectorV2(FastPrintConnector):
             *(ctx.get("scope_denied") or []), *(cid for cid in requested if cid not in targets),
         ])
 
-        tool_meta = self._tool_provider.get_tool(tool_name) if self._tool_provider is not None else None
+        tool_meta = (
+            self._tool_provider.get_tool(tool_name)
+            if self._tool_provider is not None
+            else FASTPRINT_TOOL_MAP.get(tool_name)
+        )
         tool_caps = (getattr(tool_meta, "capabilities", None) if tool_meta is not None else None) or ctx.get("_tool_capabilities") or {}
         tool_domain = self._resolve_tool_domain(tool_name, ctx.get("_tool_domain"))
         if tool_name not in self.get_supported_tools() and not tool_domain:
@@ -223,7 +204,7 @@ class FastPrintConnectorV2(FastPrintConnector):
         period_query = ctx.get("prior_branch_query") or query
         if _RELATIVE_PERIOD.search(period_query) or ctx.get("prior_branch_query"):
             start, end = resolve_relative_dates(period_query)
-            if start and (tool_caps.get("supports_relative_dates") or tool_name in _RELATIVE_DATE_TOOLS):
+            if start and tool_caps.get("supports_relative_dates"):
                 period_compare_auto = (
                     tool_name == "get_customer_analytics"
                     and args.get("mode") == "period_comparison"
@@ -241,8 +222,6 @@ class FastPrintConnectorV2(FastPrintConnector):
                         args[start_key] = start
                         if end:
                             args[end_key] = end
-            elif start and tool_name == "get_balance_sheet":
-                args["as_of_date"] = end or start
         if tool_name == "get_journal_entries" and args.get("status") == "posted":
             args["status"] = "post"
         if tool_name == "get_journal_entries" and args.get("status") == "unpaid":
@@ -395,7 +374,6 @@ class FastPrintConnectorV2(FastPrintConnector):
         native = (
             marketplace
             or tool_caps.get("multi_company_mode") == "native"
-            or tool_name in NATIVE_MULTI_TOOLS
             or (tool_name == "get_bank_reconciliation_summary" and args.get("consolidate_branches"))
         )
         if tool_caps.get("multi_company_mode") == "single" and not native and len(targets) > 1:
@@ -408,7 +386,7 @@ class FastPrintConnectorV2(FastPrintConnector):
             document_probe = bool(
                 exact
                 or (
-                    (tool_caps.get("document_probe") or tool_name in _DOCUMENT_PROBE_TOOLS)
+                    tool_caps.get("document_probe")
                     and (args.get("entry_number") or args.get("number") or args.get("order_ref") or args.get("search") or exact)
                 )
             )
@@ -464,7 +442,7 @@ class FastPrintConnectorV2(FastPrintConnector):
                             "erp_menu": get_tool_erp_menu(tool_name, tool_caps),
                             "unauthorized_companies": [best_cid],
                         }
-            if can_probe and (tool_caps.get("sales_hq_probe") or tool_name in SALES_PROBE_TOOLS) and empty:
+            if can_probe and tool_caps.get("sales_hq_probe") and empty:
                 targets = [cid for cid in allowed if cid not in HQ_COMPANIES]
             elif (account_probe or gl_code_probe) and empty and (others := [cid for cid in allowed if cid != targets[0]]):
                 targets = others
@@ -542,8 +520,6 @@ class FastPrintConnectorV2(FastPrintConnector):
             if code:
                 args["code"] = code
         id_fields = {"code", "sku", "product_code", *(tool_caps.get("product_identifier_fields") or ())}
-        if name in _PRODUCT_TOOLS:
-            id_fields.add("search")
         for key in id_fields:
             val = args.get(key)
             if isinstance(val, str):

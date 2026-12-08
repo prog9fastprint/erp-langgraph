@@ -455,7 +455,7 @@ class ExtendedBenchmarkTests(unittest.TestCase):
 
 class ToolRankingEvalTests(unittest.IsolatedAsyncioTestCase):
     async def test_metrics_and_lexical_vs_hybrid_comparison_over_40_tool_catalog(self):
-        from app.agents.fastprint_erp.catalog import CORE_TOOL_DEFINITIONS
+        from app.agents.fastprint_erp.tools import BUNDLED_TOOL_DEFINITIONS
         from scripts.eval_tool_ranking import (
             EVAL_CASES,
             compare_modes,
@@ -471,7 +471,7 @@ class ToolRankingEvalTests(unittest.IsolatedAsyncioTestCase):
 
         lexical = await evaluate_ranker("lexical", top_k=10)
         self.assertGreater(lexical["catalog_size"], 0)
-        self.assertEqual(lexical["catalog_size"], len(CORE_TOOL_DEFINITIONS))
+        self.assertEqual(lexical["catalog_size"], len(BUNDLED_TOOL_DEFINITIONS))
         self.assertEqual(lexical["total_cases"], len(EVAL_CASES))
         self.assertEqual(lexical["recall_at_10"], 1.0)
         self.assertGreaterEqual(lexical["mrr"], 0.90)
@@ -499,7 +499,7 @@ class ToolRankingEvalTests(unittest.IsolatedAsyncioTestCase):
 
 class ToolRankingEvalCLITests(unittest.TestCase):
     def test_cli_lexical_mode_outputs_valid_json(self):
-        from app.agents.fastprint_erp.catalog import CORE_TOOL_DEFINITIONS
+        from app.agents.fastprint_erp.tools import BUNDLED_TOOL_DEFINITIONS
         from scripts.eval_tool_ranking import main as eval_main
 
         buf = io.StringIO()
@@ -508,6 +508,6 @@ class ToolRankingEvalCLITests(unittest.TestCase):
         self.assertEqual(code, 0)
         cli_report = json.loads(buf.getvalue())
         self.assertGreater(cli_report["catalog_size"], 0)
-        self.assertEqual(cli_report["catalog_size"], len(CORE_TOOL_DEFINITIONS))
+        self.assertEqual(cli_report["catalog_size"], len(BUNDLED_TOOL_DEFINITIONS))
         self.assertEqual(cli_report["mode"], "lexical")
         self.assertNotIn("cases", cli_report)

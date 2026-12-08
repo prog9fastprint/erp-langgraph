@@ -4,9 +4,7 @@ import unittest
 from dataclasses import replace
 
 from app.agents.fastprint_erp.agent import build_fastprint_agent
-from app.agents.fastprint_erp.catalog import CORE_TOOL_DEFINITIONS
-from app.agents.fastprint_erp.catalog import TOOL_DOMAIN_MAP
-from app.agents.fastprint_erp.tools import FASTPRINT_TOOLS
+from app.agents.fastprint_erp.tools import BUNDLED_TOOL_DEFINITIONS, FASTPRINT_TOOLS, TOOL_DOMAIN_MAP
 from app.framework.registry import AgentRegistry
 from app.framework.spec import KNOWLEDGE_TOOL_NAME
 from app.framework.tool_registry import ScopedToolRetriever, to_tool_schema
@@ -48,22 +46,18 @@ class FastPrintCatalogTests(unittest.IsolatedAsyncioTestCase):
         registry = AgentRegistry()
         registry.register(spec)
 
-        catalog = {definition["tool_name"]: definition for definition in CORE_TOOL_DEFINITIONS}
-        self.assertGreater(len(CORE_TOOL_DEFINITIONS), 0)
-        self.assertEqual(len(catalog), len(CORE_TOOL_DEFINITIONS))
+        catalog = {definition["tool_name"]: definition for definition in BUNDLED_TOOL_DEFINITIONS}
+        self.assertGreater(len(BUNDLED_TOOL_DEFINITIONS), 0)
+        self.assertEqual(len(catalog), len(BUNDLED_TOOL_DEFINITIONS))
         self.assertNotIn("fetch_vendor_invoices", catalog)
         self.assertEqual(set(catalog), {tool.name for tool in FASTPRINT_TOOLS})
-        domains = {
-            name: domain for name, domain in TOOL_DOMAIN_MAP.items()
-            if domain in {"accounting", "inventory", "sales", "purchase", "fastpos", "marketplace"}
-            and not name.startswith(("odoo_", "talenta_"))
-        }
-        self.assertEqual(domains, {name: definition["domain"] for name, definition in catalog.items()})
+        self.assertEqual(TOOL_DOMAIN_MAP, {name: definition["domain"] for name, definition in catalog.items()})
         self.assertEqual(set(connector.get_supported_tools()), {*catalog, KNOWLEDGE_TOOL_NAME})
         for tool in FASTPRINT_TOOLS:
             with self.subTest(tool=tool.name):
                 definition = catalog[tool.name]
-                self.assertIs(tool.schema, definition["schema_cls"])
+                self.assertIsNone(tool.schema)
+                self.assertEqual(tool.to_json_schema(), definition["params_schema"])
                 self.assertEqual(tool.domain, definition["domain"])
                 self.assertEqual(tool.required_permission, definition["required_permission"])
                 self.assertEqual(tool.is_write, definition["is_write"])

@@ -15,6 +15,7 @@ except ImportError:
         pass
 
 from app.agents.fastprint_erp.text_utils import has_anaphoric_reference
+from app.agents.fastprint_erp.tools import FASTPRINT_TOOL_MAP
 
 # Canonical mapping from Indonesian branch/city names to FastPrint ERP company_id
 BRANCH_COMPANY_MAP: Dict[str, int] = {
@@ -460,68 +461,23 @@ def resolve_sticky_branch_from_history(
     return None
 
 
-TOOL_MENU_MAP: Dict[str, str] = {
-    # Accounting
-    "get_journal_entries": "Accounting > Jurnal Transaksi",
-    "get_vendor_bills": "Accounting > Vendor Bills",
-    "get_account_balance": "Accounting > Chart of Accounts (Bagan Akun)",
-    "get_general_ledger": "Accounting > Buku Besar (General Ledger)",
-    "get_profit_and_loss": "Accounting > Laporan Laba Rugi",
-    "get_balance_sheet": "Accounting > Neraca Keuangan",
-    "get_bank_reconciliation_summary": "Accounting > Rekonsiliasi Bank",
-    "reconcile_bank_statement": "Accounting > Rekonsiliasi Bank",
-    # Inventory
-    "get_stock_level": "Inventory > Stok Produk",
-    "get_product_info": "Inventory > Master Produk / Product Variants",
-    "get_locations": "Inventory > Lokasi Stok",
-    "get_stock_history": "Inventory > Riwayat / Kartu Stok",
-    "get_transfers": "Inventory > Internal Transfers",
-    "get_low_stock_alerts": "Inventory > Peringatan Stok Minimum",
-    "get_stock_adjustments": "Inventory > Penyesuaian Stok (Stock Adjustment)",
-    "get_scrap_records": "Inventory > Pemusnahan Barang (Scrap)",
-    "get_warehouses": "Inventory > Master Gudang",
-    "get_product_categories": "Inventory > Kategori Produk",
-    "get_inventory_velocity_forecast": "Inventory > Estimasi Kecepatan Stok",
-    "get_frequently_bought_out_of_stock": "Inventory > Permintaan Produk Stok Kosong",
-    "get_branch_rebalancing_suggestions": "Inventory > Saran Rebalancing Stok Cabang",
-    "get_stockout_recurrence": "Inventory > Frekuensi Stockout Berulang",
-    "simulate_promo_stock": "Inventory > Simulasi Stok Promo & Clearance",
-    "get_price_history": "Inventory > Riwayat Harga Produk",
-    # Sales
-    "get_sales_orders": "Sales > Sales Orders",
-    "get_sales_order_detail": "Sales > Sales Orders",
-    "get_sales_summary": "Sales > Laporan Penjualan",
-    "get_customer_analytics": "Sales > Analitik Customer",
-    "get_customer_product_recommendations": "Sales > Rekomendasi Produk Customer",
-    "get_top_selling_products": "Sales > Top Selling Products",
-    "get_contacts": "Contacts > Master Kontak / Rekanan",
-    # Marketplace
-    "get_account_health": "Marketplace > Kesehatan Toko",
-    "get_marketplace_orders": "Marketplace > Daftar Pesanan Marketplace",
-    "get_kilat_order_diagnostics": "Marketplace > Diagnostik Pesanan Kilat",
-    "get_product_mapping_status": "Marketplace > Mapping Produk SKU",
-    "get_stock_sync_simulation": "Marketplace > Simulasi Sinkronisasi Stok",
-    "get_sync_execution_logs": "Marketplace > Log Eksekusi Sinkronisasi",
-    "get_price_comparison": "Marketplace > Perbandingan Harga",
-    "get_fee_and_escrow_anomalies": "Marketplace > Anomali Fee & Potongan",
-    "get_deduction_and_settlement_summary": "Marketplace > Ringkasan Settlement / Pencairan",
-    "get_cashflow_and_balance_summary": "Marketplace > Arus Kas & Saldo Dompet",
-    "get_competitor_insights": "Marketplace > Wawasan Kompetitor",
-}
-
-
 def get_tool_erp_menu(
     tool_name: Optional[str],
     capabilities: Optional[Mapping[str, Any]] = None,
 ) -> str:
-    """Return canonical ERP navigation menu string from capabilities or legacy TOOL_MENU_MAP."""
+    """Return canonical ERP navigation menu string from capabilities or bundled manifest."""
     if isinstance(capabilities, Mapping):
         cap_menu = str(capabilities.get("erp_menu") or "").strip()
         if cap_menu:
             return cap_menu
     if not tool_name:
         return "Menu Transaksi Terkait"
-    return TOOL_MENU_MAP.get(str(tool_name).strip(), "Menu Transaksi Terkait")
+    bundled = FASTPRINT_TOOL_MAP.get(str(tool_name).strip())
+    if bundled is not None:
+        bundled_menu = str((bundled.capabilities or {}).get("erp_menu") or "").strip()
+        if bundled_menu:
+            return bundled_menu
+    return "Menu Transaksi Terkait"
 
 
 def sync_companies_from_manifest(companies: Iterable[Dict[str, Any]]) -> Dict[int, str]:
@@ -544,7 +500,6 @@ __all__ = [
     "BRANCH_COMPANY_MAP",
     "BRANCH_ACCOUNT_SUFFIX_MAP",
     "COMPANY_NAME_MAP",
-    "TOOL_MENU_MAP",
     "get_tool_erp_menu",
     "ALL_COMPANIES_KEYWORDS",
     "LOCATION_STOP_WORDS",

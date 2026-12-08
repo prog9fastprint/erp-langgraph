@@ -8,9 +8,9 @@ import re
 from typing import Any
 
 from app.agents.fastprint_erp.branches import COMPANY_NAME_MAP, resolve_all_branch_company_ids
-from app.agents.fastprint_erp.catalog import CORE_TOOL_DEFINITIONS
 from app.agents.fastprint_erp.connector import DOCUMENT_NUMBER
 from app.agents.fastprint_erp.text_utils import is_analytical_thinking_query, resolve_tool_record_count
+from app.agents.fastprint_erp.tools import BUNDLED_TOOL_DEFINITIONS
 from app.framework.spec import FollowupContext, ToolRunEvidence
 from app.schemas.chat import FollowupSuggestion
 
@@ -32,12 +32,12 @@ _EXPLICIT_CODE_RE = re.compile(
 
 _SAMPLES: dict[str, tuple[str, ...]] = {
     definition["tool_name"]: tuple(definition.get("sample_queries") or ())
-    for definition in CORE_TOOL_DEFINITIONS
+    for definition in BUNDLED_TOOL_DEFINITIONS
     if definition.get("sample_queries")
 }
 _TOOL_PERMISSIONS: dict[str, str | None] = {
     definition["tool_name"]: definition.get("required_permission")
-    for definition in CORE_TOOL_DEFINITIONS
+    for definition in BUNDLED_TOOL_DEFINITIONS
 }
 
 _CAPABILITY_PERMISSIONS: tuple[tuple[re.Pattern[str], tuple[str, ...]], ...] = (

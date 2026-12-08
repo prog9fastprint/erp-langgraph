@@ -7,8 +7,8 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.agents.fastprint_erp.branches import COMPANY_NAME_MAP, strip_company_scope_keywords
-from app.agents.fastprint_erp.catalog import TOOL_DOMAIN_MAP
 from app.agents.fastprint_erp.text_utils import sanitize_tool_params
+from app.agents.fastprint_erp.tools import FASTPRINT_TOOL_MAP, TOOL_DOMAIN_MAP
 from app.core.context import get_current_erp_date
 
 logger = logging.getLogger("fastprint_helpers")
@@ -28,51 +28,6 @@ _MONTH_NAME_MAP: Dict[str, int] = {
     "oktober": 10, "okt": 10, "oct": 10,
     "november": 11, "nov": 11,
     "desember": 12, "des": 12, "dec": 12,
-}
-
-_PAGINATED_TABLE_TOOLS_META: Dict[str, str] = {
-    "get_low_stock_alerts": "alerts",
-    "get_product_info": "products",
-    "get_locations": "locations",
-    "get_stock_history": "history",
-    "get_transfers": "transfers",
-    "get_stock_adjustments": "adjustments",
-    "get_scrap_records": "scraps",
-    "get_warehouses": "warehouses",
-    "get_product_categories": "categories",
-    "get_account_balance": "accounts",
-    "get_journal_entries": "entries",
-    "get_general_ledger": "accounts",
-    "get_vendor_bills": "bills",
-    "get_sales_orders": "orders",
-    "get_purchase_orders": "orders",
-    "get_po_three_way_match": "orders",
-    "get_mth_history": "items",
-    "get_contacts": "contacts",
-    "get_customer_analytics": "customers",
-    "get_frequently_bought_out_of_stock": "items",
-    "get_branch_rebalancing_suggestions": "suggestions",
-    "get_stockout_recurrence": "items",
-    "simulate_promo_stock": "items",
-    "get_marketplace_orders": "orders",
-}
-
-_NATIVE_MC_TABLE_TOOLS = {
-    "get_sales_orders",
-    "get_contacts",
-    "get_customer_analytics",
-    "get_customer_product_recommendations",
-    "get_frequently_bought_out_of_stock",
-    "get_branch_rebalancing_suggestions",
-    "get_stockout_recurrence",
-    "simulate_promo_stock",
-    "get_marketplace_orders",
-    "get_kilat_order_diagnostics",
-    "get_product_mapping_status",
-    "get_stock_sync_simulation",
-    "get_price_comparison",
-    "get_fee_and_escrow_anomalies",
-    "get_competitor_insights",
 }
 
 
@@ -447,20 +402,20 @@ def build_table_query_meta(state: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if not isinstance(tool_result, dict):
         return None
 
-    tool_caps = state.get("tool_capabilities") or {}
+    bundled = FASTPRINT_TOOL_MAP.get(tool)
+    tool_caps = state.get("tool_capabilities") or (dict(bundled.capabilities) if bundled is not None else {})
     is_native_mc_single_call = bool(
         state.get("is_multi_company")
         and not (state.get("multi_company_results") or {})
         and (
-            tool in _NATIVE_MC_TABLE_TOOLS
-            or tool_caps.get("multi_company_mode") == "native"
+            tool_caps.get("multi_company_mode") == "native"
             or isinstance(tool_result.get("company_ids"), list)
         )
     )
     if state.get("is_multi_company") and not is_native_mc_single_call:
         return None
 
-    list_key = tool_caps.get("paginated_list_key") or _PAGINATED_TABLE_TOOLS_META.get(tool)
+    list_key = tool_caps.get("paginated_list_key")
     if tool == "get_stock_level" and tool_result.get("mode") in ("location_scan", "company_scan"):
         list_key = "items"
     if not list_key:

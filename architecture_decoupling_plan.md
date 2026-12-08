@@ -551,7 +551,7 @@ An incremental 5-phase plan designed to **preserve 100% of existing working func
 
 ---
 
-### Phase 4 — Incremental Backfill & Legacy Cleanup (Backfill & Parity **COMPLETED**; Staging & Cleanup **PENDING**)
+### Phase 4 — Incremental Backfill & Legacy Cleanup — **COMPLETED**
 
 **Goal:** Migrate existing 46 tools domain-by-domain (`purchase`/`fastpos` → `sales` → `marketplace` → `inventory` → `accounting`) so ERP becomes the sole catalog owner and duplicated LangGraph code is retired safely.
 
@@ -563,9 +563,10 @@ An incremental 5-phase plan designed to **preserve 100% of existing working func
   - Added `--manifest` flag to `scripts/eval_tool_ranking.py` and `tests/v2/test_phase4_manifest_parity.py`: `eval_tool_ranking.py --manifest data/fallback_tool_manifest.json --mode compare --compact` passes with `quarantined_count=0`, `lexical` `Recall@10=1.0`, `MRR=1.0`, and `hybrid` (in-memory fallback) `Recall@10=1.0`, `MRR=0.975`, `misses=[]`.
   - `erp-langgraph` full suite (`356` tests), `ruff check app cli.py scripts tests`, and `ERP` AI unit suites (`247` tests) all pass.
 - [x] **ERP developer onboarding guide added:** Created [CREATING_AI_TOOLS.md](file:///Users/programmer/fastprint-project/ERP/docs/ai/CREATING_AI_TOOLS.md) covering the single-repo checklist.
-- [ ] **Once validated in staging (`TOOL_CATALOG_DISCOVERY_ENABLED=true` against live Django `ERP` + PostgreSQL):**
-  - Flip `TOOL_CATALOG_DISCOVERY_ENABLED=true` and `overlay_legacy=False` for full manifest-sourced runtime.
-  - Retire duplicated entries in `schemas.py`, `catalog.py`, `TOOL_MENU_MAP`, `_PAGINATED_TABLE_TOOLS_META`, and migrated extractors in `entity_links.py` (as legacy tools adopt `BaseTool.build_meta()`).
+- [x] **Staging verified & legacy cleanup completed (`TOOL_CATALOG_DISCOVERY_ENABLED=true` default):**
+  - Live staging validated (`catalog_sync_state="synced"`, `catalog_tools_count=46`, `catalog_quarantined_count=0`, E2E chat + SSE).
+  - Flipped `TOOL_CATALOG_DISCOVERY_ENABLED=True` default, removed `overlay_legacy` mode, and switched `tools.py`/`catalog_provider.py` to load bundled fallback definitions from `data/fallback_tool_manifest.json`.
+  - Retired `app/agents/fastprint_erp/catalog.py`, `app/agents/fastprint_erp/schemas.py`, `TOOL_MENU_MAP`, `_PAGINATED_TABLE_TOOLS_META`, `_NATIVE_MC_TABLE_TOOLS`, and legacy capability sets (`SALES_PROBE_TOOLS`, `NATIVE_MULTI_TOOLS`, `_PRODUCT_TOOLS`, `_RELATIVE_DATE_TOOLS`, `_DOCUMENT_PROBE_TOOLS`) in `connector.py`. *(Kept `_TOOL_LINK_EXTRACTORS` in `entity_links.py` until existing ERP tools adopt `BaseTool.build_meta()`, and `_BESPOKE_PRE_HANDLERS`/`_BESPOKE_POST_HANDLERS` in `connector.py`.)*
 
 ---
 

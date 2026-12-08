@@ -7,7 +7,7 @@ import json
 import unittest
 from unittest.mock import AsyncMock, MagicMock
 
-from app.agents.fastprint_erp.catalog import CORE_TOOL_DEFINITIONS, TOOL_DOMAIN_MAP
+from app.agents.fastprint_erp.tools import BUNDLED_TOOL_DEFINITIONS, TOOL_DOMAIN_MAP
 from app.services.tool_registry_service import (
     ToolRegistryService,
     build_tool_search_text,
@@ -19,7 +19,7 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
     """Test suite for ToolRegistryService catalog, retrieval, and RBAC filtering."""
 
     def setUp(self):
-        self.registry = ToolRegistryService(tool_definitions=CORE_TOOL_DEFINITIONS)
+        self.registry = ToolRegistryService(tool_definitions=BUNDLED_TOOL_DEFINITIONS)
 
     def test_in_memory_catalog_initialization(self):
         """In-memory catalog must register all 19 core ERP tools with schema definitions."""
@@ -41,10 +41,10 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
 
     def test_all_core_tool_cards_and_search_text(self):
         """All registered core ERP tools match TOOL_DOMAIN_MAP and include search metadata."""
-        catalog_names = {t["tool_name"] for t in CORE_TOOL_DEFINITIONS}
+        catalog_names = {t["tool_name"] for t in BUNDLED_TOOL_DEFINITIONS}
         self.assertTrue(catalog_names.issubset(TOOL_DOMAIN_MAP.keys()))
 
-        for tool in CORE_TOOL_DEFINITIONS:
+        for tool in BUNDLED_TOOL_DEFINITIONS:
             name = tool["tool_name"]
             with self.subTest(tool=name):
                 self.assertEqual(tool["domain"], TOOL_DOMAIN_MAP[name])
@@ -165,7 +165,7 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
 
         mock_vec_service.get_pool = AsyncMock(return_value=mock_pool)
 
-        service = ToolRegistryService(vector_service=mock_vec_service, tool_definitions=CORE_TOOL_DEFINITIONS)
+        service = ToolRegistryService(vector_service=mock_vec_service, tool_definitions=BUNDLED_TOOL_DEFINITIONS)
 
         results = await service.search_tools(
             query="cek stok barang",
@@ -195,7 +195,7 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
 
         mock_vec_service.get_pool = AsyncMock(return_value=mock_pool)
 
-        service = ToolRegistryService(vector_service=mock_vec_service, tool_definitions=CORE_TOOL_DEFINITIONS)
+        service = ToolRegistryService(vector_service=mock_vec_service, tool_definitions=BUNDLED_TOOL_DEFINITIONS)
 
         results = await service.search_tools(
             query="siapa penemu mesin uap?",
@@ -219,7 +219,7 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
                 "description": t["description"],
                 "search_text": build_tool_search_text(t),
             }
-            for t in CORE_TOOL_DEFINITIONS
+            for t in BUNDLED_TOOL_DEFINITIONS
         ]
         mock_conn.fetch = AsyncMock(return_value=existing_rows)
         mock_conn.execute = AsyncMock(return_value="CREATE TABLE")
@@ -231,14 +231,14 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
 
         mock_vec_service.get_pool = AsyncMock(return_value=mock_pool)
 
-        service = ToolRegistryService(vector_service=mock_vec_service, tool_definitions=CORE_TOOL_DEFINITIONS)
+        service = ToolRegistryService(vector_service=mock_vec_service, tool_definitions=BUNDLED_TOOL_DEFINITIONS)
 
         # Run without force update
         result = await service.initialize_catalog(force_update=False)
 
         self.assertEqual(result["created"], 0)
         self.assertEqual(result["updated"], 0)
-        self.assertEqual(result["skipped"], len(CORE_TOOL_DEFINITIONS))
+        self.assertEqual(result["skipped"], len(BUNDLED_TOOL_DEFINITIONS))
         # Embedding was never called because no tools were updated or created
         mock_vec_service.get_embedding.assert_not_called()
 
@@ -251,7 +251,7 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
         mock_conn = MagicMock()
 
         # Simulate that only 1 tool exists in the database with unchanged description and search_text
-        stock_tool = next(t for t in CORE_TOOL_DEFINITIONS if t["tool_name"] == "get_stock_level")
+        stock_tool = next(t for t in BUNDLED_TOOL_DEFINITIONS if t["tool_name"] == "get_stock_level")
         existing_rows = [
             {
                 "tool_name": "get_stock_level",
@@ -269,12 +269,12 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
 
         mock_vec_service.get_pool = AsyncMock(return_value=mock_pool)
 
-        service = ToolRegistryService(vector_service=mock_vec_service, tool_definitions=CORE_TOOL_DEFINITIONS)
+        service = ToolRegistryService(vector_service=mock_vec_service, tool_definitions=BUNDLED_TOOL_DEFINITIONS)
 
         result = await service.initialize_catalog(force_update=False)
 
         self.assertEqual(result["skipped"], 1)
-        self.assertEqual(result["created"], len(CORE_TOOL_DEFINITIONS) - 1)
+        self.assertEqual(result["created"], len(BUNDLED_TOOL_DEFINITIONS) - 1)
         self.assertEqual(result["updated"], 0)
 
     async def test_initialize_catalog_ddl_and_search_text_change_detection(self):
@@ -395,7 +395,7 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
             "required_permission": "accounting.create_journal",
             "is_write": True,
         }
-        registry = ToolRegistryService(default_definitions=CORE_TOOL_DEFINITIONS + [write_tool])
+        registry = ToolRegistryService(default_definitions=BUNDLED_TOOL_DEFINITIONS + [write_tool])
 
         # Empty/None user_roles -> shows read-only permissioned tools (e.g. get_profit_and_loss, get_vendor_bills)
         pnl_none = registry.search_tools_fallback(query="cek laporan laba rugi bulan ini", user_roles=None)
@@ -468,7 +468,7 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
         mock_pool.acquire.return_value = mock_acquire
         mock_vec_service.get_pool = AsyncMock(return_value=mock_pool)
 
-        service = ToolRegistryService(vector_service=mock_vec_service, tool_definitions=CORE_TOOL_DEFINITIONS)
+        service = ToolRegistryService(vector_service=mock_vec_service, tool_definitions=BUNDLED_TOOL_DEFINITIONS)
 
         # 1. Empty roles -> enforce_rbac=False
         results = await service.search_tools_hybrid(query="cek gl akun kas", user_roles=[])
@@ -499,7 +499,7 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
         mock_vec_service = MagicMock()
         mock_vec_service.get_pool = AsyncMock(return_value=None)
 
-        service = ToolRegistryService(vector_service=mock_vec_service, tool_definitions=CORE_TOOL_DEFINITIONS)
+        service = ToolRegistryService(vector_service=mock_vec_service, tool_definitions=BUNDLED_TOOL_DEFINITIONS)
         res = await service.search_tools_hybrid(query="cek pesanan kilat shopee nyangkut", user_roles=None)
         self.assertIn("get_kilat_order_diagnostics", [t["tool_name"] for t in res])
 

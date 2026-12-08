@@ -359,13 +359,10 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(col, answer)
 
     def test_p2a_medium_text_utils_entity_links_and_schema_guards(self):
-        from pydantic import ValidationError
         from app.agents.fastprint_erp.entity_links import build_entity_links_for_tool
-        from app.agents.fastprint_erp.schemas import (
-            BranchRebalancingSuggestionsFilterSchema,
-            InventoryVelocityForecastFilterSchema,
-        )
         from app.agents.fastprint_erp.text_utils import resolve_tool_record_count
+        from app.agents.fastprint_erp.tools import FASTPRINT_TOOL_MAP
+        from app.framework.json_schema_validator import JsonSchemaValidationError
 
         self.assertEqual(
             resolve_tool_record_count({
@@ -384,10 +381,10 @@ class FastPrintHookTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(links), 1)
             self.assertIn("/inventory/product-variants/", links[0]["url"])
 
-        with self.assertRaises(ValidationError):
-            InventoryVelocityForecastFilterSchema(compare_date_from="bad-date")
-        with self.assertRaises(ValidationError):
-            BranchRebalancingSuggestionsFilterSchema(deficit_cover_days=30, surplus_cover_days=20)
+        with self.assertRaises(JsonSchemaValidationError):
+            FASTPRINT_TOOL_MAP["get_inventory_velocity_forecast"].validate_args({"compare_date_from": "bad-date"})
+        with self.assertRaises(JsonSchemaValidationError):
+            FASTPRINT_TOOL_MAP["get_branch_rebalancing_suggestions"].validate_args({"limit": 51})
 
     def test_summary_without_bank_statement_does_not_present_statement_balance_as_zero(self):
         answer = format_report("get_bank_reconciliation_summary", {

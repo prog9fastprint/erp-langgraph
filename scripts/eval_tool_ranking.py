@@ -232,7 +232,7 @@ async def _load_manifest_eval_inputs(manifest_path: str):
     payload = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
     data = payload.get("data") if isinstance(payload, dict) and isinstance(payload.get("data"), dict) else payload
     registry = ToolRegistryService(tool_definitions=[])
-    provider = DynamicToolCatalogProvider(overlay_legacy=False, tool_registry_service=registry)
+    provider = DynamicToolCatalogProvider(tool_registry_service=registry)
     await provider._apply_manifest_data(data, sync_db=False, persist_lkg=False, state_label="synced")
     tools = provider.get_tools()
 
@@ -252,7 +252,7 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--manifest",
         default=None,
-        help="Optional Manifest Contract v1 JSON path to evaluate instead of static catalog.py",
+        help="Optional Manifest Contract v1 JSON path to evaluate instead of bundled fallback manifest",
     )
     args = parser.parse_args(argv)
 

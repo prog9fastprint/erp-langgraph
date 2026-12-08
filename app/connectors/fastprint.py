@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional
 import logging
 
 from app.agents.fastprint_erp.django_client import DjangoCoreClient
-from app.agents.fastprint_erp.catalog import TOOL_DOMAIN_MAP
+from app.agents.fastprint_erp.tools import TOOL_DOMAIN_MAP
 from app.connectors.base import BaseSystemConnector
 
 logger = logging.getLogger("fastprint_connector")

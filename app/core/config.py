@@ -150,7 +150,7 @@ class Settings(BaseSettings):
     TOOL_RETRIEVAL_TOP_K: int = Field(default=8, validation_alias="TOOL_RETRIEVAL_TOP_K")
     TOOL_RETRIEVAL_DISTANCE_THRESHOLD: float = Field(default=0.72, validation_alias="TOOL_RETRIEVAL_DISTANCE_THRESHOLD")
     TOOL_CATALOG_DISCOVERY_ENABLED: bool = Field(
-        default=False, validation_alias="TOOL_CATALOG_DISCOVERY_ENABLED"
+        default=True, validation_alias="TOOL_CATALOG_DISCOVERY_ENABLED"
     )
     TOOL_CATALOG_REFRESH_INTERVAL_SEC: int = Field(
         default=120, ge=5, validation_alias="TOOL_CATALOG_REFRESH_INTERVAL_SEC"
