@@ -1,0 +1,4269 @@
+{
+  "manifest_version": "1.0",
+  "catalog_hash": "sha256:0f5b211f4d11f03da06d3eec054d0affc0d94ab484396bd5ee0207349c319c41",
+  "total_tools": 46,
+  "companies": [],
+  "tools": [
+    {
+      "name": "get_account_balance",
+      "domain": "accounting",
+      "version": "1.0.0",
+      "description": "Calculate opening balance, period debit, period credit, and ending net balance for chart of accounts scoped to company, bounded by date range.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Optional single account ID filter"
+          },
+          "account_code": {
+            "type": "string",
+            "description": "Optional account code filter (e.g. '111100')"
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional start date (YYYY-MM-DD). Movements before this date form opening_balance."
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional end date (YYYY-MM-DD) for period movements."
+          },
+          "account_type": {
+            "type": "string",
+            "description": "Optional account type filter (e.g. 'Bank and Cash', 'Receivable', 'Payable', 'Revenue', 'Expense')"
+          },
+          "search": {
+            "type": "string",
+            "description": "Optional keyword filter matching account_code or account_name"
+          },
+          "non_zero_only": {
+            "type": "boolean",
+            "default": false,
+            "description": "If True, exclude accounts with zero opening, debit, credit, and ending balances"
+          },
+          "include_breakdown": {
+            "type": "boolean",
+            "default": true,
+            "description": "Whether to include detailed account list (default True). If False, returns summary totals only."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "saldo",
+          "kas",
+          "bank",
+          "balance",
+          "coa",
+          "chart of accounts"
+        ],
+        "sample_queries": [
+          "berapa saldo kas utama hari ini",
+          "cek saldo rekening Bank BCA per akhir bulan",
+          "lihat ringkasan saldo akun piutang dan hutang COA",
+          "cek balance akun 1101 cabang Surabaya"
+        ],
+        "negative_hints": "Bukan untuk saldo dompet seller Shopee/TikTok/Tokopedia (gunakan get_cashflow_and_balance_summary) atau rincian mutasi transaksi per baris (gunakan get_general_ledger)."
+      },
+      "usage_guidance": "Untuk kas kecil/bank/gabungan Bank & Kas, panggil terpisah per kategori dengan non_zero_only=true; pertahankan nomor/nama rekening spesifik di search bila disebut pengguna.",
+      "capabilities": {
+        "multi_company_mode": "fan_out",
+        "supports_relative_dates": false,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": "accounts",
+        "erp_menu": "Accounting > Chart of Accounts (Bagan Akun)",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_balance_sheet",
+      "domain": "accounting",
+      "version": "1.0.0",
+      "description": "Generate Balance Sheet statement (Total Assets, Total Liabilities, Total Equity, Net Balance Check) and optional structured category breakdown as of a given cut-off date. If the statement is unbalanced, return up to 50 journals with the largest debit-credit differences.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "as_of_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Cut-off date (YYYY-MM-DD) for cumulative balance calculation. Defaults to today."
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "Alias for as_of_date."
+          },
+          "include_breakdown": {
+            "type": "boolean",
+            "default": false,
+            "description": "Whether to return structured hierarchy breakdown of groups, types, and accounts (default False)."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": "accounting.view_financial_reports",
+      "retrieval": {
+        "keywords": [
+          "neraca",
+          "balance sheet",
+          "aset",
+          "liabilitas",
+          "ekuitas",
+          "kewajiban",
+          "tidak balance",
+          "jurnal tidak seimbang"
+        ],
+        "sample_queries": [
+          "tampilkan laporan neraca keuangan per hari ini",
+          "cek posisi total aset, hutang, dan modal perusahaan",
+          "lihat balance sheet cabang Bandung akhir bulan lalu",
+          "berapa total aset lancar dan ekuitas di neraca"
+        ],
+        "negative_hints": "Bukan untuk laporan pendapatan, HPP, beban, atau laba rugi periode berjalan (gunakan get_profit_and_loss)."
+      },
+      "usage_guidance": "Set as_of_date (YYYY-MM-DD) sebagai tanggal cut-off neraca dan include_breakdown=true bila diminta rincian kelompok akun.",
+      "capabilities": {
+        "multi_company_mode": "fan_out",
+        "supports_relative_dates": true,
+        "date_fields": [
+          "as_of_date"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": null,
+        "erp_menu": "Accounting > Neraca Keuangan",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_bank_reconciliation_summary",
+      "domain": "accounting",
+      "version": "1.0.0",
+      "description": "Compare bank statement ending balance against ERP general ledger book balance, compute discrepancy, and count unreconciled statement and GL lines scoped to company and date range.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "journal_id": {
+            "type": "integer",
+            "description": "Accounting Journal ID for the bank account. If omitted, company's primary bank journal is used."
+          },
+          "bank_name": {
+            "type": "string",
+            "description": "Optional bank or journal name filter (e.g. 'Bank BCA', 'BCA', 'Mandiri')"
+          },
+          "journal_name": {
+            "type": "string",
+            "description": "Alias for bank_name to filter matching bank journal"
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional start date filter (YYYY-MM-DD)."
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "End date for reconciliation summary (YYYY-MM-DD). Defaults to current date."
+          },
+          "consolidate_branches": {
+            "type": "boolean",
+            "default": false,
+            "description": "If true and the bank account is shared across multiple branches/companies (e.g. shared BCA Giro), aggregate GL balance across all matching twin accounts."
+          },
+          "include_details": {
+            "type": "boolean",
+            "default": false,
+            "description": "If true, include up to 20 sample unreconciled statement lines and GL lines. Keep false (default) for summary/count questions so responses stay concise."
+          },
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Optional list of authorized company IDs when consolidating shared bank accounts."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": "accounting.view_bank",
+      "retrieval": {
+        "keywords": [
+          "rekonsiliasi",
+          "rekening koran",
+          "bank recon",
+          "buku bank"
+        ],
+        "sample_queries": [
+          "cek status rekonsiliasi Bank BCA bulan ini",
+          "ada transaksi rekening koran Mandiri yang belum cocok dengan buku?",
+          "ringkasan bank recon dan selisih saldo buku vs bank",
+          "lihat mutasi bank belum terekonsiliasi minggu ini"
+        ],
+        "negative_hints": "Bukan untuk mengecek Neraca (get_balance_sheet), jurnal tidak balance (get_journal_entries only_unbalanced=true), saldo akhir COA (get_account_balance), dompet marketplace (get_cashflow_and_balance_summary), atau audit lampiran PDF rekening koran (reconcile_bank_statement)."
+      },
+      "usage_guidance": "Biarkan include_details=false untuk ringkasan jumlah selisih; set consolidate_branches=true untuk rekening giro lintas cabang.",
+      "capabilities": {
+        "multi_company_mode": "fan_out",
+        "supports_relative_dates": true,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": null,
+        "erp_menu": "Accounting > Rekonsiliasi Bank",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_general_ledger",
+      "domain": "accounting",
+      "version": "1.0.0",
+      "description": "Retrieve per-account general ledger with opening balance, chronologically ordered transactions with running balances, period debit/credit totals, and closing balance, scoped strictly to the specified company.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Single account ID filter"
+          },
+          "account_code": {
+            "type": "string",
+            "description": "Account code filter (e.g. '111100')"
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Start date (YYYY-MM-DD)"
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "End date (YYYY-MM-DD)"
+          },
+          "journal_id": {
+            "type": "integer",
+            "description": "Optional Accounting Journal ID filter"
+          },
+          "status": {
+            "type": "string",
+            "default": "post",
+            "description": "Status filter ('post', 'draft', 'all', 'cancel')"
+          },
+          "limit": {
+            "type": "integer",
+            "default": 50,
+            "maximum": 200,
+            "description": "Max transaction items to return per account"
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Offset for pagination of transaction items"
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": "accounting.view_ledger",
+      "retrieval": {
+        "keywords": [
+          "buku besar",
+          "general ledger",
+          "gl",
+          "mutasi akun",
+          "running balance"
+        ],
+        "sample_queries": [
+          "tampilkan buku besar akun kas kecil bulan ini",
+          "cek mutasi GL akun 4101 penjualan Surabaya",
+          "lihat rincian transaksi debit kredit akun beban operasional",
+          "cek running balance buku besar bank mandiri"
+        ],
+        "negative_hints": "Bukan untuk mutasi keluar-masuk stok barang gudang (gunakan get_stock_history) atau mutasi penarikan dana dompet marketplace (gunakan get_cashflow_and_balance_summary)."
+      },
+      "usage_guidance": "Untuk akun kas/bank tanpa kode COA pasti, kosongkan account_code agar resolusi otomatis aktif atau cek via get_account_balance.",
+      "capabilities": {
+        "multi_company_mode": "fan_out",
+        "supports_relative_dates": false,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": "accounts",
+        "erp_menu": "Accounting > Buku Besar (General Ledger)",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_journal_entries",
+      "domain": "accounting",
+      "version": "1.0.0",
+      "description": "Retrieve a paginated list of journal entries scoped to the specified company, filterable by date range, journal ID, vendor ID, status, or search keywords. Includes balanced indicator, partner name, and optional line items breakdown.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Start date for entry date filter (YYYY-MM-DD)"
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "End date for entry date filter (YYYY-MM-DD)"
+          },
+          "journal_id": {
+            "type": "integer",
+            "description": "Optional Accounting Journal ID filter"
+          },
+          "journal_name": {
+            "type": "string",
+            "description": "Optional journal or bank account name filter (e.g. 'Bank TikTok', 'BCA', 'Mandiri')"
+          },
+          "only_unbalanced": {
+            "type": "boolean",
+            "default": false,
+            "description": "If true, return only unbalanced journal entries where total debit != total credit."
+          },
+          "vendor_id": {
+            "type": "integer",
+            "description": "Optional Vendor / Partner ID filter"
+          },
+          "vendor_name": {
+            "type": "string",
+            "description": "Optional Vendor / Partner name filter"
+          },
+          "status": {
+            "type": "string",
+            "description": "Status filter (e.g. 'draft', 'post' or 'posted', 'unpaid', 'cancel')"
+          },
+          "entry_number": {
+            "type": "string",
+            "description": "Exact journal entry number, case insensitive"
+          },
+          "search": {
+            "type": "string",
+            "description": "Search keyword matching document number, description, reference, or vendor name"
+          },
+          "include_lines": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include line items detail for each journal entry"
+          },
+          "limit": {
+            "type": "integer",
+            "default": 50,
+            "maximum": 200,
+            "description": "Max rows to return (default 50, max 200)"
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Offset for pagination (default 0)"
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": "accounting.view_ledger",
+      "retrieval": {
+        "keywords": [
+          "jurnal",
+          "journal",
+          "voucher",
+          "memorial",
+          "debit kredit",
+          "tidak balance",
+          "jurnal tidak seimbang",
+          "faktur pembelian",
+          "voucher pembelian",
+          "baris invoice vendor"
+        ],
+        "sample_queries": [
+          "cek jurnal umum JE/2026/00012",
+          "tampilkan daftar entri jurnal akuntansi minggu ini",
+          "lihat voucher debit kredit transaksi tanggal 10 Maret",
+          "cari jurnal memorial penyesuaian bulan lalu",
+          "cek detail baris faktur pembelian PC/2026/00002"
+        ],
+        "negative_hints": "Bukan untuk laporan buku besar saldo berjalan per akun (gunakan get_general_ledger) atau ringkasan saldo akhir akun COA saja (gunakan get_account_balance)."
+      },
+      "usage_guidance": "Untuk invoice/faktur belum dibayar umum, set status='unpaid' tanpa search; untuk cek jurnal tidak seimbang set only_unbalanced=true.",
+      "capabilities": {
+        "multi_company_mode": "fan_out",
+        "supports_relative_dates": true,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": true,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": "entries",
+        "erp_menu": "Accounting > Jurnal Transaksi",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_profit_and_loss",
+      "domain": "accounting",
+      "version": "1.0.0",
+      "description": "Generate Profit and Loss financial statement summary (Total Revenue, COGS, Gross Profit, Operating Expenses, Operating Profit, Other Net, Net Profit, Gross Margin %) and optional group breakdown scoped to company and date range.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Start date for reporting period (YYYY-MM-DD). Defaults to Jan 1 of current year."
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "End date for reporting period (YYYY-MM-DD). Defaults to current date."
+          },
+          "include_breakdown": {
+            "type": "boolean",
+            "default": false,
+            "description": "Whether to return detailed category, type, and account breakdown (default False)."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": "accounting.view_financial_reports",
+      "retrieval": {
+        "keywords": [
+          "laba rugi",
+          "profit and loss",
+          "p&l",
+          "pendapatan",
+          "hpp",
+          "cogs",
+          "laba bersih"
+        ],
+        "sample_queries": [
+          "cek laporan laba rugi bulan ini",
+          "berapa net profit dan HPP cabang Mainstore Q1",
+          "tampilkan P&L lengkap dengan breakdown beban operasional",
+          "bandingkan laba bersih semua cabang bulan lalu"
+        ],
+        "negative_hints": "Bukan untuk posisi aset/liabilitas/ekuitas neraca (gunakan get_balance_sheet) atau rekap omzet per channel sales order (gunakan get_sales_summary)."
+      },
+      "usage_guidance": "Isi date_from/date_to sesuai periode laporan dan set include_breakdown=true bila diminta rincian pos pendapatan/beban.",
+      "capabilities": {
+        "multi_company_mode": "fan_out",
+        "supports_relative_dates": true,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": null,
+        "erp_menu": "Accounting > Laporan Laba Rugi",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_vendor_bills",
+      "domain": "accounting",
+      "version": "1.0.0",
+      "description": "Retrieve a paginated list of vendor bills scoped to company, filterable by vendor, status, due status (overdue/due_soon/all), and date range. Calculates total amount, paid amount, residual unpaid balance, payment status, and due status.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "vendor_id": {
+            "type": "integer",
+            "description": "Optional Vendor ID filter"
+          },
+          "vendor_name": {
+            "type": "string",
+            "description": "Optional Vendor / Partner name filter"
+          },
+          "status": {
+            "type": "string",
+            "description": "Status filter (e.g. 'draft', 'post', 'paid', 'cancel')"
+          },
+          "due_status": {
+            "type": "string",
+            "enum": [
+              "all",
+              "overdue",
+              "due_soon"
+            ],
+            "default": "all",
+            "description": "Due status filter ('all', 'overdue', 'due_soon'). Default 'all'."
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Start date for date filter (YYYY-MM-DD)"
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "End date for date filter (YYYY-MM-DD)"
+          },
+          "limit": {
+            "type": "integer",
+            "default": 50,
+            "maximum": 200,
+            "description": "Max rows to return (default 50, max 200)"
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Offset for pagination (default 0)"
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": "accounting.view_bills",
+      "retrieval": {
+        "keywords": [
+          "vendor bills",
+          "tagihan vendor",
+          "hutang vendor",
+          "hutang usaha",
+          "ap aging",
+          "tagihan pemasok",
+          "tagihan supplier",
+          "faktur supplier",
+          "invoice pembelian"
+        ],
+        "sample_queries": [
+          "cek daftar tagihan vendor yang belum dibayar",
+          "tagihan supplier PT Sumber Makmur yang jatuh tempo minggu ini",
+          "lihat hutang usaha pemasok overdue bulan ini",
+          "berapa sisa tagihan AP vendor di cabang Surabaya"
+        ],
+        "negative_hints": "Bukan untuk tagihan/piutang pelanggan (customer), sales order, atau rincian baris jurnal memorial/voucher pembelian spesifik seperti PC/... (gunakan get_journal_entries untuk detail line item voucher)."
+      },
+      "usage_guidance": "Gunakan hanya bila user eksplisit menanyakan tagihan/hutang vendor/supplier; set due_status='overdue'|'due_soon' sesuai kebutuhan.",
+      "capabilities": {
+        "multi_company_mode": "fan_out",
+        "supports_relative_dates": true,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": true,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": "bills",
+        "erp_menu": "Accounting > Vendor Bills",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "reconcile_bank_statement",
+      "domain": "accounting",
+      "version": "1.0.0",
+      "description": "Inspect or reconcile an uploaded Bank Statement PDF (BCA / Bank Mandiri) against ERP General Ledger. Use mode='inspect' when the user only uploads a PDF without clear instructions so you can inspect the bank account, period, checksum, and matching ERP branch accounts before asking clarifying questions. Use mode='reconcile' to run full Golden Checksum validation, multi-pass matching, and root-cause analysis.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "pdf_path": {
+            "type": "string",
+            "description": "Path to the uploaded Bank Statement PDF file."
+          },
+          "attachment_id": {
+            "type": "string",
+            "description": "Optional attachment ID/filename from chat upload if pdf_path is not provided."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "inspect",
+              "reconcile"
+            ],
+            "default": "reconcile",
+            "description": "'inspect' parses metadata, checksum, and candidate ERP accounts (ideal for clarification); 'reconcile' performs full matching and root-cause diagnostics."
+          },
+          "account_codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional list of ERP CoA codes (e.g. ['11208SBY', '11220MS']). Auto-detected if omitted."
+          },
+          "currency": {
+            "type": "string",
+            "description": "Optional statement currency filter (e.g. 'IDR', 'CNY', 'USD') for multi-currency Pocket Valas PDFs. Defaults to 'IDR' when omitted."
+          },
+          "consolidate_branches": {
+            "type": "boolean",
+            "default": true,
+            "description": "If true (default), consolidates the requested authorized company_ids. Set false to scope strictly to the active company_id."
+          },
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional list of authorized company IDs to consolidate."
+          },
+          "authorized_company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Server-injected list of authorized company IDs for candidate account detection."
+          },
+          "display_filename": {
+            "type": "string",
+            "description": "Original filename of the uploaded PDF bank statement."
+          },
+          "include_cross_check": {
+            "type": "boolean",
+            "default": true,
+            "description": "If true, checks other 112* bank accounts for misposted ('Salah Kamar') entries."
+          },
+          "window_days": {
+            "type": "integer",
+            "default": 3,
+            "description": "Clearing date tolerance window in days (0-30, default 3)."
+          },
+          "mdr_rate": {
+            "type": "number",
+            "default": 0.007,
+            "description": "QRIS MDR commission rate (e.g. 0.007 or 0.7 for 0.7%)."
+          },
+          "max_items": {
+            "type": "integer",
+            "default": 50,
+            "description": "Maximum unmatched items per list to return (default 50, max 200)."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": "accounting.view_bank",
+      "retrieval": {
+        "keywords": [
+          "rekening koran pdf",
+          "audit rekening koran",
+          "rekonsiliasi pdf",
+          "lampiran pdf",
+          "mutasi bank pdf",
+          "upload pdf",
+          "unggah pdf",
+          "rekon pdf",
+          "reconcile pdf",
+          "bank statement",
+          "cocok",
+          "tabel rekonsiliasi",
+          "detail mutasi pdf",
+          "akar masalah selisih"
+        ],
+        "sample_queries": [
+          "periksa dan rekonsiliasi file PDF rekening koran bank ini",
+          "cek mutasi PDF rekening koran yang belum dijurnal di ERP",
+          "audit selisih rekening koran BCA atau Mandiri dari lampiran PDF",
+          "tampilkan detail mutasi PDF dalam tabel dan cek apakah sudah cocok",
+          "apa akar masalah selisih di rekening koran ini"
+        ],
+        "negative_hints": "Gunakan tool ini bila ada lampiran file PDF rekening koran. Bila hanya menanyakan ringkasan rekonsiliasi database tanpa file PDF, gunakan get_bank_reconciliation_summary."
+      },
+      "usage_guidance": "Gunakan mode='inspect' saat PDF baru diunggah tanpa instruksi jelas, atau mode='reconcile' untuk audit lengkap.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": false,
+        "date_fields": [],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": null,
+        "erp_menu": "Accounting > Rekonsiliasi Bank",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_mth_history",
+      "domain": "fastpos",
+      "version": "1.0.0",
+      "description": "Riwayat order impor FastPOS MTH (ListOrder, ChinaPurchasing, ChinaExpedition): status kedatangan (is_arrived, arrival_date), estimasi datang (ETA), flag keterlambatan (delay), serta durasi Process Order dan Process Expedition.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "product_search": {
+            "type": "string",
+            "description": "Nama produk atau SKU"
+          },
+          "supplier_name": {
+            "type": "string",
+            "description": "Nama supplier"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "all",
+              "process",
+              "arrived",
+              "indent"
+            ],
+            "default": "all",
+            "description": "Status MTH: all, process, arrived, atau indent"
+          },
+          "delayed_only": {
+            "type": "boolean",
+            "default": false,
+            "description": "Hanya tampilkan item yang melewati ETA / terlambat"
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Tanggal order awal (YYYY-MM-DD)"
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "Tanggal order akhir (YYYY-MM-DD)"
+          },
+          "eta_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Estimasi kedatangan awal (YYYY-MM-DD)"
+          },
+          "eta_to": {
+            "type": "string",
+            "format": "date",
+            "description": "Estimasi kedatangan akhir (YYYY-MM-DD)"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20,
+            "description": "Batas jumlah item"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0,
+            "description": "Offset pagination"
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "mth",
+          "fastpos",
+          "barang datang",
+          "estimasi datang",
+          "eta",
+          "terlambat",
+          "ekspedisi china",
+          "process order",
+          "process expedition"
+        ],
+        "sample_queries": [
+          "apakah ada barang datang produk ini?",
+          "kapan estimasi produk MTH datang?",
+          "barang apa yang seharusnya datang minggu ini tetapi belum diterima?",
+          "berapa lama proses produk sampai?"
+        ],
+        "negative_hints": "Untuk daftar PO ERP umum gunakan get_purchase_orders; untuk stok gudang saat ini gunakan get_stock_level."
+      },
+      "usage_guidance": "Set delayed_only=true untuk item melewati ETA; gunakan status='process'|'arrived'|'indent' untuk filter tahap impor.",
+      "capabilities": {
+        "multi_company_mode": "fan_out",
+        "supports_relative_dates": true,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": "items",
+        "erp_menu": "FastPOS > Riwayat Order MTH",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_branch_rebalancing_suggestions",
+      "domain": "inventory",
+      "version": "1.0.0",
+      "description": "Compare surplus days_of_cover in one branch against deficit in another across catalog SKUs, suggesting internal inter-branch transfers before creating new purchase orders.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional list of authorized company IDs to compare across branches."
+          },
+          "lookback_days": {
+            "type": "integer",
+            "default": 30,
+            "description": "Sales velocity lookback window in days (default 30, range 7-180)."
+          },
+          "deficit_cover_days": {
+            "type": "integer",
+            "default": 14,
+            "description": "Cover threshold in days below which a branch is considered in deficit (default 14)."
+          },
+          "surplus_cover_days": {
+            "type": "integer",
+            "default": 45,
+            "description": "Cover threshold in days above which a branch can donate surplus stock (default 45)."
+          },
+          "category_id": {
+            "type": "integer",
+            "description": "Optional ProductCategory ID filter."
+          },
+          "search": {
+            "type": "string",
+            "description": "Optional SKU or product name keyword filter."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "maximum": 50,
+            "description": "Max rebalancing suggestions to return (1-50)."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "rebalancing",
+          "transfer antarcabang",
+          "kelebihan stok",
+          "surplus cabang",
+          "mutasi stok antarcabang",
+          "hindari po"
+        ],
+        "sample_queries": [
+          "cabang mana yang surplus stok dan bisa ditransfer ke cabang lain yang defisit",
+          "saran rebalancing stok antarcabang sebelum beli PO baru",
+          "cek produk yang overstock di satu cabang tapi kurang di cabang lain"
+        ],
+        "negative_hints": "Bukan untuk daftar surat jalan transfer yang sudah dibuat (gunakan get_transfers) atau restock beli supplier (gunakan get_inventory_velocity_forecast)."
+      },
+      "usage_guidance": "Atur deficit_cover_days dan surplus_cover_days bila pengguna menyebut ambang hari cakupan spesifik.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": false,
+        "date_fields": [],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": "suggestions",
+        "erp_menu": "Inventory > Saran Rebalancing Stok Cabang",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_frequently_bought_out_of_stock",
+      "domain": "inventory",
+      "version": "1.0.0",
+      "description": "Rank storable products with confirmed buyer demand and zero or low branch stock; same-template candidates are not official substitutes.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional list of authorized company IDs."
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Start demand lookback date (YYYY-MM-DD)."
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "End demand lookback date (YYYY-MM-DD)."
+          },
+          "stock_threshold": {
+            "type": "number",
+            "default": 0,
+            "description": "Maximum stock qty threshold considered empty/low (default 0)."
+          },
+          "min_order_count": {
+            "type": "integer",
+            "default": 2,
+            "description": "Minimum confirmed order count (default 2)."
+          },
+          "min_unique_buyers": {
+            "type": "integer",
+            "default": 2,
+            "description": "Minimum unique buyers count (default 2)."
+          },
+          "category_id": {
+            "type": "integer",
+            "description": "Optional ProductCategory ID filter."
+          },
+          "search": {
+            "type": "string",
+            "description": "Optional SKU or product name keyword filter."
+          },
+          "include_alternatives": {
+            "type": "boolean",
+            "default": true,
+            "description": "Include same-template in-stock candidate variants (default true)."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20,
+            "description": "Maximum items to return (1-100)."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0,
+            "description": "Pagination offset."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "produk sering dibeli kosong",
+          "barang stok kosong tapi banyak pembeli",
+          "produk populer habis stok",
+          "stok kosong per cabang",
+          "alternatif SKU stok kosong"
+        ],
+        "sample_queries": [
+          "produk yang sering dibeli customer tetapi sedang kosong stoknya",
+          "SKU populer yang stoknya kosong per cabang",
+          "barang apa yang banyak dibeli customer tetapi stoknya sudah habis"
+        ],
+        "negative_hints": "Bukan untuk daftar stok minimum tanpa data buyer-frequency (gunakan get_low_stock_alerts). Kandidat satu template bukan substitute resmi."
+      },
+      "usage_guidance": "Set include_alternatives=true untuk kandidat varian satu template; jelaskan jika substitute_mapping_available=false.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": true,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": "items",
+        "erp_menu": "Inventory > Permintaan Produk Stok Kosong",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_inventory_velocity_forecast",
+      "domain": "inventory",
+      "version": "1.0.0",
+      "description": "Analyze inventory movement velocity over a lookback period (default 90 days) to identify fast-moving products, slow-moving / dead stock with Rp valuation and last movement dates, period-over-period growth_pct, wholesale min_qty flags, and restock recommendations netting open incoming/outgoing transfers (supports consolidated or per_branch grouping).",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional list of authorized company IDs for multi-branch analysis."
+          },
+          "group_by": {
+            "type": "string",
+            "enum": [
+              "consolidated",
+              "per_branch"
+            ],
+            "default": "consolidated",
+            "description": "Group results as 'consolidated' across branches or 'per_branch' per company_id."
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Start date (YYYY-MM-DD). Defaults to 90 days before date_to."
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "End date (YYYY-MM-DD). Defaults to today."
+          },
+          "compare_date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional comparison period start date (YYYY-MM-DD) for growth_pct."
+          },
+          "compare_date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional comparison period end date (YYYY-MM-DD) for growth_pct."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 10,
+            "maximum": 50,
+            "description": "Max items per section (fast_moving, slow_moving, restock_recommendations). Range 1-50."
+          },
+          "lead_time_days": {
+            "type": "integer",
+            "default": 14,
+            "description": "Lead time threshold in days to trigger restock recommendations (default 14)."
+          },
+          "target_cover_days": {
+            "type": "integer",
+            "default": 30,
+            "description": "Target days of stock coverage for recommended order quantity (default 30)."
+          },
+          "category_id": {
+            "type": "integer",
+            "description": "Optional ProductCategory ID filter."
+          },
+          "search": {
+            "type": "string",
+            "description": "Optional product SKU or name keyword filter."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "fast moving",
+          "fastmoving",
+          "slow moving",
+          "lowmoving",
+          "dead stock",
+          "forecast stok",
+          "forecasting",
+          "restock",
+          "rekomendasi order",
+          "perputaran stok",
+          "stok kritis",
+          "pengisian stok",
+          "penjualan turun",
+          "stok tinggi",
+          "tidak bergerak",
+          "promo"
+        ],
+        "sample_queries": [
+          "produk apa yang masuk dead stock atau slow moving 90 hari terakhir",
+          "cek analisis fast moving dan rekomendasi restock bulan ini",
+          "berapa days of supply stok kertas sublim saat ini",
+          "produk dengan stok kritis atau stok tinggi yang perlu pengisian stok berdasarkan laju penjualan",
+          "produk dengan penjualan turun atau tidak bergerak yang cocok untuk promo"
+        ],
+        "negative_hints": "Bukan untuk ranking produk terlaris berdasarkan total omzet/qty penjualan semata (gunakan get_top_selling_products) atau alert batas minimum statis (gunakan get_low_stock_alerts)."
+      },
+      "usage_guidance": "Gunakan group_by='per_branch' untuk melihat forecast per cabang; set compare_date_from/to untuk growth_pct.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": false,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": null,
+        "erp_menu": "Inventory > Estimasi Kecepatan Stok",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_locations",
+      "domain": "inventory",
+      "version": "1.0.0",
+      "description": "Retrieve list of inventory locations, racks, and warehouses for the specified company, optionally filtered by keyword search, warehouse ID, location type, or operational category.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": "string",
+            "description": "Keyword search across location name, full name, or warehouse name"
+          },
+          "warehouse_id": {
+            "type": "integer",
+            "description": "Filter locations belonging to a specific warehouse"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "internal",
+              "customer",
+              "vendor"
+            ],
+            "description": "Location type"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "inventory",
+              "production",
+              "scrap",
+              "retur",
+              "transit",
+              "adjustment"
+            ],
+            "description": "Operational location category"
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "maximum": 100,
+            "description": "Max locations to return"
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Pagination offset"
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "lokasi",
+          "rak",
+          "lorong",
+          "bin",
+          "aisle",
+          "daftar lokasi"
+        ],
+        "sample_queries": [
+          "tampilkan daftar lokasi rak internal gudang Mainstore",
+          "cek lokasi bin penyimpanan barang di gudang Surabaya",
+          "daftar sub-lokasi dan lorong inventori yang aktif"
+        ],
+        "negative_hints": "Bukan untuk daftar gudang fisik/cabang level atas (gunakan get_warehouses) atau jumlah kuantitas stok per barang (gunakan get_stock_level)."
+      },
+      "usage_guidance": "Isi warehouse_id atau search untuk menyaring rak/lorong pada gudang tertentu.",
+      "capabilities": {
+        "multi_company_mode": "fan_out",
+        "supports_relative_dates": false,
+        "date_fields": [],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": "locations",
+        "erp_menu": "Inventory > Lokasi Stok",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_low_stock_alerts",
+      "domain": "inventory",
+      "version": "1.0.0",
+      "description": "Identify products that are out of stock, negative, or falling below a specified threshold, exposing reserved_qty, free_qty, incoming_qty, days_of_cover, and priority, optionally filtered by warehouse, location, product category, or keyword search.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "threshold": {
+            "type": "number",
+            "default": 0.0,
+            "description": "Stock threshold to trigger alert (e.g. 0.0 for out of stock, 10 for low stock)"
+          },
+          "exclude_zero": {
+            "type": "boolean",
+            "default": false,
+            "description": "If true, exclude <= 0 stock and return lowest positive in-stock products ascending"
+          },
+          "warehouse_id": {
+            "type": "integer",
+            "description": "Filter stock within a specific warehouse"
+          },
+          "location_id": {
+            "type": "integer",
+            "description": "Filter stock within a specific location"
+          },
+          "category_id": {
+            "type": "integer",
+            "description": "Filter by ProductCategory ID"
+          },
+          "search": {
+            "type": "string",
+            "description": "Keyword search across SKU code and product name"
+          },
+          "limit": {
+            "type": "integer",
+            "default": 50,
+            "maximum": 100,
+            "description": "Max alerts to return"
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Pagination offset"
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "stok menipis",
+          "stok kritis",
+          "stok tersedikit",
+          "tersedikit",
+          "low stock",
+          "habis",
+          "reorder point"
+        ],
+        "sample_queries": [
+          "barang apa saja yang stoknya menipis di cabang Surabaya",
+          "cek alert low stock di bawah batas minimum reorder point",
+          "daftar produk stok kritis atau hampir habis hari ini",
+          "produk apa yang stoknya kosong dan perlu segera dipesan"
+        ],
+        "negative_hints": "Bukan untuk cek stok satu SKU spesifik (gunakan get_stock_level) atau analisis kecepatan jual fast/slow moving dan dead stock (gunakan get_inventory_velocity_forecast)."
+      },
+      "usage_guidance": "Set exclude_zero=true jika user meminta produk dengan stok positif paling sedikit (tidak termasuk stok 0/minus).",
+      "capabilities": {
+        "multi_company_mode": "fan_out",
+        "supports_relative_dates": false,
+        "date_fields": [],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": "alerts",
+        "erp_menu": "Inventory > Peringatan Stok Minimum",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_price_history",
+      "domain": "inventory",
+      "version": "1.0.0",
+      "description": "Retrieve chronological product price change history across ERP Pricelist audit logs (PricelistLineModel), Marketplace price sync logs (PriceUpdateLog), and PCLS sync logs (InventoryUpdatePriceLog), along with current active ERP pricelist snapshot.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional additional authorized company IDs for cross-branch lookup."
+          },
+          "product_id": {
+            "type": "integer",
+            "description": "Specific ProductVariant ID."
+          },
+          "sku": {
+            "type": "string",
+            "description": "Exact or partial SKU / product code."
+          },
+          "search": {
+            "type": "string",
+            "description": "Keyword search across SKU and product name."
+          },
+          "source": {
+            "type": "string",
+            "default": "all",
+            "enum": [
+              "all",
+              "erp_pricelist",
+              "marketplace",
+              "pcls"
+            ],
+            "description": "Price log source filter."
+          },
+          "marketplace": {
+            "type": "string",
+            "description": "Optional marketplace platform filter (e.g. Shopee, Tokopedia)."
+          },
+          "pricelist_name": {
+            "type": "string",
+            "description": "Optional ERP pricelist name or region filter."
+          },
+          "include_failed": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include FAILED price update logs in addition to SUCCESS logs."
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Start date (YYYY-MM-DD). Defaults to 90 days ago."
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "End date (YYYY-MM-DD). Defaults to today."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "maximum": 100,
+            "description": "Max change rows returned."
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Pagination offset."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "perubahan harga",
+          "riwayat harga",
+          "histori harga",
+          "kenaikan harga",
+          "penurunan harga",
+          "price history",
+          "pergerakan harga"
+        ],
+        "sample_queries": [
+          "cek riwayat perubahan harga produk tinta DTF 1 liter",
+          "kapan terakhir harga kertas foto A4 naik dan siapa yang ubah",
+          "histori pergerakan harga SKU PCLS-001 dari pricelist dan marketplace",
+          "lihat log kenaikan atau penurunan harga barang bulan ini"
+        ],
+        "negative_hints": "Bukan untuk perbandingan harga ERP vs listing marketplace saat ini (gunakan get_price_comparison), pergerakan harga kompetitor (gunakan get_competitor_insights), atau diagnosa status gagal job Celery sync (gunakan get_sync_execution_logs)."
+      },
+      "usage_guidance": "Isi sku/search untuk produk spesifik; gunakan source='erp_pricelist'|'marketplace'|'pcls' jika diminta sumber tertentu.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": false,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [
+          "sku",
+          "search"
+        ],
+        "paginated_list_key": null,
+        "erp_menu": "Inventory > Riwayat Harga Produk",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_product_categories",
+      "domain": "inventory",
+      "version": "1.0.0",
+      "description": "Retrieve list of product categories, costing methods (e.g. FIFO, Average), inventory valuation types, and default units of measure.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": "string",
+            "description": "Keyword search across category name"
+          },
+          "limit": {
+            "type": "integer",
+            "default": 50,
+            "maximum": 100,
+            "description": "Max categories to return"
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Pagination offset"
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "kategori",
+          "kelompok barang",
+          "category",
+          "klasifikasi produk"
+        ],
+        "sample_queries": [
+          "tampilkan semua kategori produk yang ada di ERP",
+          "cari kategori barang yang berhubungan dengan tinta",
+          "lihat klasifikasi kelompok produk inventori"
+        ],
+        "negative_hints": "Bukan untuk mencari daftar barang/SKU beserta harga atau stok di dalam kategori (gunakan get_product_info atau get_stock_level)."
+      },
+      "usage_guidance": "Isi search untuk menyaring nama kategori; hasil berisi metode costing dan valuasi kategori.",
+      "capabilities": {
+        "multi_company_mode": "fan_out",
+        "supports_relative_dates": false,
+        "date_fields": [],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": "categories",
+        "erp_menu": "Inventory > Kategori Produk",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_product_info",
+      "domain": "inventory",
+      "version": "1.0.0",
+      "description": "Retrieve product variant information such as SKU, full name, category, UoM, dimensions, sale/purchase capabilities, and optional cost by ID, SKU code, or keyword search.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "integer",
+            "description": "Specific ProductVariant ID"
+          },
+          "code": {
+            "type": "string",
+            "description": "Exact product code / SKU / barcode"
+          },
+          "search": {
+            "type": "string",
+            "description": "Keyword search across code, name, and internal reference"
+          },
+          "category_id": {
+            "type": "integer",
+            "description": "Filter by ProductCategory ID"
+          },
+          "can_be_sold": {
+            "type": "boolean",
+            "description": "Filter sellable products"
+          },
+          "can_be_purchased": {
+            "type": "boolean",
+            "description": "Filter purchasable products"
+          },
+          "include_cost": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include default cost / HPP"
+          },
+          "limit": {
+            "type": "integer",
+            "default": 10,
+            "maximum": 50,
+            "description": "Max results to return"
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Pagination offset"
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "detail produk",
+          "spesifikasi barang",
+          "harga produk",
+          "harga",
+          "uom",
+          "master produk"
+        ],
+        "sample_queries": [
+          "berapa harga jual kertas stiker vinyl A4",
+          "cek detail master produk dan SKU tinta DTF putih",
+          "lihat spesifikasi, kategori, dan satuan UoM produk laminasi",
+          "cari produk berdasarkan barcode atau nama barang di katalog"
+        ],
+        "negative_hints": "Bukan untuk jumlah kuantitas stok fisik gudang (gunakan get_stock_level), histori naik-turun harga (gunakan get_price_history), atau perbandingan harga ke Shopee/Tokopedia (gunakan get_price_comparison)."
+      },
+      "usage_guidance": "Gunakan code untuk SKU/barcode exact atau search untuk kata kunci nama produk; set include_cost=true hanya bila diminta HPP.",
+      "capabilities": {
+        "multi_company_mode": "fan_out",
+        "supports_relative_dates": false,
+        "date_fields": [],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [
+          "code",
+          "search"
+        ],
+        "paginated_list_key": "products",
+        "erp_menu": "Inventory > Master Produk / Product Variants",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_scrap_records",
+      "domain": "inventory",
+      "version": "1.0.0",
+      "description": "Retrieve scrap orders, damaged goods records, and scrap reasons optionally filtered by product, source location, or date range.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "integer",
+            "description": "Specific ProductVariant ID"
+          },
+          "code": {
+            "type": "string",
+            "description": "Product SKU code or barcode"
+          },
+          "source_location_id": {
+            "type": "integer",
+            "description": "Filter by source inventory location ID"
+          },
+          "date_from": {
+            "type": "string",
+            "description": "Filter start date (YYYY-MM-DD)"
+          },
+          "date_to": {
+            "type": "string",
+            "description": "Filter end date (YYYY-MM-DD)"
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "maximum": 100,
+            "description": "Max scrap records to return"
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Pagination offset"
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": "inventory.manage_scrap",
+      "retrieval": {
+        "keywords": [
+          "scrap",
+          "barang rusak",
+          "cacat",
+          "expired",
+          "pemusnahan"
+        ],
+        "sample_queries": [
+          "cek daftar barang rusak atau cacat bulan ini",
+          "lihat catatan scrap dan barang expired di gudang Surabaya",
+          "riwayat pemusnahan stok reject kuartal ini"
+        ],
+        "negative_hints": "Bukan untuk selisih hasil stok opname reguler (gunakan get_stock_adjustments) atau peringatan stok menipis (gunakan get_low_stock_alerts)."
+      },
+      "usage_guidance": "Isi code/product_id untuk barang tertentu atau date_from/date_to untuk periode pemusnahan.",
+      "capabilities": {
+        "multi_company_mode": "fan_out",
+        "supports_relative_dates": false,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [
+          "code"
+        ],
+        "paginated_list_key": "scraps",
+        "erp_menu": "Inventory > Pemusnahan Barang (Scrap)",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_stock_adjustments",
+      "domain": "inventory",
+      "version": "1.0.0",
+      "description": "Retrieve stock opname records, counted quantities, inventory adjustment discrepancies, created_by, desc, Rp adjustment_value, and frequency/outlier flags, optionally filtered by product, location, status, or date range.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "integer",
+            "description": "Specific ProductVariant ID"
+          },
+          "code": {
+            "type": "string",
+            "description": "Product SKU code or barcode"
+          },
+          "location_id": {
+            "type": "integer",
+            "description": "Filter by inventory location ID"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "pending",
+              "cancelled"
+            ],
+            "description": "Adjustment status: 'accepted', 'pending', or 'cancelled'"
+          },
+          "date_from": {
+            "type": "string",
+            "description": "Filter start date (YYYY-MM-DD)"
+          },
+          "date_to": {
+            "type": "string",
+            "description": "Filter end date (YYYY-MM-DD)"
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "maximum": 100,
+            "description": "Max adjustments to return"
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Pagination offset"
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": "inventory.manage_adjustments",
+      "retrieval": {
+        "keywords": [
+          "penyesuaian stok",
+          "stok opname",
+          "stock adjustment",
+          "koreksi stok",
+          "selisih fisik"
+        ],
+        "sample_queries": [
+          "cek daftar dokumen stok opname bulan ini",
+          "riwayat stock adjustment koreksi selisih fisik vs sistem",
+          "lihat penyesuaian stok inventori terakhir di Mainstore"
+        ],
+        "negative_hints": "Bukan untuk pencatatan barang rusak/cacat/expired/pemusnahan (gunakan get_scrap_records) atau surat jalan transfer antar gudang (gunakan get_transfers)."
+      },
+      "usage_guidance": "Gunakan status='accepted'|'pending'|'cancelled' atau code/location_id untuk menyaring dokumen opname.",
+      "capabilities": {
+        "multi_company_mode": "fan_out",
+        "supports_relative_dates": false,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [
+          "code"
+        ],
+        "paginated_list_key": "adjustments",
+        "erp_menu": "Inventory > Penyesuaian Stok (Stock Adjustment)",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_stock_history",
+      "domain": "inventory",
+      "version": "1.0.0",
+      "description": "Retrieve chronological stock movement ledger (kartu stok) tracking receipts, deliveries, scrap, adjustments, and interbranch transfers for a product or location.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Product SKU code or barcode"
+          },
+          "product_id": {
+            "type": "integer",
+            "description": "Specific ProductVariant ID"
+          },
+          "location_id": {
+            "type": "integer",
+            "description": "Filter by inventory location ID"
+          },
+          "warehouse_id": {
+            "type": "integer",
+            "description": "Filter by warehouse ID"
+          },
+          "operation_type": {
+            "type": "string",
+            "description": "Filter by operation type (e.g. 'Receipts', 'Delivery Orders', 'Scrap', 'Adjustment')"
+          },
+          "date_from": {
+            "type": "string",
+            "description": "Filter start date (YYYY-MM-DD)"
+          },
+          "date_to": {
+            "type": "string",
+            "description": "Filter end date (YYYY-MM-DD)"
+          },
+          "source_ref": {
+            "type": "string",
+            "description": "Source transfer document reference"
+          },
+          "include_cost": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include unit cost and price in history"
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "maximum": 100,
+            "description": "Max entries to return"
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Pagination offset"
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": "inventory.view_moves",
+      "retrieval": {
+        "keywords": [
+          "riwayat stok",
+          "stock move",
+          "kartu stok",
+          "pergerakan barang",
+          "mutasi stok"
+        ],
+        "sample_queries": [
+          "cek kartu stok tinta art paper bulan ini",
+          "lihat riwayat keluar masuk barang SKU TINTA-CMYK minggu lalu",
+          "mutasi pergerakan stok produk kertas sublim di Surabaya",
+          "tampilkan log stock move barang masuk dan keluar kemarin"
+        ],
+        "negative_hints": "Bukan untuk mutasi akun keuangan/buku besar (gunakan get_general_ledger) atau daftar dokumen surat jalan transfer antar gudang (gunakan get_transfers)."
+      },
+      "usage_guidance": "Isi code/product_id atau location_id/warehouse_id serta date_from/date_to untuk mempersempit kartu stok.",
+      "capabilities": {
+        "multi_company_mode": "fan_out",
+        "supports_relative_dates": false,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [
+          "code"
+        ],
+        "paginated_list_key": "history",
+        "erp_menu": "Inventory > Riwayat / Kartu Stok",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_stock_level",
+      "domain": "inventory",
+      "version": "1.0.0",
+      "description": "Retrieve current on-hand, reserved, free/available, and incoming stock levels plus days_of_cover and priority for single product, batch of products, or all products in a warehouse/location. Includes warehouse/location breakdown and optional stock valuation.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "all_companies_phrase": {
+            "type": "string",
+            "description": "Kutip frasa persis dari pesan terbaru hanya jika pengguna meminta seluruh company atau cabang. Kosongkan untuk semua gudang/lokasi, pilihan cabang tertentu, atau cakupan ambigu."
+          },
+          "product_id": {
+            "type": "integer",
+            "description": "Single ProductVariant ID"
+          },
+          "code": {
+            "type": "string",
+            "description": "Single product SKU code or barcode"
+          },
+          "codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "List of SKU codes for batch stock check"
+          },
+          "product_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "List of ProductVariant IDs for batch check"
+          },
+          "warehouse_id": {
+            "type": "integer",
+            "description": "Filter by warehouse ID"
+          },
+          "location_id": {
+            "type": "integer",
+            "description": "Filter by inventory location ID"
+          },
+          "location_name": {
+            "type": "string",
+            "description": "Optional warehouse or location name (e.g. 'mainstore', 'gudang utama')"
+          },
+          "include_breakdown": {
+            "type": "boolean",
+            "default": true,
+            "description": "Include array of stock per location and warehouse"
+          },
+          "include_cost": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include unit cost and total stock valuation"
+          },
+          "allow_company_scan": {
+            "type": "boolean",
+            "default": false,
+            "description": "Allow scanning top stocked items across the entire company when no product or warehouse filter is provided"
+          },
+          "limit": {
+            "type": "integer",
+            "default": 50,
+            "maximum": 200,
+            "description": "Max items returned for warehouse/location scan"
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "stok",
+          "stock",
+          "kuantitas",
+          "sisa barang",
+          "stok fisik",
+          "available stock"
+        ],
+        "sample_queries": [
+          "cek stok tinta sublim Epson di gudang Surabaya",
+          "berapa sisa qty available SKU HVS-A4-80G semua cabang",
+          "stok fisik kertas foto glossy yang ready di Mainstore",
+          "cek ketersediaan stok barang di rak gudang Bandung"
+        ],
+        "negative_hints": "Bukan untuk riwayat keluar-masuk stok (gunakan get_stock_history), simulasi hitung push stok marketplace (gunakan get_stock_sync_simulation), atau spesifikasi/harga katalog produk saja (gunakan get_product_info)."
+      },
+      "usage_guidance": "Isi code/codes/product_id untuk cek stok produk, atau location_name/warehouse_id/location_id untuk scan gudang; isi all_companies_phrase hanya jika user meminta seluruh cabang.",
+      "capabilities": {
+        "multi_company_mode": "fan_out",
+        "supports_relative_dates": false,
+        "date_fields": [],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [
+          "code",
+          "codes"
+        ],
+        "paginated_list_key": null,
+        "erp_menu": "Inventory > Stok Produk",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_stockout_recurrence",
+      "domain": "inventory",
+      "version": "1.0.0",
+      "description": "Measure historical stockout recurrence per branch and SKU (stockout episodes, total/average stockout days, and pre-stockout incoming replenishment) to expose chronically under-stocked products.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional list of authorized company IDs."
+          },
+          "lookback_days": {
+            "type": "integer",
+            "default": 90,
+            "description": "Lookback window in days for daily stock reconstruction (default 90, range 7-365)."
+          },
+          "min_episodes": {
+            "type": "integer",
+            "default": 1,
+            "description": "Minimum stockout episodes to include (default 1)."
+          },
+          "category_id": {
+            "type": "integer",
+            "description": "Optional ProductCategory ID filter."
+          },
+          "search": {
+            "type": "string",
+            "description": "Optional SKU or product name keyword filter."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "maximum": 50,
+            "description": "Max recurring stockout items to return (1-50)."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "stockout berulang",
+          "sering habis",
+          "frekuensi kosong",
+          "durasi stockout",
+          "kronis habis",
+          "recurrence"
+        ],
+        "sample_queries": [
+          "produk apa yang paling sering mengalami stockout berulang di cabang",
+          "cek riwayat frekuensi dan durasi stockout SKU 90 hari terakhir",
+          "barang yang kronis habis stok dan perlu penyesuaian safety stock"
+        ],
+        "negative_hints": "Bukan untuk cek stok hari ini saja (gunakan get_low_stock_alerts) atau simulasi rebalancing antarcabang (gunakan get_branch_rebalancing_suggestions)."
+      },
+      "usage_guidance": "Atur lookback_days (default 90) dan min_episodes untuk menyaring SKU yang sering mengalami stockout.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": false,
+        "date_fields": [],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": "items",
+        "erp_menu": "Inventory > Frekuensi Stockout Berulang",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_transfers",
+      "domain": "inventory",
+      "version": "1.0.0",
+      "description": "Retrieve operational transfer documents, shipment trackings, PO receipts, SO delivery orders, and InterBranchTransfer status (is_arrived, validate_at, send/receive discrepancies, and route ETA overdue filtering).",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "description": "Search by transfer sequence number or alias (e.g. 'WH/IN/0001')"
+          },
+          "source_document": {
+            "type": "string",
+            "description": "Search by PO, SO, or InterBranchTransfer number (source_document)"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "Draft",
+              "Waiting",
+              "In Progress",
+              "Done",
+              "Canceled",
+              "not_done"
+            ],
+            "description": "Filter by transfer status ('not_done' excludes Done and Canceled)"
+          },
+          "operation_type": {
+            "type": "string",
+            "description": "Filter by operation type name"
+          },
+          "contact_id": {
+            "type": "integer",
+            "description": "Filter by vendor or customer contact ID"
+          },
+          "date_from": {
+            "type": "string",
+            "description": "Filter start date (YYYY-MM-DD)"
+          },
+          "date_to": {
+            "type": "string",
+            "description": "Filter end date (YYYY-MM-DD)"
+          },
+          "only_discrepancies": {
+            "type": "boolean",
+            "default": false,
+            "description": "If true, return only transfers with qty_send != qty_received (or partial receipt)"
+          },
+          "overdue_only": {
+            "type": "boolean",
+            "default": false,
+            "description": "If true, return only unarrived/not-done transfers past route ETA"
+          },
+          "route_eta_days": {
+            "type": "integer",
+            "default": 3,
+            "description": "Fallback route ETA days from dispatch when scheduled_date/order_deadline is absent (default 3)"
+          },
+          "include_lines": {
+            "type": "boolean",
+            "default": true,
+            "description": "Include array of product line items (TransferLine)"
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "maximum": 50,
+            "description": "Max transfers to return"
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Pagination offset"
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": "inventory.view_transfers",
+      "retrieval": {
+        "keywords": [
+          "transfer",
+          "surat jalan",
+          "internal transfer",
+          "kirim antar gudang",
+          "mutasi cabang",
+          "selisih qty",
+          "kirim dan terima",
+          "antarcabang",
+          "belum diterima"
+        ],
+        "sample_queries": [
+          "cek surat jalan WH/OUT/00123",
+          "daftar internal transfer barang antar cabang bulan ini",
+          "transfer antarcabang mana yang belum diterima",
+          "status dokumen mutasi cabang dari Mainstore ke Bandung",
+          "cek transfer antarcabang yang punya selisih qty kirim dan terima"
+        ],
+        "negative_hints": "Bukan untuk kartu stok keluar-masuk per produk (gunakan get_stock_history) atau tracking resi pengiriman order pelanggan/marketplace (gunakan get_sales_order_detail / get_marketplace_orders)."
+      },
+      "usage_guidance": "Set only_discrepancies=true untuk selisih kirim-terima atau overdue_only=true untuk transfer melewati ETA.",
+      "capabilities": {
+        "multi_company_mode": "fan_out",
+        "supports_relative_dates": false,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": true,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": "transfers",
+        "erp_menu": "Inventory > Internal Transfers",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_warehouses",
+      "domain": "inventory",
+      "version": "1.0.0",
+      "description": "Retrieve list of warehouses and their internal rack/inventory locations for the specified company, optionally filtered by keyword search.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": "string",
+            "description": "Keyword search across warehouse name and full name"
+          },
+          "include_locations": {
+            "type": "boolean",
+            "default": true,
+            "description": "Include array of internal rack locations for each warehouse"
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "maximum": 50,
+            "description": "Max warehouses to return"
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Pagination offset"
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "gudang",
+          "warehouse",
+          "depo",
+          "daftar gudang"
+        ],
+        "sample_queries": [
+          "tampilkan daftar semua gudang fisik cabang FastPrint",
+          "cek kode warehouse dan alamat gudang di Jakarta",
+          "gudang apa saja yang terdaftar di perusahaan ini"
+        ],
+        "negative_hints": "Bukan untuk daftar rak/lorong detail di dalam gudang (gunakan get_locations) atau jumlah kuantitas stok barang (gunakan get_stock_level)."
+      },
+      "usage_guidance": "Set include_locations=true untuk menyertakan rak internal pada masing-masing gudang.",
+      "capabilities": {
+        "multi_company_mode": "fan_out",
+        "supports_relative_dates": false,
+        "date_fields": [],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": "warehouses",
+        "erp_menu": "Inventory > Master Gudang",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "simulate_promo_stock",
+      "domain": "inventory",
+      "version": "1.0.0",
+      "description": "Simulate promo campaign stock readiness and dead-stock clearance feasibility by combining promo uplift %, baseline sales velocity, free stock, incoming shipments, stock age, scrap/condition history, and margin-floor rules.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional list of authorized company IDs."
+          },
+          "promo_uplift_pct": {
+            "type": "number",
+            "default": 30.0,
+            "description": "Expected demand uplift percentage during promo (default 30.0)."
+          },
+          "promo_days": {
+            "type": "integer",
+            "default": 14,
+            "description": "Promo duration in days (default 14, range 1-90)."
+          },
+          "discount_pct": {
+            "type": "number",
+            "default": 10.0,
+            "description": "Proposed promo/clearance discount percentage (default 10.0, range 0-90)."
+          },
+          "min_margin_pct": {
+            "type": "number",
+            "default": 5.0,
+            "description": "Minimum gross margin floor percentage after discount (default 5.0)."
+          },
+          "lookback_days": {
+            "type": "integer",
+            "default": 30,
+            "description": "Baseline sales velocity lookback window in days (default 30, range 7-180)."
+          },
+          "min_stock_age_days": {
+            "type": "integer",
+            "default": 0,
+            "description": "Optional minimum stock age in days to filter aged/clearance items (default 0)."
+          },
+          "product_id": {
+            "type": "integer",
+            "description": "Optional specific ProductVariant ID."
+          },
+          "code": {
+            "type": "string",
+            "description": "Optional product SKU code."
+          },
+          "category_id": {
+            "type": "integer",
+            "description": "Optional ProductCategory ID filter."
+          },
+          "search": {
+            "type": "string",
+            "description": "Optional SKU or product name keyword filter."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "maximum": 50,
+            "description": "Max items to return (1-50)."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "simulasi promo",
+          "uplift promo",
+          "clearance",
+          "diskon dead stock",
+          "margin floor",
+          "stok promo"
+        ],
+        "sample_queries": [
+          "simulasi kecukupan stok jika ada promo uplift 50% selama 14 hari",
+          "produk dead stock mana yang layak clearance diskon 20% dengan margin floor 10%",
+          "cek kesiapan stok, umur stok, dan batas diskon promo SKU"
+        ],
+        "negative_hints": "Bukan untuk analisis perputaran rutin tanpa skenario diskon/uplift (gunakan get_inventory_velocity_forecast)."
+      },
+      "usage_guidance": "Isi promo_uplift_pct, promo_days, discount_pct, dan min_margin_pct sesuai skenario simulasi promo/clearance.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": false,
+        "date_fields": [],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [
+          "code"
+        ],
+        "paginated_list_key": "items",
+        "erp_menu": "Inventory > Simulasi Stok Promo & Clearance",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_account_health",
+      "domain": "marketplace",
+      "version": "1.0.0",
+      "description": "Check marketplace store readiness, OAuth token expiry, shop status, missing order/accounting configuration, and recent sync failures across Shopee, TikTok Shop, Tokopedia, and Lazada.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional additional authorized company IDs for multi-branch summary."
+          },
+          "marketplace": {
+            "type": "string",
+            "description": "Optional platform filter (e.g. 'Shopee', 'TikTok Shop', 'Tokopedia', 'Lazada')."
+          },
+          "account_id": {
+            "type": "integer",
+            "description": "Optional single MarketplaceAccount ID."
+          },
+          "only_issues": {
+            "type": "boolean",
+            "default": false,
+            "description": "Return only accounts with expired/expiring tokens, missing configs, inactive shops, or sync errors."
+          },
+          "error_window_hours": {
+            "type": "integer",
+            "default": 24,
+            "description": "Lookback window in hours (1-168) for SystemLogEvent fetch errors when date_from/date_to are omitted."
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional start date (YYYY-MM-DD) for aggregating marketplace SystemLogEvent errors and pulled orders."
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional end date (YYYY-MM-DD) for aggregating marketplace SystemLogEvent errors and pulled orders."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "kesehatan akun",
+          "account health",
+          "token expired",
+          "token marketplace",
+          "gagal fetch order",
+          "penarikan marketplace",
+          "toko marketplace",
+          "oauth marketplace"
+        ],
+        "sample_queries": [
+          "cek kesehatan akun toko Shopee dan TikTok yang tokennya mau expired",
+          "kenapa akun Tokopedia gagal fetch order di Celery",
+          "lihat status koneksi OAuth dan konfigurasi toko marketplace",
+          "toko marketplace mana saja yang bermasalah hari ini"
+        ],
+        "negative_hints": "Bukan untuk cek saldo dompet seller toko (gunakan get_cashflow_and_balance_summary) atau daftar pesanan marketplace telat kirim (gunakan get_marketplace_orders)."
+      },
+      "usage_guidance": "Set only_issues=true jika hanya ingin melihat akun dengan token kedaluwarsa, config kurang, atau error sync.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": false,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": null,
+        "erp_menu": "Marketplace > Kesehatan Toko",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_cashflow_and_balance_summary",
+      "domain": "marketplace",
+      "version": "1.0.0",
+      "description": "Inspect marketplace seller wallet balances (available vs pending escrow), settlement inflows, bank withdrawals, and balance snapshot freshness. Uses DB snapshots and MarketplaceCashflowLog by default, with optional pure read-only live Shopee/TikTok balance check.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional additional authorized company IDs."
+          },
+          "marketplace": {
+            "type": "string",
+            "description": "Optional platform filter (e.g. 'Shopee', 'TikTok Shop')."
+          },
+          "account_id": {
+            "type": "integer",
+            "description": "Optional MarketplaceAccount ID."
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Start cashflow date (YYYY-MM-DD). Defaults to 30 days ago."
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "End cashflow date (YYYY-MM-DD). Defaults to today."
+          },
+          "include_cashflow_logs": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include paginated SETTLEMENT/WITHDRAWAL/ADJUSTMENT log rows."
+          },
+          "include_live": {
+            "type": "boolean",
+            "default": false,
+            "description": "Query live Shopee/TikTok wallet balances without writing to DB snapshots."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 30,
+            "description": "Max cashflow log rows (1-100)."
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Pagination offset."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "saldo dompet",
+          "pending escrow",
+          "wallet balance",
+          "withdrawal marketplace",
+          "cashflow marketplace",
+          "balance snapshot"
+        ],
+        "sample_queries": [
+          "berapa saldo dompet seller dan pending escrow di Shopee",
+          "cek riwayat penarikan dana withdrawal marketplace minggu ini",
+          "lihat cashflow kas masuk settlement dompet TikTok Shop",
+          "cek wallet balance live semua toko marketplace"
+        ],
+        "negative_hints": "Bukan untuk saldo akun kas/bank COA ERP (gunakan get_account_balance) atau rekonsiliasi rekening koran bank (gunakan get_bank_reconciliation_summary)."
+      },
+      "usage_guidance": "Set include_live=true hanya bila diminta cek saldo live Shopee/TikTok; set include_cashflow_logs=true untuk mutasi penarikan.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": false,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": null,
+        "erp_menu": "Marketplace > Arus Kas & Saldo Dompet",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_competitor_insights",
+      "domain": "marketplace",
+      "version": "1.0.0",
+      "description": "Inspect marketplace competitor pricing moves, sold quantity velocity (delta_sold_qty), and stale daily audit checks across MarketplaceCompetitorGroup and MarketplaceCompetitorAuditLog.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional additional authorized company IDs."
+          },
+          "group_id": {
+            "type": "integer",
+            "description": "Optional MarketplaceCompetitorGroup ID."
+          },
+          "product_id": {
+            "type": "integer",
+            "description": "Optional internal ERP ProductVariant ID."
+          },
+          "sku": {
+            "type": "string",
+            "description": "Optional internal ERP SKU."
+          },
+          "marketplace": {
+            "type": "string",
+            "description": "Optional platform filter (e.g. 'Shopee', 'TikTok Shop')."
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Start inspection_date (YYYY-MM-DD). Defaults to 30 days ago."
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "End inspection_date (YYYY-MM-DD). Defaults to today."
+          },
+          "focus": {
+            "type": "string",
+            "default": "overview",
+            "description": "View focus: 'overview', 'price_drops', 'top_velocity', or 'stale_audits'."
+          },
+          "stale_days": {
+            "type": "integer",
+            "default": 7,
+            "description": "Threshold days without audit to flag active competitors as stale."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "description": "Max rows (1-100)."
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Pagination offset."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "kompetitor",
+          "competitor",
+          "pesaing",
+          "penurunan harga kompetitor",
+          "velocity kompetitor",
+          "audit stale"
+        ],
+        "sample_queries": [
+          "kompetitor mana saja yang menurunkan harga minggu ini",
+          "cek kecepatan penjualan velocity produk pesaing di Shopee",
+          "daftar pantauan kompetitor yang audit hariannya sudah stale",
+          "bandingkan pergerakan harga kompetitor untuk produk tinta"
+        ],
+        "negative_hints": "Bukan untuk perbandingan harga internal ERP pricelist terhadap listing toko kita sendiri (gunakan get_price_comparison) atau histori perubahan harga internal kita (gunakan get_price_history)."
+      },
+      "usage_guidance": "Pilih focus='price_drops'|'top_velocity'|'stale_audits'|'overview' sesuai pertanyaan analisis kompetitor.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": false,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": null,
+        "erp_menu": "Marketplace > Wawasan Kompetitor",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_deduction_and_settlement_summary",
+      "domain": "marketplace",
+      "version": "1.0.0",
+      "description": "Summarize marketplace revenue, platform fee deductions by category (Komisi Platform, Biaya Layanan, Ongkir, Voucher, Pajak, etc.), unposted settlement journals, and gross-vs-nett arithmetic mismatches.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional additional authorized company IDs."
+          },
+          "marketplace": {
+            "type": "string",
+            "description": "Optional platform filter."
+          },
+          "account_id": {
+            "type": "integer",
+            "description": "Optional MarketplaceAccount ID."
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Start date (YYYY-MM-DD). Defaults to start of current month."
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "End date (YYYY-MM-DD). Defaults to today."
+          },
+          "date_field": {
+            "type": "string",
+            "default": "received_date",
+            "description": "Date field to filter: 'received_date' (default), 'created_at', or 'order_date'."
+          },
+          "deduction_category": {
+            "type": "string",
+            "description": "Optional category name filter (e.g. 'Komisi Platform', 'Biaya Layanan')."
+          },
+          "only_unposted_journals": {
+            "type": "boolean",
+            "default": false,
+            "description": "Filter orders missing an active posted JournalEntry."
+          },
+          "include_order_details": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include paginated settlement rows alongside executive totals."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "description": "Max detail rows (1-100)."
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Pagination offset."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "potongan fee",
+          "potongan marketplace",
+          "rekap deduction",
+          "komisi marketplace",
+          "settlement belum posting",
+          "unposted journal",
+          "revenue history"
+        ],
+        "sample_queries": [
+          "rekap potongan komisi, biaya layanan, dan voucher Shopee bulan ini",
+          "cek settlement marketplace yang belum ter-posting ke jurnal",
+          "berapa pendapatan gross vs nett setelah deduction Tokopedia",
+          "ringkasan biaya admin dan settlement TikTok Shop minggu lalu"
+        ],
+        "negative_hints": "Bukan untuk mencari order individual dengan anomali fee negatif/tinggi (gunakan get_fee_and_escrow_anomalies) atau cek saldo dompet dan penarikan dana (gunakan get_cashflow_and_balance_summary)."
+      },
+      "usage_guidance": "Set only_unposted_journals=true untuk settlement yang belum dijurnal; isi deduction_category bila diminta kategori biaya tertentu.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": false,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": null,
+        "erp_menu": "Marketplace > Ringkasan Settlement / Pencairan",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_fee_and_escrow_anomalies",
+      "domain": "marketplace",
+      "version": "1.0.0",
+      "description": "Detect marketplace orders with abnormal fee deductions or escrow issues: negative_fee (expected > mp_total), high_fee (>= min_pct%), zero_income (expected <= 0 when mp_total > 0), and erp_mp_mismatch (ERP SO total != mp_total).",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional additional authorized company IDs."
+          },
+          "marketplace": {
+            "type": "string",
+            "description": "Optional platform filter."
+          },
+          "account_id": {
+            "type": "integer",
+            "description": "Optional MarketplaceAccount ID."
+          },
+          "category": {
+            "type": "string",
+            "default": "all",
+            "description": "Filter: 'all', 'negative_fee', 'high_fee', 'zero_income', or 'erp_mp_mismatch'."
+          },
+          "min_pct": {
+            "type": "number",
+            "default": 20.0,
+            "description": "Minimum fee % threshold for high_fee."
+          },
+          "max_pct": {
+            "type": "number",
+            "description": "Optional maximum fee % bound."
+          },
+          "mp_status": {
+            "type": "string",
+            "description": "Optional platform order status filter."
+          },
+          "exclude_cancelled": {
+            "type": "boolean",
+            "default": true,
+            "description": "Exclude cancelled orders (which naturally have 0 expected income)."
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Start date (YYYY-MM-DD). Defaults to 30 days ago."
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "End date (YYYY-MM-DD). Defaults to today."
+          },
+          "order_by": {
+            "type": "string",
+            "default": "-fee_percentage",
+            "description": "Sort key: '-fee_percentage', 'fee_percentage', '-fee_difference', '-mp_total', '-date'."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "description": "Max rows (1-100)."
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Pagination offset."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "anomali fee",
+          "anomali potongan",
+          "high fee",
+          "negative fee",
+          "zero income",
+          "escrow anomaly",
+          "potongan di atas"
+        ],
+        "sample_queries": [
+          "cek order Shopee yang potongan fee-nya di atas 20%",
+          "deteksi anomali escrow, negative fee, dan zero income minggu ini",
+          "order marketplace mana yang total SO ERP beda dengan mp_total",
+          "cari anomali potongan biaya admin yang tidak wajar"
+        ],
+        "negative_hints": "Bukan untuk rekap total pendapatan kotor, total potongan per kategori, dan settlement keseluruhan (gunakan get_deduction_and_settlement_summary)."
+      },
+      "usage_guidance": "Set category='high_fee' dengan min_pct sesuai ambang user, atau 'negative_fee'/'zero_income'/'erp_mp_mismatch'.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": true,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": null,
+        "erp_menu": "Marketplace > Anomali Fee & Potongan",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_kilat_order_diagnostics",
+      "domain": "marketplace",
+      "version": "1.0.0",
+      "description": "Diagnose Shopee Pesanan Kilat booking reservations in read-only mode: find stuck reservations (invoice_updated=false), duplicate QuotationMarketplace/Draft collisions, and candidate SO matches.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional additional authorized company IDs."
+          },
+          "account_id": {
+            "type": "integer",
+            "description": "Optional MarketplaceAccount ID."
+          },
+          "reference": {
+            "type": "string",
+            "description": "Optional reservation code, Shopee invoice, or pasted '(No. Reservasi: ...)' string."
+          },
+          "issue_type": {
+            "type": "string",
+            "default": "all",
+            "description": "Filter: 'all', 'unupdated_invoice', 'duplicate_collision', or 'missing_so_link'."
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional start quotation_date (YYYY-MM-DD)."
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional end quotation_date (YYYY-MM-DD)."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "description": "Max rows (1-100)."
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Pagination offset."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "pesanan kilat",
+          "order kilat",
+          "no reservasi",
+          "reservasi kilat",
+          "invoice_updated",
+          "kilat shopee"
+        ],
+        "sample_queries": [
+          "cek pesanan kilat Shopee yang nyangkut hari ini",
+          "reservasi kilat mana yang invoice_updated masih false",
+          "deteksi duplikat draft atau quotation pesanan kilat",
+          "diagnosa no reservasi kilat yang belum cocok ke SO"
+        ],
+        "negative_hints": "Bukan untuk order marketplace reguler non-kilat (gunakan get_marketplace_orders) dan hanya read-only (tidak memproses/merge/hapus order kilat)."
+      },
+      "usage_guidance": "Isi reference bila user menyebut nomor reservasi/invoice Shopee, atau pilih issue_type untuk menyaring anomali.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": false,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": null,
+        "erp_menu": "Marketplace > Diagnostik Pesanan Kilat",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_marketplace_orders",
+      "domain": "marketplace",
+      "version": "1.0.0",
+      "description": "Inspect marketplace orders for shipping SLA deadlines (overdue or due soon), missing AWB resi, cancellations, and status mismatches between ERP Sales Orders and marketplace statuses.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional additional authorized company IDs."
+          },
+          "marketplace": {
+            "type": "string",
+            "description": "Optional platform filter (e.g. 'Shopee', 'TikTok Shop', 'Tokopedia')."
+          },
+          "account_id": {
+            "type": "integer",
+            "description": "Optional MarketplaceAccount ID."
+          },
+          "mp_status": {
+            "type": "string",
+            "description": "Status group ('processing', 'completed', 'cancelled', 'all') or exact platform status.",
+            "default": "all"
+          },
+          "sla_status": {
+            "type": "string",
+            "description": "SLA/diagnostic filter: 'all', 'overdue_shipping', 'due_soon', 'missing_awb', 'status_mismatch'.",
+            "default": "all"
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional start quotation_date (YYYY-MM-DD)."
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional end quotation_date (YYYY-MM-DD)."
+          },
+          "search": {
+            "type": "string",
+            "description": "Search mp_invoice_number, SO number, AWB, no_reservasi, or buyer_name."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "description": "Max rows (1-100)."
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Pagination offset."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "order marketplace",
+          "sla pengiriman",
+          "overdue shipping",
+          "belum ada resi",
+          "missing awb",
+          "status mismatch",
+          "batas kirim"
+        ],
+        "sample_queries": [
+          "cek order Shopee yang lewat batas kirim overdue SLA",
+          "pesanan TikTok Shop mana yang belum ada resi AWB",
+          "daftar order marketplace batal dan alasan pembatalannya minggu ini",
+          "cek order marketplace yang statusnya beda antara ERP dan platform"
+        ],
+        "negative_hints": "Bukan untuk daftar Sales Order ERP umum/offline/quotation (gunakan get_sales_orders) atau diagnosa khusus reservasi Pesanan Kilat Shopee (gunakan get_kilat_order_diagnostics)."
+      },
+      "usage_guidance": "Gunakan sla_status='overdue_shipping'|'due_soon'|'missing_awb'|'status_mismatch' sesuai fokus SLA/resi.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": false,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": "orders",
+        "erp_menu": "Marketplace > Daftar Pesanan Marketplace",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_price_comparison",
+      "domain": "marketplace",
+      "version": "1.0.0",
+      "description": "Compare ERP pricelist and wholesale tier prices against marketplace listing prices to detect margin mismatches or unpriced SKUs. Uses DB cache by default with optional read-only live API fetch (max 20 SKUs) and zero DB mutations.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "pricelist_id": {
+            "type": "integer",
+            "description": "ERP PricelistModel ID. Auto-resolved from account_id AccountOrder if omitted."
+          },
+          "account_id": {
+            "type": "integer",
+            "description": "MarketplaceAccount ID to compare."
+          },
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional additional authorized company IDs."
+          },
+          "search": {
+            "type": "string",
+            "description": "SKU or product name search."
+          },
+          "filter_status": {
+            "type": "string",
+            "default": "mismatch",
+            "description": "Filter: 'all', 'mismatch' (default), 'match', 'missing_mp_price', 'missing_erp_price'."
+          },
+          "min_diff_pct": {
+            "type": "number",
+            "description": "Optional minimum absolute variance percentage filter."
+          },
+          "include_wholesales": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include WholesaleMPModel / multi-qty PricelistLineModel tier rules."
+          },
+          "include_live": {
+            "type": "boolean",
+            "default": false,
+            "description": "Fetch live Shopee/TikTok prices for returned page (capped at 20 SKUs, read-only)."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "description": "Max rows (1-50)."
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Pagination offset."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "perbandingan harga",
+          "bandingkan harga",
+          "selisih harga",
+          "pricelist marketplace",
+          "harga shopee vs erp",
+          "wholesale mp"
+        ],
+        "sample_queries": [
+          "bandingkan harga ERP pricelist vs harga tayang di Shopee",
+          "cek produk yang selisih harga marketplace-nya di atas 10%",
+          "lihat perbandingan harga WholesaleMP vs listing Tokopedia",
+          "SKU mana yang belum punya harga tayang di TikTok Shop"
+        ],
+        "negative_hints": "Bukan untuk membandingkan harga toko kita dengan toko kompetitor/pesaing (gunakan get_competitor_insights) atau riwayat naik-turun harga historis (gunakan get_price_history)."
+      },
+      "usage_guidance": "Gunakan filter_status='mismatch' untuk selisih harga atau 'missing_mp_price' untuk SKU tanpa harga tayang.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": false,
+        "date_fields": [],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [
+          "search"
+        ],
+        "paginated_list_key": null,
+        "erp_menu": "Marketplace > Perbandingan Harga",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_product_mapping_status",
+      "domain": "marketplace",
+      "version": "1.0.0",
+      "description": "Audit marketplace product mapping status, unmapped SKUs, bundle qty_multiplier rules, duplicate active mappings, and ExceptionProduct exclusions.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional additional authorized company IDs."
+          },
+          "marketplace": {
+            "type": "string",
+            "description": "Optional platform filter."
+          },
+          "account_id": {
+            "type": "integer",
+            "description": "Optional MarketplaceAccount ID."
+          },
+          "mapping_status": {
+            "type": "string",
+            "default": "all",
+            "description": "Filter: 'all', 'mapped', 'unmapped', 'unmapped_by_system', 'unmapped_by_user', 'exceptions', 'multipliers_only', 'duplicates'."
+          },
+          "search": {
+            "type": "string",
+            "description": "Search ERP SKU, ERP product name, marketplace SKU, or listing name."
+          },
+          "include_deleted": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include soft-deleted mapping lines (is_delete=True)."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 30,
+            "description": "Max rows (1-100)."
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Pagination offset."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "mapping produk",
+          "unmapped sku",
+          "belum mapping",
+          "qty_multiplier",
+          "exception product",
+          "duplikat mapping"
+        ],
+        "sample_queries": [
+          "produk Shopee mana saja yang SKU-nya belum di-mapping ke ERP",
+          "cek daftar duplikat mapping SKU aktif di Tokopedia",
+          "lihat aturan qty_multiplier dan daftar ExceptionProduct marketplace",
+          "audit status mapping produk toko TikTok Shop"
+        ],
+        "negative_hints": "Bukan untuk simulasi angka stok push marketplace (gunakan get_stock_sync_simulation) atau inspeksi log gagal sinkronisasi stok/harga (gunakan get_sync_execution_logs)."
+      },
+      "usage_guidance": "Set mapping_status='unmapped', 'duplicates', 'multipliers_only', atau 'exceptions' sesuai audit mapping.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": false,
+        "date_fields": [],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [
+          "search"
+        ],
+        "paginated_list_key": null,
+        "erp_menu": "Marketplace > Mapping Produk SKU",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_stock_sync_simulation",
+      "domain": "marketplace",
+      "version": "1.0.0",
+      "description": "Simulate what stock quantity the ERP will push to marketplaces based on ProductSettingMarketplace (Onhand, Forecast, Split Onhand, Split Forecast, Forecast Sales) and shared_stock_companies, comparing against the latest StockUpdateLog without modifying data or calling external APIs.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Optional MarketplaceAccount ID."
+          },
+          "marketplace": {
+            "type": "string",
+            "description": "Optional platform filter (e.g. 'Shopee')."
+          },
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional additional authorized company IDs."
+          },
+          "sku": {
+            "type": "string",
+            "description": "Optional ERP SKU or marketplace SKU filter."
+          },
+          "product_id": {
+            "type": "integer",
+            "description": "Optional ProductVariant ID filter."
+          },
+          "only_discrepancies": {
+            "type": "boolean",
+            "default": false,
+            "description": "Return only items where simulated push qty differs from last StockUpdateLog or has config warnings."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "description": "Max items (1-50)."
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Pagination offset."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "simulasi stok",
+          "push stok",
+          "determine stock",
+          "shared stock",
+          "selisih stok marketplace",
+          "stock sync"
+        ],
+        "sample_queries": [
+          "simulasi hitung stok push marketplace untuk SKU KRT-A4",
+          "kenapa stok di Shopee beda dengan stok fisik ERP",
+          "cek perhitungan shared stock dan qty_multiplier sebelum sync",
+          "dry run determine stock toko FastPrint Official"
+        ],
+        "negative_hints": "Bukan untuk mengeksekusi push/update stok live ke marketplace (read-only) dan bukan untuk cek riwayat log job push yang sudah berjalan (gunakan get_sync_execution_logs)."
+      },
+      "usage_guidance": "Isi sku/product_id jika menanyakan produk tertentu, atau set only_discrepancies=true untuk mencari selisih sync.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": false,
+        "date_fields": [],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [
+          "sku"
+        ],
+        "paginated_list_key": null,
+        "erp_menu": "Marketplace > Simulasi Sinkronisasi Stok",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_sync_execution_logs",
+      "domain": "marketplace",
+      "version": "1.0.0",
+      "description": "Inspect stock sync (StockUpdateLog), price sync (PriceUpdateLog), and PCLS price sync logs, grouping failure reasons with normalized marketplace error codes while redacting auth headers.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "log_type": {
+            "type": "string",
+            "default": "all",
+            "description": "Log stream: 'all', 'stock', 'price', or 'pcls_price'."
+          },
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional additional authorized company IDs."
+          },
+          "account_id": {
+            "type": "integer",
+            "description": "Optional MarketplaceAccount ID."
+          },
+          "marketplace": {
+            "type": "string",
+            "description": "Optional platform filter."
+          },
+          "status": {
+            "type": "string",
+            "default": "FAILED",
+            "description": "Status filter: 'FAILED' (default), 'SKIPPED', 'SUCCESS', or 'all'."
+          },
+          "trigger_source": {
+            "type": "string",
+            "description": "Optional StockUpdateLog trigger source ('CELERY_BEAT', 'MANUAL_BULK', 'MANUAL_SELECTIVE', 'MANUAL_API', 'SYSTEM')."
+          },
+          "sku": {
+            "type": "string",
+            "description": "Optional SKU or product name keyword."
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Start date (YYYY-MM-DD). Defaults to 7 days ago."
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "End date (YYYY-MM-DD). Defaults to today."
+          },
+          "include_summary": {
+            "type": "boolean",
+            "default": true,
+            "description": "Include aggregated failure/skip counts grouped by normalized error code."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "description": "Max rows per log stream (1-100)."
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Pagination offset."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "log update stok",
+          "log update harga",
+          "sync log",
+          "celery gagal",
+          "priceupdatelog",
+          "stockupdatelog",
+          "pcls price"
+        ],
+        "sample_queries": [
+          "cek log update stok marketplace yang gagal hari ini",
+          "kenapa sync harga PCLS atau PriceUpdateLog gagal di Celery",
+          "lihat riwayat StockUpdateLog yang statusnya FAILED atau SKIPPED",
+          "inspeksi error sinkronisasi stok dan harga Shopee terakhir"
+        ],
+        "negative_hints": "Bukan untuk histori perubahan nominal harga jual produk (gunakan get_price_history) atau simulasi perhitungan stok sebelum sync (gunakan get_stock_sync_simulation)."
+      },
+      "usage_guidance": "Pilih log_type='stock'|'price'|'pcls_price'|'all' dan status='FAILED'|'SKIPPED'|'SUCCESS'|'all'.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": false,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [
+          "sku"
+        ],
+        "paginated_list_key": null,
+        "erp_menu": "Marketplace > Log Eksekusi Sinkronisasi",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_po_three_way_match",
+      "domain": "purchase",
+      "version": "1.0.0",
+      "description": "Rekonsiliasi 3-way/4-way PO: membandingkan qty ListOrder, PurchaseOrderLine, TransferLine, ReceiptChecklist (qty_checklist), VendorBillInvoiceLine, dan LandedCost untuk mendeteksi selisih kuantitas atau tagihan supplier.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "order_ref": {
+            "type": "string",
+            "description": "Nomor atau ID purchase order"
+          },
+          "supplier_name": {
+            "type": "string",
+            "description": "Nama supplier"
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Tanggal PO awal (YYYY-MM-DD)"
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "Tanggal PO akhir (YYYY-MM-DD)"
+          },
+          "discrepancy_only": {
+            "type": "boolean",
+            "default": false,
+            "description": "Hanya tampilkan PO yang memiliki selisih qty/invoice"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20,
+            "description": "Jumlah maksimum PO yang dikembalikan"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0,
+            "description": "Offset pagination"
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "three way match",
+          "3-way match",
+          "rekonsiliasi po",
+          "selisih po",
+          "invoice sesuai po",
+          "checklist vs po",
+          "landed cost",
+          "list order vs po"
+        ],
+        "sample_queries": [
+          "apakah invoice supplier sesuai dengan PO dan penerimaan?",
+          "cek selisih antara qty list order, PO, dan barang diterima/checklist",
+          "tampilkan PO yang punya selisih penerimaan atau tagihan bulan ini"
+        ],
+        "negative_hints": "Untuk daftar PO biasa gunakan get_purchase_orders; untuk detail satu PO gunakan get_purchase_order_detail."
+      },
+      "usage_guidance": "Set discrepancy_only=true jika pengguna hanya meminta PO yang bermasalah atau memiliki selisih.",
+      "capabilities": {
+        "multi_company_mode": "fan_out",
+        "supports_relative_dates": true,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": "orders",
+        "erp_menu": "Purchase > Rekonsiliasi 3-Way PO",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_purchase_order_detail",
+      "domain": "purchase",
+      "version": "1.0.0",
+      "description": "Rincian satu purchase order, termasuk barang, kuantitas pesanan dan penerimaan dari checklist ERP, harga, dan tanggal penerimaan.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "order_ref": {
+            "type": "string",
+            "description": "Nomor atau ID purchase order"
+          }
+        },
+        "required": [
+          "order_ref"
+        ]
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "detail po",
+          "rincian purchase order",
+          "barang diterima",
+          "nomor po"
+        ],
+        "sample_queries": [
+          "lihat rincian PO/2026/001",
+          "berapa barang diterima di PO ini?",
+          "tampilkan barang dalam purchase order PO/2026/001"
+        ],
+        "negative_hints": "Untuk daftar PO gunakan get_purchase_orders."
+      },
+      "usage_guidance": "Isi order_ref dengan nomor atau ID purchase order yang spesifik.",
+      "capabilities": {
+        "multi_company_mode": "fan_out",
+        "supports_relative_dates": false,
+        "date_fields": [],
+        "document_probe": true,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": null,
+        "erp_menu": "Purchase > Purchase Orders",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_purchase_orders",
+      "domain": "purchase",
+      "version": "1.0.0",
+      "description": "Daftar purchase order berdasarkan supplier, produk, dan tanggal. Status penerimaan memakai checklist penerimaan seperti layar ERP.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "all"
+            ],
+            "default": "open",
+            "description": "Filter status PO: 'open' (belum selesai diterima) atau 'all' (semua)"
+          },
+          "search": {
+            "type": "string",
+            "description": "Nomor PO atau nama supplier"
+          },
+          "supplier_name": {
+            "type": "string",
+            "description": "Nama supplier"
+          },
+          "product_search": {
+            "type": "string",
+            "description": "Nama produk atau SKU"
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Tanggal awal PO (YYYY-MM-DD)"
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "Tanggal akhir PO (YYYY-MM-DD)"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20,
+            "description": "Batas jumlah PO"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0,
+            "description": "Offset pagination"
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "purchase order",
+          "po",
+          "pembelian",
+          "belum diterima",
+          "supplier",
+          "pesanan pembelian"
+        ],
+        "sample_queries": [
+          "PO apa saja yang belum selesai diterima?",
+          "daftar purchase order produk ini",
+          "cari PO supplier bulan ini"
+        ],
+        "negative_hints": "Untuk rincian satu PO gunakan get_purchase_order_detail."
+      },
+      "usage_guidance": "Default status='open' menampilkan PO yang penerimaannya belum selesai; set status='all' jika diminta seluruh PO.",
+      "capabilities": {
+        "multi_company_mode": "fan_out",
+        "supports_relative_dates": true,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": true,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": "orders",
+        "erp_menu": "Purchase > Purchase Orders",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_contacts",
+      "domain": "sales",
+      "version": "1.0.0",
+      "description": "Search and retrieve ERP contact details (name, phone, mobile, email, address, city, contact type, sales handler phone, and order summary). Supports filtering by sales channel (e.g. 'WA', 'Shopee'), purchased product/SKU, date range, and company_ids.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional list of authorized company IDs for cross-branch lookup."
+          },
+          "contact_id": {
+            "type": "integer",
+            "description": "Optional specific Contact ID."
+          },
+          "search": {
+            "type": "string",
+            "description": "Search contact name, phone, mobile, email, marketplace username, or address."
+          },
+          "channel_name": {
+            "type": "string",
+            "description": "Filter contacts with orders in this sales channel (e.g. 'WA', 'Shopee', 'TikTok')."
+          },
+          "product_search": {
+            "type": "string",
+            "description": "Filter contacts who ordered products matching SKU or product name."
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional start quotation_date (YYYY-MM-DD)."
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional end quotation_date (YYYY-MM-DD)."
+          },
+          "status": {
+            "type": "string",
+            "description": "Order status filter when filtering transactions: 'active', 'confirmed', 'quotation', 'cancel', 'all'."
+          },
+          "is_vendor": {
+            "type": "boolean",
+            "description": "Filter vendor contacts (True) vs customer contacts (False)."
+          },
+          "sort_by": {
+            "type": "string",
+            "enum": [
+              "recent",
+              "total_spent",
+              "orders_count"
+            ],
+            "default": "recent",
+            "description": "Sort mode: 'recent' (default), 'total_spent' (top buyers by spend), or 'orders_count'."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "description": "Max contacts to return (1-100, default 20)."
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Pagination offset (default 0)."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "contact",
+          "kontak",
+          "data kontak",
+          "detail contact",
+          "detail kontak",
+          "nomor hp",
+          "nomor wa",
+          "pelanggan",
+          "customer",
+          "supplier",
+          "kontak pembeli",
+          "buyer"
+        ],
+        "sample_queries": [
+          "cari kontak dan nomor WA pelanggan bernama Hendra",
+          "cek detail contact PT Cahaya Grafika dan sales PIC-nya",
+          "siapa pemilik nomor HP 08123456789 di master kontak",
+          "lihat alamat dan ringkasan quotation customer Budi"
+        ],
+        "negative_hints": "Bukan untuk mengecek status hutang/tagihan faktur vendor (gunakan get_vendor_bills) atau daftar sales order per periode (gunakan get_sales_orders)."
+      },
+      "usage_guidance": "Isi channel_name (mis. 'WA', 'Shopee') atau product_search jika filter kontak berdasarkan kanal/produk; gunakan sort_by='total_spent' untuk buyer terbesar.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": false,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": true,
+        "product_identifier_fields": [],
+        "paginated_list_key": "contacts",
+        "erp_menu": "Contacts > Master Kontak / Rekanan",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_customer_analytics",
+      "domain": "sales",
+      "version": "1.0.0",
+      "description": "Analyze confirmed customers using RFM, purchase dormancy, equal-period comparisons, or branch customer rankings. CRM follow-up data is not included.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional list of authorized company IDs."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "rfm",
+              "lapsed",
+              "period_comparison",
+              "branch_overview"
+            ],
+            "description": "Analytics mode: rfm, lapsed, period_comparison, or branch_overview."
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Start date filter (YYYY-MM-DD)."
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "End date filter (YYYY-MM-DD)."
+          },
+          "as_of_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Reference cutoff date for RFM/lapsed calculation (YYYY-MM-DD)."
+          },
+          "compare_date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Comparison period start date (YYYY-MM-DD)."
+          },
+          "compare_date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "Comparison period end date (YYYY-MM-DD)."
+          },
+          "compare_months": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 24,
+            "default": 3,
+            "description": "Number of months for equal-period comparison (default 3)."
+          },
+          "inactive_days": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Minimum days since last order to classify as lapsed."
+          },
+          "inactive_months": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Minimum months since last order to classify as lapsed."
+          },
+          "min_lifetime_spent": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Minimum lifetime spend filter."
+          },
+          "min_orders": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Minimum confirmed orders count filter."
+          },
+          "recency_thresholds": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Four ascending day cutoffs for RFM recency scoring."
+          },
+          "frequency_thresholds": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Four ascending order-count cutoffs for RFM frequency scoring."
+          },
+          "monetary_thresholds": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "Four ascending spend cutoffs for RFM monetary scoring."
+          },
+          "segment": {
+            "type": "string",
+            "enum": [
+              "loyal",
+              "potensial",
+              "baru",
+              "at_risk",
+              "dormant"
+            ],
+            "description": "Filter by RFM segment name."
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "all",
+              "increased",
+              "decreased",
+              "churned",
+              "new"
+            ],
+            "description": "Period comparison change direction filter."
+          },
+          "min_change_abs": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Minimum absolute spend change for period comparison."
+          },
+          "channel_name": {
+            "type": "string",
+            "description": "Filter by sales channel name (e.g. 'WA', 'Shopee')."
+          },
+          "brand": {
+            "type": "string",
+            "description": "Filter by sales brand."
+          },
+          "consolidate_customers": {
+            "type": "boolean",
+            "default": true,
+            "description": "Consolidate same customer across contact IDs (default true)."
+          },
+          "exclude_masked": {
+            "type": "boolean",
+            "default": false,
+            "description": "Exclude marketplace-masked customer records."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20,
+            "description": "Maximum customer rows to return (1-100)."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0,
+            "description": "Pagination offset."
+          },
+          "sort_by": {
+            "type": "string",
+            "enum": [
+              "lifetime_spent_desc",
+              "days_inactive_desc",
+              "orders_count_desc"
+            ],
+            "description": "Result sort order."
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "RFM",
+          "segmentasi customer",
+          "pelanggan dorman",
+          "customer lapsed",
+          "belum repeat",
+          "belum beli lagi",
+          "perubahan perilaku customer",
+          "bandingkan pembelian customer",
+          "customer baru dan lama per cabang",
+          "customer berisiko churn"
+        ],
+        "sample_queries": [
+          "kelompokkan customer berdasarkan recency frequency monetary",
+          "siapa customer yang belum membeli kembali 3 bulan",
+          "bandingkan pembelian customer 3 bulan ini dan sebelumnya",
+          "cabang dengan customer aktif dan baru tertinggi"
+        ],
+        "negative_hints": "Tidak menyediakan status follow-up CRM, aktivitas crm_team, atau rekomendasi SKU (gunakan get_customer_product_recommendations untuk produk)."
+      },
+      "usage_guidance": "Gunakan mode='rfm' untuk segmentasi, 'lapsed' untuk customer dorman, 'period_comparison' untuk perubahan antarperiode, atau 'branch_overview' untuk peringkat per cabang.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": true,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": true,
+        "product_identifier_fields": [],
+        "paginated_list_key": "customers",
+        "erp_menu": "Sales > Analitik Customer",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_customer_product_recommendations",
+      "domain": "sales",
+      "version": "1.0.0",
+      "description": "Suggest repeat and category cross-sell products using a customer's confirmed order history and current branch stock.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional list of authorized company IDs."
+          },
+          "customer_id": {
+            "type": "integer",
+            "description": "Specific customer Contact ID."
+          },
+          "customer_name": {
+            "type": "string",
+            "description": "Filter by customer name."
+          },
+          "search": {
+            "type": "string",
+            "description": "Search keyword matching customer name."
+          },
+          "inactive_days": {
+            "type": "integer",
+            "default": 90,
+            "description": "Minimum inactive days cutoff (default 90)."
+          },
+          "lookback_days": {
+            "type": "integer",
+            "default": 365,
+            "description": "Order history lookback window in days (default 365)."
+          },
+          "only_in_stock": {
+            "type": "boolean",
+            "default": true,
+            "description": "Only recommend products currently in stock (default true)."
+          },
+          "customer_limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "default": 5,
+            "description": "Max customers to evaluate (1-20)."
+          },
+          "product_limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "default": 5,
+            "description": "Max product recommendations per customer (1-20)."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "rekomendasi produk customer",
+          "tawarkan kembali",
+          "produk repeat",
+          "produk yang biasa dibeli",
+          "cross sell pelanggan",
+          "produk untuk customer lapsed",
+          "peluang follow up customer"
+        ],
+        "sample_queries": [
+          "produk apa yang relevan ditawarkan kembali ke customer ini",
+          "rekomendasi produk untuk pelanggan lama yang sudah tidak transaksi",
+          "cek stok produk repeat untuk customer bernilai tinggi"
+        ],
+        "negative_hints": "Bukan untuk daftar SKU populer yang kosong di cabang (gunakan get_frequently_bought_out_of_stock); status follow-up CRM tidak tersedia."
+      },
+      "usage_guidance": "Isi customer_name/customer_id untuk pelanggan tertentu, atau kosongkan untuk rekomendasi top lapsed customer dengan stok tersedia.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": false,
+        "date_fields": [],
+        "document_probe": false,
+        "sales_hq_probe": true,
+        "product_identifier_fields": [],
+        "paginated_list_key": null,
+        "erp_menu": "Sales > Rekomendasi Produk Customer",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_sales_order_detail",
+      "domain": "sales",
+      "version": "1.0.0",
+      "description": "Retrieve comprehensive details for a specific Sales Order or Quotation. Accepts order_ref matching SO number (e.g. 'SO/2026/001'), database ID, marketplace invoice number (e.g. 'INV/...'), or delivery AWB tracking resi.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "order_ref": {
+            "type": "string",
+            "description": "Order reference identifier: SO number, database ID, marketplace invoice number, or courier AWB resi."
+          }
+        },
+        "required": [
+          "order_ref"
+        ]
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "detail so",
+          "rincian order",
+          "cek order",
+          "status pesanan",
+          "detail pesanan",
+          "resi so",
+          "resi pesanan",
+          "nomor so"
+        ],
+        "sample_queries": [
+          "cek detail pesanan MS/SO/0585308",
+          "lihat rincian item, diskon, dan resi AWB untuk SO/2026/00912",
+          "lacak detail order berdasarkan nomor resi SPXID04819283",
+          "tampilkan isi barang dan kurir dari invoice INV/2026/04/123"
+        ],
+        "negative_hints": "Bukan untuk daftar banyak pesanan penjualan dalam satu periode (gunakan get_sales_orders) atau diagnosa khusus reservasi Pesanan Kilat Shopee (gunakan get_kilat_order_diagnostics)."
+      },
+      "usage_guidance": "Isi order_ref dengan nomor SO (SO/...), ID database, invoice marketplace (INV/...), atau resi AWB.",
+      "capabilities": {
+        "multi_company_mode": "fan_out",
+        "supports_relative_dates": false,
+        "date_fields": [],
+        "document_probe": true,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": null,
+        "erp_menu": "Sales > Sales Orders",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_sales_orders",
+      "domain": "sales",
+      "version": "1.0.0",
+      "description": "Search, filter, sort, and list Sales Orders and Quotations for one or more companies. Filterable by date range, order status (confirmed, active, quotation, cancel, all), customer name, sales channel, product/SKU keyword, min/max amount, or search keywords.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional list of authorized company IDs for cross-branch query."
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional start date filter (YYYY-MM-DD)."
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional end date filter (YYYY-MM-DD)."
+          },
+          "status": {
+            "type": "string",
+            "description": "Status filter: 'confirmed' (default: Sales Order, Invoiced, Paid), 'active' (non-cancelled: Quotation, Sales Order, Invoiced, Paid), 'quotation' (draft pipeline), 'cancel', 'all', or specific status.",
+            "default": "confirmed"
+          },
+          "customer_name": {
+            "type": "string",
+            "description": "Optional partial customer name filter."
+          },
+          "customer_id": {
+            "type": "integer",
+            "description": "Optional customer Contact ID."
+          },
+          "type_customer": {
+            "type": "string",
+            "description": "Filter klasifikasi Customer Baru/CB atau Customer Lama/CL."
+          },
+          "brand": {
+            "type": "string",
+            "description": "Filter merek penjualan."
+          },
+          "channel_name": {
+            "type": "string",
+            "description": "Optional sales channel name (e.g. 'WA', 'Shopee', 'Tokopedia')."
+          },
+          "product_search": {
+            "type": "string",
+            "description": "Optional product name or SKU keyword filter across order line items."
+          },
+          "search": {
+            "type": "string",
+            "description": "Free search keyword matching SO number, alias, resi, or customer name."
+          },
+          "min_amount": {
+            "type": "number",
+            "description": "Optional minimum total amount filter."
+          },
+          "max_amount": {
+            "type": "number",
+            "description": "Optional maximum total amount filter."
+          },
+          "sort_by": {
+            "type": "string",
+            "enum": [
+              "date_desc",
+              "amount_desc",
+              "amount_asc"
+            ],
+            "default": "date_desc",
+            "description": "Sort order: 'date_desc' (default), 'amount_desc', or 'amount_asc'."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "description": "Number of records to return (default 20, max 100)."
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Pagination offset (default 0)."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "sales order",
+          "so",
+          "pesanan penjualan",
+          "daftar order",
+          "order penjualan",
+          "quotation",
+          "penawaran penjualan"
+        ],
+        "sample_queries": [
+          "tampilkan daftar sales order hari ini di Mainstore",
+          "cek pesanan penjualan atas nama pelanggan PT Maju Jaya",
+          "daftar quotation penawaran yang masih draft minggu ini",
+          "cari list SO terbaru dengan nilai terbesar bulan ini"
+        ],
+        "negative_hints": "Bukan untuk rincian baris item satu nomor SO spesifik (gunakan get_sales_order_detail) atau monitoring SLA batas kirim, resi AWB kosong, dan status mismatch khusus platform marketplace (gunakan get_marketplace_orders)."
+      },
+      "usage_guidance": "Default status='confirmed' menampilkan SO/Invoiced/Paid; set status='quotation' untuk draft penawaran atau 'active' untuk semua non-cancel.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": false,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": true,
+        "sales_hq_probe": true,
+        "product_identifier_fields": [],
+        "paginated_list_key": "orders",
+        "erp_menu": "Sales > Sales Orders",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_sales_summary",
+      "domain": "sales",
+      "version": "1.0.0",
+      "description": "Retrieve executive sales performance summary and revenue metrics for one or more companies. Calculates confirmed realized revenue (omzet), order volume, Average Order Value (AOV), unconfirmed quotation pipeline, cancellation stats, channel breakdown, monthly breakdown, and branch breakdown.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional list of authorized company IDs for cross-branch summary."
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional start date filter (YYYY-MM-DD)."
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional end date filter (YYYY-MM-DD)."
+          },
+          "channel": {
+            "type": "string",
+            "description": "Optional sales channel filter (e.g. 'Shopee', 'Tokopedia', 'Offline Store')."
+          },
+          "status": {
+            "type": "string",
+            "description": "Optional status filter ('confirmed' default, 'all', 'quotation', 'cancel').",
+            "default": "confirmed"
+          },
+          "include_customer_metrics": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include active, new (CB), and repeat (CL) customer metrics."
+          },
+          "include_product_mix": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include sales brand and product category mix breakdown."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "omzet",
+          "omset",
+          "total penjualan",
+          "ringkasan penjualan",
+          "performa sales",
+          "summary sales",
+          "laporan omzet",
+          "customer aktif",
+          "pelanggan baru",
+          "customer baru",
+          "type customer",
+          "CB",
+          "CL",
+          "brand",
+          "lintas merek"
+        ],
+        "sample_queries": [
+          "berapa total omzet penjualan semua cabang bulan ini",
+          "cek ringkasan performa sales dan AOV minggu lalu",
+          "bandingkan omset Shopee, Tokopedia, dan offline di Surabaya",
+          "lihat summary penjualan dan pipeline quotation hari ini"
+        ],
+        "negative_hints": "Bukan untuk RFM, customer dorman, perilaku customer antarperiode (gunakan get_customer_analytics), laporan akuntansi laba rugi/HPP (gunakan get_profit_and_loss), atau ranking SKU terlaris (gunakan get_top_selling_products)."
+      },
+      "usage_guidance": "Set include_customer_metrics=true untuk metrik customer aktif/baru (CB/CL) dan include_product_mix=true untuk breakdown merek/kategori.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": true,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": false,
+        "product_identifier_fields": [],
+        "paginated_list_key": null,
+        "erp_menu": "Sales > Laporan Penjualan",
+        "emits_entity_links": false
+      }
+    },
+    {
+      "name": "get_top_selling_products",
+      "domain": "sales",
+      "version": "1.0.0",
+      "description": "Retrieve top selling products ranked by revenue (omzet) for a company within an optional date range from confirmed sales orders.",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "company_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Optional list of authorized company IDs."
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional start date (YYYY-MM-DD)."
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional end date (YYYY-MM-DD)."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 10,
+            "description": "Number of top products to return (default 10, max 100)."
+          },
+          "search": {
+            "type": "string",
+            "description": "Optional keyword search for product name or SKU."
+          },
+          "channel_name": {
+            "type": "string",
+            "description": "Optional sales channel name filter (e.g. 'WA', 'Shopee')."
+          },
+          "sort_by": {
+            "type": "string",
+            "default": "revenue",
+            "description": "Sort ranking metric: 'revenue' (default) or 'qty' (units sold)."
+          },
+          "group_by": {
+            "type": "string",
+            "enum": [
+              "combined",
+              "per_branch"
+            ],
+            "description": "Gunakan 'combined' (default) untuk gabungan seluruh cabang, atau 'per_branch' untuk top produk masing-masing cabang."
+          },
+          "include_branch_breakdown": {
+            "type": "boolean",
+            "default": false,
+            "description": "If true, include per-branch qty and revenue distribution ('by_branch') for each returned product."
+          }
+        },
+        "required": []
+      },
+      "is_write": false,
+      "required_permission": null,
+      "retrieval": {
+        "keywords": [
+          "terlaris",
+          "top selling",
+          "best seller",
+          "omzet produk",
+          "penjualan tertinggi",
+          "penjualan terbanyak",
+          "penjualan"
+        ],
+        "sample_queries": [
+          "10 produk paling laris bulan ini di Mainstore",
+          "cek top selling products berdasarkan omzet minggu lalu",
+          "barang best seller cabang Surabaya tahun ini",
+          "ranking produk dengan volume penjualan tertinggi"
+        ],
+        "negative_hints": "Bukan untuk analisis perputaran stok/dead stock/rekomendasi restock gudang (gunakan get_inventory_velocity_forecast) atau ringkasan total omzet keseluruhan tanpa ranking produk (gunakan get_sales_summary)."
+      },
+      "usage_guidance": "Gunakan group_by='per_branch' untuk ranking top produk per cabang, atau include_branch_breakdown=true untuk distribusi per cabang.",
+      "capabilities": {
+        "multi_company_mode": "native",
+        "supports_relative_dates": false,
+        "date_fields": [
+          "date_from",
+          "date_to"
+        ],
+        "document_probe": false,
+        "sales_hq_probe": true,
+        "product_identifier_fields": [],
+        "paginated_list_key": null,
+        "erp_menu": "Sales > Top Selling Products",
+        "emits_entity_links": false
+      }
+    }
+  ]
+}

@@ -45,7 +45,7 @@ _CAPABILITY_PERMISSIONS: tuple[tuple[re.Pattern[str], tuple[str, ...]], ...] = (
     (re.compile(r"\b(?:jurnal|buku\s+besar|general\s+ledger|gl)\b", re.I), ("get_journal_entries", "get_general_ledger")),
     (re.compile(r"\b(?:rekonsiliasi|rekening\s+koran|bank\s+recon)\b", re.I), ("get_bank_reconciliation_summary", "reconcile_bank_statement")),
     (re.compile(r"\b(?:vendor\s+bill|tagihan\s+vendor|tagihan\s+supplier|hutang\s+vendor)\b", re.I), ("get_vendor_bills",)),
-    (re.compile(r"\b(?:faktur\s+pembelian|voucher\s+pembelian)\b", re.I), ("fetch_vendor_invoices",)),
+    (re.compile(r"\b(?:faktur\s+pembelian|voucher\s+pembelian)\b", re.I), ("get_journal_entries", "get_vendor_bills")),
     (re.compile(r"\b(?:stok\s+opname|stock\s+adjustment|penyesuaian\s+stok)\b", re.I), ("get_stock_adjustments",)),
     (re.compile(r"\b(?:scrap|barang\s+rusak|pemusnahan)\b", re.I), ("get_scrap_records",)),
 )

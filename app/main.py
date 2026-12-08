@@ -80,10 +80,24 @@ async def lifespan(app: FastAPI):
                 _BACKGROUND_TASKS.add(init_vec_task)
                 init_vec_task.add_done_callback(_on_background_task_done)
 
-                if settings.DYNAMIC_TOOL_RETRIEVAL_ENABLED:
+                if settings.DYNAMIC_TOOL_RETRIEVAL_ENABLED and not settings.TOOL_CATALOG_DISCOVERY_ENABLED:
                     init_task = loop.create_task(initialize_default_tool_catalog())
                     _BACKGROUND_TASKS.add(init_task)
                     init_task.add_done_callback(_on_background_task_done)
+
+            if not is_test_env and settings.TOOL_CATALOG_DISCOVERY_ENABLED:
+                for agent_id in app.state.agent_registry.list_agents():
+                    provider = app.state.agent_registry.get(agent_id).tool_provider
+                    if provider is None:
+                        continue
+
+                    async def _sync_and_poll(cat_provider=provider) -> None:
+                        await cat_provider.sync_once()
+                        await cat_provider.run_periodic_sync()
+
+                    sync_task = loop.create_task(_sync_and_poll())
+                    _BACKGROUND_TASKS.add(sync_task)
+                    sync_task.add_done_callback(_on_background_task_done)
     except Exception as exc:
         logger.debug("Background pre-warm or catalog sync skipped during lifespan initialization: %s", exc)
 
@@ -168,6 +182,7 @@ async def readiness_check(request: Request):
     is_ready = llm_configured and erp_configured
     registry = _get_app_agent_registry(request.app)
     agents_registered = registry.list_agents()
+    catalog_status = _collect_catalog_status(registry, agents_registered)
 
     payload = {
         "status": "ready" if is_ready else "degraded",
@@ -178,6 +193,7 @@ async def readiness_check(request: Request):
             "rag_enabled": any(registry.get(agent_id).enable_rag for agent_id in agents_registered),
             "vector_db_configured": vector_db_configured,
             "agents_registered": list(agents_registered),
+            **catalog_status,
         },
     }
     return JSONResponse(
@@ -186,12 +202,52 @@ async def readiness_check(request: Request):
     )
 
 
+@app.post("/api/v1/internal/catalog/refresh", include_in_schema=False)
+async def refresh_tool_catalog_endpoint(
+    request: Request,
+    x_internal_service_key: Annotated[str | None, Header(alias="X-Internal-Service-Key")] = None,
+):
+    """Trigger immediate manifest refresh for agents configured with a DynamicToolCatalogProvider."""
+    _verify_service_key(x_internal_service_key)
+    registry = _get_app_agent_registry(request.app)
+    results = {}
+    for agent_id in registry.list_agents():
+        provider = registry.get(agent_id).tool_provider
+        if provider is not None:
+            results[agent_id] = await provider.sync_once()
+    if not results:
+        return {"status": "disabled", "detail": "No dynamic tool catalog provider configured."}
+    if len(results) == 1:
+        agent_id, summary = next(iter(results.items()))
+        return {"agent_id": agent_id, **summary}
+    return {"status": "ok", "agents": results}
+
+
 @app.get("/metrics", include_in_schema=False)
 async def metrics_endpoint(
     x_internal_service_key: Annotated[str | None, Header(alias="X-Internal-Service-Key")] = None,
 ) -> Response:
     _verify_service_key(x_internal_service_key)
     return Response(metrics.render(), media_type="text/plain; version=0.0.4; charset=utf-8")
+
+
+def _collect_catalog_status(registry: AgentRegistry, agent_ids: tuple[str, ...]) -> dict[str, Any]:
+    for agent_id in agent_ids:
+        provider = registry.get(agent_id).tool_provider
+        if provider is not None:
+            info = provider.status()
+            return {
+                "catalog_sync_state": info["sync_state"],
+                "catalog_hash": info["catalog_hash"],
+                "catalog_tools_count": info["tools_count"],
+                "catalog_quarantined_count": len(info.get("quarantined_tools") or {}),
+            }
+    return {
+        "catalog_sync_state": "disabled",
+        "catalog_hash": None,
+        "catalog_tools_count": None,
+        "catalog_quarantined_count": 0,
+    }
 
 
 def _get_app_agent_registry(application: FastAPI) -> AgentRegistry:

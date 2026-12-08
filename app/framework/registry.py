@@ -10,11 +10,12 @@ class AgentRegistry:
     def register(self, spec: AgentSpec) -> None:
         if spec.agent_id in self._agents:
             raise ValueError(f"Agent already registered: {spec.agent_id}")
-        connector_names = {tool.connector for tool in spec.tools if tool.connector is not None}
+        tools = spec.resolve_tools()
+        connector_names = {tool.connector for tool in tools if tool.connector is not None}
         supported = {name: set(spec.connectors[name].get_supported_tools()) for name in connector_names}
-        for tool in spec.tools:
+        for tool in tools:
             advertised = supported.get(tool.connector)
-            if advertised and tool.name not in advertised:
+            if advertised and spec.tool_provider is None and tool.name not in advertised:
                 raise ValueError(f"Connector {tool.connector} does not support tool {tool.name}")
         self._agents[spec.agent_id] = spec
 

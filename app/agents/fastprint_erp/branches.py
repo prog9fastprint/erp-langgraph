@@ -6,7 +6,7 @@ multi-company rollup keywords, and branch scope resolution shared across
 router, extractor, tool_node, synthesizer, and workflow.
 """
 import re
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 try:
     from langchain_core.messages import HumanMessage
 except ImportError:
@@ -463,7 +463,6 @@ def resolve_sticky_branch_from_history(
 TOOL_MENU_MAP: Dict[str, str] = {
     # Accounting
     "get_journal_entries": "Accounting > Jurnal Transaksi",
-    "fetch_vendor_invoices": "Accounting > Vendor Bills",
     "get_vendor_bills": "Accounting > Vendor Bills",
     "get_account_balance": "Accounting > Chart of Accounts (Bagan Akun)",
     "get_general_ledger": "Accounting > Buku Besar (General Ledger)",
@@ -511,11 +510,34 @@ TOOL_MENU_MAP: Dict[str, str] = {
 }
 
 
-def get_tool_erp_menu(tool_name: Optional[str]) -> str:
-    """Return canonical ERP navigation menu string for a given tool name."""
+def get_tool_erp_menu(
+    tool_name: Optional[str],
+    capabilities: Optional[Mapping[str, Any]] = None,
+) -> str:
+    """Return canonical ERP navigation menu string from capabilities or legacy TOOL_MENU_MAP."""
+    if isinstance(capabilities, Mapping):
+        cap_menu = str(capabilities.get("erp_menu") or "").strip()
+        if cap_menu:
+            return cap_menu
     if not tool_name:
         return "Menu Transaksi Terkait"
     return TOOL_MENU_MAP.get(str(tool_name).strip(), "Menu Transaksi Terkait")
+
+
+def sync_companies_from_manifest(companies: Iterable[Dict[str, Any]]) -> Dict[int, str]:
+    """Merge active ERP companies into branch maps while keeping existing abbreviation aliases."""
+    updated: Dict[int, str] = {}
+    for item in companies or ():
+        if not isinstance(item, dict):
+            continue
+        cid = item.get("id")
+        name = str(item.get("name") or "").strip()
+        if type(cid) is not int or cid <= 0 or not name:
+            continue
+        COMPANY_NAME_MAP[cid] = name
+        BRANCH_COMPANY_MAP[name.casefold()] = cid
+        updated[cid] = name
+    return updated
 
 
 __all__ = [

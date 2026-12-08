@@ -149,6 +149,18 @@ class Settings(BaseSettings):
     TOOL_CATALOG_TABLE_NAME: str = Field(default="ai_tool_catalog", validation_alias="TOOL_CATALOG_TABLE_NAME")
     TOOL_RETRIEVAL_TOP_K: int = Field(default=8, validation_alias="TOOL_RETRIEVAL_TOP_K")
     TOOL_RETRIEVAL_DISTANCE_THRESHOLD: float = Field(default=0.72, validation_alias="TOOL_RETRIEVAL_DISTANCE_THRESHOLD")
+    TOOL_CATALOG_DISCOVERY_ENABLED: bool = Field(
+        default=False, validation_alias="TOOL_CATALOG_DISCOVERY_ENABLED"
+    )
+    TOOL_CATALOG_REFRESH_INTERVAL_SEC: int = Field(
+        default=120, ge=5, validation_alias="TOOL_CATALOG_REFRESH_INTERVAL_SEC"
+    )
+    TOOL_CATALOG_HTTP_TIMEOUT_SEC: float = Field(
+        default=5.0, gt=0, validation_alias="TOOL_CATALOG_HTTP_TIMEOUT_SEC"
+    )
+    TOOL_CATALOG_LKG_PATH: Optional[str] = Field(
+        default=None, validation_alias="TOOL_CATALOG_LKG_PATH"
+    )
 
     # 7. Hybrid Semantic NLU Router & Shadow Rollout
     NLU_ROUTER_MODE: Literal["legacy_regex", "semantic_llm", "shadow"] = Field(

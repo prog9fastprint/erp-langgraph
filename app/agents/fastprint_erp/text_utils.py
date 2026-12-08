@@ -196,10 +196,13 @@ _KNOWN_RECORD_ATTRS = {
 }
 
 
-def resolve_tool_record_count(tool_result: Any) -> int:
+def resolve_tool_record_count(
+    tool_result: Any,
+    capabilities: Optional[Dict[str, Any]] = None,
+) -> int:
     """
     Compute total record count found in ERP tool response envelope.
-    Handles error payloads, paginated counts, collections, nested data, and aggregate summaries.
+    Prefers `_meta.record_count` and `capabilities.paginated_list_key` before legacy fallbacks.
     """
     if tool_result is None:
         return 0
@@ -226,6 +229,15 @@ def resolve_tool_record_count(tool_result: Any) -> int:
         if isinstance(alerts_list, list) and len(alerts_list) > 0:
             return len(alerts_list)
         return 1
+
+    meta = tool_result.get("_meta")
+    if isinstance(meta, dict):
+        rc = meta.get("record_count")
+        if rc is not None and not isinstance(rc, bool):
+            try:
+                return max(0, int(rc))
+            except (ValueError, TypeError):
+                pass
 
     for count_key in _RECORD_COUNT_KEYS:
         val = tool_result.get(count_key)
@@ -268,6 +280,19 @@ def resolve_tool_record_count(tool_result: Any) -> int:
         except (ValueError, TypeError):
             pass
 
+    cap_list_key = capabilities.get("paginated_list_key") if isinstance(capabilities, dict) else None
+    if isinstance(cap_list_key, str) and cap_list_key.strip():
+        cap_collection = tool_result.get(cap_list_key.strip())
+        if isinstance(cap_collection, list):
+            if len(cap_collection) > 0:
+                return len(cap_collection)
+            summary_blk = tool_result.get("summary")
+            if isinstance(summary_blk, dict) and any(
+                int(summary_blk.get(sk) or 0) > 0 for sk in _CLEAN_AUDIT_SCANNED_KEYS
+            ):
+                return 1
+            return 0
+
     for list_key in _COLLECTION_LIST_KEYS:
         collection = tool_result.get(list_key)
         if isinstance(collection, list):
@@ -292,7 +317,7 @@ def resolve_tool_record_count(tool_result: Any) -> int:
         return 1
 
     if "data" in tool_result and isinstance(tool_result["data"], (dict, list)):
-        return resolve_tool_record_count(tool_result["data"])
+        return resolve_tool_record_count(tool_result["data"], capabilities=capabilities)
 
     if any(k in _BALANCE_METRIC_KEYS for k in tool_result.keys()):
         has_value = any(

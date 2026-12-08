@@ -402,7 +402,7 @@ class TestStateOrchestrationAndApiEntityLinks(unittest.IsolatedAsyncioTestCase):
             },
             "multi_tool_results": {
                 "get_account_balance_0": {"accounts": [{"account_id": 5, "account_code": "1101.001"}]},
-                "fetch_vendor_invoices": {"entries": [{"id": 77, "number": "BILL/77", "type_vendor_bill": "Purchase Order"}]},
+                "get_journal_entries": {"entries": [{"id": 77, "number": "BILL/77", "type_vendor_bill": "Purchase Order"}]},
             },
             "tool_result": {"products": [{"id": 12, "code": "SKU-12"}]},
         }
