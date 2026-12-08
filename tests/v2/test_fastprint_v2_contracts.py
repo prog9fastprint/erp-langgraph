@@ -7,9 +7,12 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 
 from app.agents.fastprint_erp.agent import build_fastprint_agent
+from app.agents.fastprint_erp.sources import collect_fastprint_sources
 from app.core.config import settings
 from app.core.rate_limit import chat_rate_limiter
 from app.framework.graph.engine import arun_agent
+from app.framework.graph.sources import render_sources
+from app.framework.spec import ToolDefinition
 from app.main import app
 from app.schemas.chat import ChatResponse
 
@@ -156,7 +159,7 @@ class FastPrintV2Contracts(unittest.TestCase):
 
         self.erp.side_effect = erp_delay
         self.model.ainvoke.side_effect = [
-            _call("get_journal_entries", user_token="do-not-leak", limit=1),
+            _call("get_journal_entries", user_token="do-not-leak", limit=1, offset=2, journal_id=15, status="post"),
             AIMessage(content='Jurnal `BSH/2026/02010`.\n```json:followups\n'
                               '[{"label":"Jurnal","query":"get_journal_entries"}]\n```\n'
                               '```json:sources\n[1]\n```'),
@@ -179,6 +182,12 @@ class FastPrintV2Contracts(unittest.TestCase):
         self.assertEqual(complete["entity_links"][0]["company_id"], 3)
         self.assertEqual(complete["sources"][0]["url"], complete["entity_links"][0]["url"])
         self.assertEqual(complete["sources"][0]["section"], "BSH/2026/02010")
+        self.assertEqual(complete["sources"][0]["filters"]["ID jurnal"], 15)
+        self.assertIn("Jurnal Transaksi (BSH/2026/02010)", complete["final_answer"])
+        self.assertIn("Status sudah dibukukan", complete["final_answer"])
+        self.assertIn("Maksimal 1 hasil", complete["final_answer"])
+        for technical_term in ("Accounting", "ID jurnal", "Offset"):
+            self.assertNotIn(technical_term, complete["final_answer"])
         self.assertEqual(complete["table_query_meta"]["total_count"], 5)
         self.assertNotIn("get_journal_entries", complete["suggested_followups"][0]["query"])
         plain = self.chat("Tampilkan jurnal")
@@ -265,6 +274,8 @@ class FastPrintV2Contracts(unittest.TestCase):
         first = self.chat("Kenapa laba bersih turun?", thread_id="source-history").json()
         self.assertEqual(len(first["sources"]), 1)
         self.assertEqual(first["sources"][0]["filters"]["Mulai"], "2026-01-01")
+        self.assertIn("Laporan Laba Rugi · Head Office · Periode 1 Januari 2026 sampai 31 Januari 2026",
+                      first["final_answer"])
         self.assertNotIn("json:sources", first["final_answer"])
         second = self.chat("Ringkas jawaban tadi", thread_id="source-history").json()
         self.assertTrue(second["sources"][0]["from_previous_answer"])
@@ -284,7 +295,7 @@ class FastPrintV2Contracts(unittest.TestCase):
             AIMessage(content="Jurnal kosong. Ikuti SOP retur.\n\n```json:sources\n[1, 2]\n```"),
         ]
         knowledge = {"results": [{
-            "title": "SOP Retur", "content": "Ajukan retur melalui bagian penjualan.",
+            "title": "SOP Retur (Part 2)", "content": "Ajukan retur melalui bagian penjualan.",
             "metadata": {"chunk_index": 2, "source_url": "//invalid.example/sop"},
         }]}
         with patch("app.framework.rag.KnowledgeSearch.execute", return_value=knowledge):
@@ -297,6 +308,27 @@ class FastPrintV2Contracts(unittest.TestCase):
         self.assertEqual(erp["filters"]["Mulai"], "2026-01-01")
         self.assertEqual((sop["label"], sop["section"], sop["url"]), ("SOP Retur", "Bagian 2", None))
         self.assertIn("SOP Retur (Bagian 2)", state["final_answer"])
+
+    def test_new_tools_without_menu_use_readable_source_labels(self):
+        schema = {"type": "object"}
+        for domain, expected in (("inventory", "Data persediaan ERP"), ("new_domain", "Data ERP")):
+            with self.subTest(domain=domain):
+                tool = ToolDefinition("get_new_tool", "Technical description", domain=domain, json_schema=schema)
+                source, = collect_fastprint_sources(tool, {}, {"company_id": 3}, {"authorized_company_ids": [3]})
+                self.assertEqual(source["label"], expected)
+
+    def test_source_uses_the_warehouse_name_for_the_matched_branch(self):
+        tool = ToolDefinition("get_stock_level", "Stok", domain="inventory", json_schema={"type": "object"})
+        link = {"type": "warehouse", "id": 15, "url": "/inventory/warehouse/15/edit/"}
+        result = {"company_id": 3, "_meta": {"entity_links": [
+            {**link, "label": "Gudang cabang lain", "company_id": 4},
+            {**link, "label": "Gudang Utama", "company_id": 3},
+        ]}}
+        sources = collect_fastprint_sources(tool, {"warehouse_id": 15}, result, {"authorized_company_ids": [3]})
+        answer = render_sources(sources)
+        self.assertIn("Gudang Utama", answer)
+        self.assertNotIn("Gudang cabang lain", answer)
+        self.assertNotIn("ID gudang", answer)
 
     def test_antarcabang_query_uses_all_authorized_companies(self):
         self.erp.side_effect = [{"transfers": []}, {"transfers": []}]

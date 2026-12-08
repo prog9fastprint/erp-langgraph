@@ -2,9 +2,34 @@
 
 import json
 import re
+from datetime import date
 from html import escape
 
 from app.framework.graph.streaming import _SOURCES
+
+
+_MONTH_NAMES = (
+    "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+    "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+)
+_DATE_RANGES = (("Periode", "Mulai", "Sampai"), ("Periode pembanding", "Pembanding mulai", "Pembanding sampai"))
+_STATUS_LABELS = {
+    "all": "semua", "post": "sudah dibukukan", "posted": "sudah dibukukan", "draft": "draf",
+    "cancel": "dibatalkan", "canceled": "dibatalkan", "cancelled": "dibatalkan",
+    "paid": "lunas", "unpaid": "belum lunas", "open": "masih terbuka", "overdue": "lewat jatuh tempo",
+    "due_soon": "segera jatuh tempo", "process": "sedang diproses", "in progress": "sedang diproses",
+    "arrived": "sudah tiba", "indent": "inden", "accepted": "diterima", "pending": "menunggu",
+    "waiting": "menunggu", "done": "selesai", "not_done": "belum selesai",
+}
+_FILTER_VALUE_LABELS = {
+    "Status": _STATUS_LABELS, "Status dokumen": _STATUS_LABELS, "Status pesanan": _STATUS_LABELS,
+    "Jenis akun": {
+        "bank and cash": "bank dan kas", "receivable": "piutang", "payable": "utang",
+        "revenue": "pendapatan", "expense": "beban",
+    },
+    "Pengelompokan": {"per_branch": "per cabang", "consolidated": "gabungan", "combined": "gabungan"},
+}
+_TECHNICAL_FILTERS = {"Offset", "Mode laporan", "Urutan", "Rincian per cabang"}
 
 
 def select_sources(text: str, candidates: list[tuple[dict, str]]) -> list[dict]:
@@ -53,19 +78,74 @@ def _display(value) -> str:
     return _markdown(value)
 
 
+def _display_date(value) -> str:
+    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        try:
+            day = date.fromisoformat(value)
+        except ValueError:
+            pass
+        else:
+            return f"{day.day} {_MONTH_NAMES[day.month - 1]} {day.year}"
+    return _display(value)
+
+
+def _source_details(source: dict) -> list[str]:
+    branches = source.get("branches", [])
+    details = [", ".join(_markdown(branch) for branch in branches)] if branches else []
+    filters = dict(source.get("filters", {}))
+    for title, start_key, end_key in _DATE_RANGES:
+        start = filters.pop(start_key, None)
+        end = filters.pop(end_key, None)
+        if start and end:
+            details.append(f"{title} {_display_date(start)} sampai {_display_date(end)}")
+        elif start or end:
+            boundary = "sejak" if start else "sampai"
+            details.append(f"{title} {boundary} {_display_date(start or end)}")
+    section = source.get("section")
+    for key, value in filters.items():
+        if key.startswith("ID ") or key in _TECHNICAL_FILTERS or value in ("", [], None):
+            continue
+        if value == section and key in {
+            "Pencarian", "Nomor jurnal", "Nomor dokumen", "Referensi pesanan", "Kode", "SKU",
+            "Gudang", "Lokasi", "Lokasi asal", "Produk", "Akun", "Jurnal",
+        }:
+            continue
+        if key in {"Per tanggal", "Tanggal"}:
+            details.append(f"{key} {_display_date(value)}")
+        elif key == "Batas hasil":
+            details.append(f"Maksimal {_display(value)} hasil")
+        elif key == "Hanya saldo nonnol":
+            if value is True:
+                details.append("Hanya akun dengan saldo atau mutasi")
+        elif key == "Termasuk data terhapus":
+            if value is True:
+                details.append("Termasuk data terhapus")
+        else:
+            if isinstance(value, str):
+                value = _FILTER_VALUE_LABELS.get(key, {}).get(value.casefold(), value)
+            details.append(f"{_markdown(key)} {_display(value)}")
+    if source.get("from_previous_answer"):
+        details.append("Menggunakan hasil pengecekan sebelumnya")
+    return details
+
+
 def render_sources(sources: list[dict]) -> str:
     if not sources:
         return ""
-    lines = ["\n\n**Sumber**\n"]
+    lines = []
     for source in sources:
-        label = _markdown(source["label"])
-        if section := source.get("section"):
+        raw_label = source["label"]
+        section = source.get("section")
+        if source["kind"] == "erp":
+            raw_label = raw_label.rsplit(">", 1)[-1].strip()
+        elif source["kind"] == "knowledge" and (part := re.search(r"\s+\(Part (\d+)\)$", raw_label, re.IGNORECASE)):
+            raw_label = raw_label[:part.start()]
+            section = section or f"Bagian {part[1]}"
+        label = _markdown(raw_label)
+        if section:
             label += f" ({_markdown(section)})"
         if url := source.get("url"):
             label = f"[{label}](<{url}>)"
-        details = [_markdown(branch) for branch in source.get("branches", [])]
-        details.extend(f"{_markdown(key)} {_display(value)}" for key, value in source.get("filters", {}).items())
-        if source.get("from_previous_answer"):
-            details.append("Menggunakan hasil pengecekan sebelumnya")
+        details = _source_details(source)
         lines.append(f"- {label}" + (" · " + " · ".join(details) if details else ""))
-    return "\n".join(lines)
+    return "\n\n**Sumber**\n\n" + "\n".join(dict.fromkeys(lines))

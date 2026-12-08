@@ -1,5 +1,7 @@
 """User-facing references for the ERP data and knowledge fed into an answer."""
 
+import re
+
 from app.agents.fastprint_erp.branches import COMPANY_NAME_MAP, get_tool_erp_menu
 from app.agents.fastprint_erp.entity_links import build_entity_links_for_tool, is_safe_erp_path
 from app.framework.spec import KNOWLEDGE_TOOL_NAME, ToolDefinition
@@ -23,6 +25,51 @@ _FILTER_LABELS = {
     "offset": "Offset", "group_by": "Pengelompokan", "sort_by": "Urutan", "mode": "Mode laporan",
     "channel": "Kanal", "channel_filter": "Filter kanal", "category": "Kategori", "order_status": "Status pesanan",
     "include_branch_breakdown": "Rincian per cabang", "include_deleted": "Termasuk data terhapus",
+    "warehouse_name": "Gudang", "vendor_name": "Pemasok", "customer_name": "Pelanggan",
+    "journal_name": "Jurnal", "bank_name": "Bank", "account_name": "Nama akun",
+}
+
+_MENU_LABELS = {
+    "Chart of Accounts (Bagan Akun)": "Bagan Akun",
+    "Buku Besar (General Ledger)": "Buku Besar",
+    "Vendor Bills": "Tagihan Pemasok",
+    "Riwayat Order MTH": "Riwayat Pesanan Impor",
+    "Saran Rebalancing Stok Cabang": "Saran Pemindahan Stok Antarcabang",
+    "Frekuensi Stockout Berulang": "Riwayat Kehabisan Stok",
+    "Master Produk / Product Variants": "Daftar Produk dan Varian",
+    "Pemusnahan Barang (Scrap)": "Pemusnahan Barang",
+    "Penyesuaian Stok (Stock Adjustment)": "Penyesuaian Stok",
+    "Internal Transfers": "Pemindahan Barang Internal",
+    "Master Gudang": "Daftar Gudang",
+    "Ringkasan Settlement / Pencairan": "Ringkasan Pencairan Dana",
+    "Anomali Fee & Potongan": "Biaya dan Potongan Tidak Wajar",
+    "Mapping Produk SKU": "Pemetaan Kode Produk",
+    "Log Eksekusi Sinkronisasi": "Riwayat Sinkronisasi",
+    "Rekonsiliasi 3-Way PO": "Pencocokan Pesanan, Penerimaan, dan Tagihan",
+    "Purchase Orders": "Pesanan Pembelian",
+    "Master Kontak / Rekanan": "Daftar Kontak dan Rekanan",
+    "Analitik Customer": "Analisis Pelanggan",
+    "Rekomendasi Produk Customer": "Rekomendasi Produk untuk Pelanggan",
+    "Sales Orders": "Pesanan Penjualan",
+    "Top Selling Products": "Produk Terlaris",
+}
+
+_DOMAIN_LABELS = {
+    "accounting": "Data akuntansi ERP",
+    "fastpos": "Data FastPOS",
+    "inventory": "Data persediaan ERP",
+    "marketplace": "Data marketplace",
+    "purchase": "Data pembelian ERP",
+    "sales": "Data penjualan ERP",
+}
+
+_FILTER_ENTITIES = {
+    "warehouse_id": ("warehouse", "Gudang"),
+    "location_id": ("location", "Lokasi"),
+    "source_location_id": ("location", "Lokasi asal"),
+    "product_id": ("product", "Produk"),
+    "account_id": ("account", "Akun"),
+    "journal_id": ("accounting_journal", "Jurnal"),
 }
 
 
@@ -34,6 +81,14 @@ def _ids(values) -> list[int]:
 
 def _label(value) -> str:
     return " ".join(value.split())[:240] if isinstance(value, str) else ""
+
+
+def _erp_label(tool: ToolDefinition) -> str:
+    menu = get_tool_erp_menu(tool.name, tool.capabilities)
+    label = _label(menu.rsplit(">", 1)[-1])
+    if label == "Menu Transaksi Terkait" or not label or "_" in label or label == tool.name:
+        return _DOMAIN_LABELS.get(tool.domain, "Data ERP")
+    return _MENU_LABELS.get(label, label)
 
 
 def _filter_value(value):
@@ -73,10 +128,16 @@ def collect_fastprint_sources(tool: ToolDefinition, args: dict, result: dict, co
                 continue
             metadata = row.get("metadata")
             metadata = metadata if isinstance(metadata, dict) else {}
-            title = _label(row.get("title")) or _label(metadata.get("source_file"))
+            title = _label(row.get("title"))
+            if not title:
+                filename = _label(metadata.get("source_file")).replace("\\", "/").rsplit("/", 1)[-1]
+                title = re.sub(r"\.(md|txt|pdf)$", "", filename, flags=re.IGNORECASE).replace("_", " ")
             if not title:
                 continue
             section = _label(metadata.get("section"))
+            if part := re.search(r"\s+\(Part (\d+)\)$", title, flags=re.IGNORECASE):
+                title = title[:part.start()]
+                section = section or f"Bagian {part[1]}"
             if not section and type(metadata.get("chunk_index")) is int and metadata["chunk_index"] > 0:
                 section = f"Bagian {metadata['chunk_index']}"
             url = metadata.get("source_url") or row.get("url")
@@ -92,8 +153,7 @@ def collect_fastprint_sources(tool: ToolDefinition, args: dict, result: dict, co
         [([cid], multi.get(cid, multi.get(str(cid)))) for cid in scope]
         if isinstance(multi, dict) and multi else [(scope, result)]
     )
-    menu = get_tool_erp_menu(tool.name, tool.capabilities)
-    label = menu if menu != "Menu Transaksi Terkait" else tool.name.replace("_", " ").removeprefix("get ").capitalize()
+    label = _erp_label(tool)
     attachment = context.get("bank_statement_attachment")
     sources = []
     if tool.name == "reconcile_bank_statement" and isinstance(attachment, dict) and default_scope:
@@ -118,6 +178,13 @@ def collect_fastprint_sources(tool: ToolDefinition, args: dict, result: dict, co
             if key in _FILTER_LABELS and (display := _filter_value(value)) is not None:
                 filters[_FILTER_LABELS[key]] = display
         links = build_entity_links_for_tool(tool.name, payload, company_id=company_scope[0])
+        for key, (entity_type, filter_label) in _FILTER_ENTITIES.items():
+            if key not in params or filter_label in filters:
+                continue
+            match = next((item for item in links if item.get("type") == entity_type
+                          and item.get("id") == params[key] and item.get("company_id") in company_scope), None)
+            if match and (name := _label(match.get("label"))):
+                filters[filter_label] = name
         link = links[0] if len(links) == 1 and len(company_scope) == 1 else {}
         if link.get("company_id") != company_scope[0]:
             link = {}
