@@ -14,7 +14,7 @@ Update the checkboxes and counts below as tasks move from `Not Started` → `In 
 | **Phase 1: Foundation, Bug Fixes & CI Proof** | P0–P1 (Stabilize & Prove) | 6 | 6 | 100% | Stabilizes all 9 partial (`#5, #6, #17, #18, #20, #25, #27, #28, #29`) + CI baseline for `#1–#30` | `erp-langgraph` only | Done |
 | **Phase 2A: Branch Inventory Control Upgrades** | P0–P3 (Highest Immediate ROI) | 7 | 7 | 100% | Unlocks / completes 14 cases (`#3, #5, #6, #17–#30`) | `ERP/ai_tools` + `erp-langgraph` | Done (Unit) |
 | **Phase 2B: Purchase, FastPOS MTH & China RMB** | P0–P3 (Core Purchase Gaps) | 0 | 7 | 0% | Unlocks 11 cases (`#1–#4, #6–#13`) | `ERP/ai_tools` + `erp-langgraph` + 1 ERP schema change | Not Started |
-| **Phase 2C: PPIC & Manufacturing** | P1–P3 (Production Visibility) | 0 | 3 | 0% | Unlocks 3 PPIC cases (`#14–#16`) + completes `#6` manufacturing demand | `ERP/ai_tools` + `erp-langgraph` | Not Started |
+| **Phase 2C: PPIC & Manufacturing** | P1–P3 (Production Visibility) | 0 | 3 | 0% | Unlocks 3 PPIC cases (`#14–#16`) + completes `#6` manufacturing demand | `ERP/ai_tools` + `erp-langgraph` | In Review (`P2C-01` staging pending) |
 | **Total Roadmap** | **All Tiers** | **13** | **23** | **57%** | **30 / 30 Cases Targeted** | **Both Repos** | **In Progress** |
 
 ### Case Readiness Rollup
@@ -123,12 +123,12 @@ Every task in this roadmap is assigned a priority tier (`P0`–`P3`) based on **
 
 | Task ID | Status | Priority | Task & Target Scope | Effort | Cases Affected | Effect & Priority Rationale | Dependencies | Verification Gate |
 | :--- | :---: | :--- | :--- | :---: | :--- | :--- | :--- | :--- |
-| **P2C-01** | `[ ]` | **P1 — High** | Implement `ppic.get_orders_needing_production` joining open Sales Orders, `manufacturing.Order`, `ManufacturePlanning`, and allocatable vs. reserved stock | M | `#6, #14` (2) | **Cross-team alignment effect:** Connects customer SO demand directly to production scheduling (`#14`) and supplies manufacturing demand to daily buy lists (`#6`). | `P2A-01` | Django unit + Staging E2E (`#6, #14`) |
+| **P2C-01** | `[x]` Local implementation done | **P1 — High** | Implement `ppic.get_orders_needing_production` joining open Sales Orders, `manufacturing.Order`, `ManufacturePlanning`, and allocatable vs. reserved stock | M | `#6, #14` (2) | **Cross-team alignment effect:** Connects customer SO demand directly to production scheduling (`#14`) and supplies manufacturing demand to daily buy lists (`#6`). | `P2A-01` | Focused Django tests and local ORM check passed. Staging E2E pending (`#6, #14`) |
 | **P2C-02** | `[ ]` | **P2 — Medium** | Implement `ppic.get_wip_orders` querying `modules/manufacturing/models/orderModel.py` (`Order` status, `deadline`, `done_manufacture`) | S | `#15` (1) | **Operational visibility effect:** Low-effort read-only query giving real-time counts and deadlines of unfinished production WIP. | `P1-06` | Django unit + Staging E2E (`#15`) |
 | **P2C-03** | `[ ]` | **P3 — Low** | Implement `ppic.get_production_time_variance` comparing `ProductVariant.manuf_time` against `Order` (`start_progress..end_progress`), `ProductionTask`, `QcProduce`, and `Mistake` downtime | L | `#16` (1) | **Process calibration effect:** Helps audit whether standard production times remain realistic, but joins 4+ models and has lowest day-to-day urgency. | `P2C-02` | Django unit + Staging E2E (`#16`) |
 
 **Phase 2C Progress Checklist:**
-- [ ] `P2C-01` — Implement `ppic.get_orders_needing_production` (`#6, #14`)
+- [x] `P2C-01` — Implement `ppic.get_orders_needing_production` (`#6, #14`) *(local checks passed, staging E2E pending)*
 - [ ] `P2C-02` — Implement `ppic.get_wip_orders` (`#15`)
 - [ ] `P2C-03` — Implement `ppic.get_production_time_variance` (`#16`)
 
