@@ -6,7 +6,7 @@ multi-company rollup keywords, and branch scope resolution shared across
 router, extractor, tool_node, synthesizer, and workflow.
 """
 import re
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 try:
     from langchain_core.messages import HumanMessage
 except ImportError:
@@ -510,8 +510,15 @@ TOOL_MENU_MAP: Dict[str, str] = {
 }
 
 
-def get_tool_erp_menu(tool_name: Optional[str]) -> str:
-    """Return canonical ERP navigation menu string for a given tool name."""
+def get_tool_erp_menu(
+    tool_name: Optional[str],
+    capabilities: Optional[Mapping[str, Any]] = None,
+) -> str:
+    """Return canonical ERP navigation menu string from capabilities or legacy TOOL_MENU_MAP."""
+    if isinstance(capabilities, Mapping):
+        cap_menu = str(capabilities.get("erp_menu") or "").strip()
+        if cap_menu:
+            return cap_menu
     if not tool_name:
         return "Menu Transaksi Terkait"
     return TOOL_MENU_MAP.get(str(tool_name).strip(), "Menu Transaksi Terkait")

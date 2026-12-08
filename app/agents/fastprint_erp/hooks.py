@@ -568,15 +568,20 @@ async def fastprint_post_tool_hook(
     }}
     if result.get("entry_number"):
         filters.update(entry_number=result["entry_number"], search=result["entry_number"])
+    tool_caps = dict(getattr(tool, "capabilities", None) or {})
     state = {
         "detected_tool": tool.name, "detected_domain": tool.domain, "tool_result": result,
         "extracted_params": filters, "company_id": cid, "company_ids": scope,
+        "authorized_company_ids": user_context.get("authorized_company_ids"),
         "is_multi_company": bool(result.get("is_multi_company")), "verification_status": "VALID",
         "multi_company_results": result.get("multi_company_results"),
-        "tool_capabilities": dict(getattr(tool, "capabilities", None) or {}),
+        "tool_capabilities": tool_caps,
     }
     payloads = (result.get("multi_company_results") or {}).values()
-    count = resolve_tool_record_count(result) or sum(resolve_tool_record_count(row) for row in payloads)
+    count = (
+        resolve_tool_record_count(result, capabilities=tool_caps)
+        or sum(resolve_tool_record_count(row, capabilities=tool_caps) for row in payloads)
+    )
     if tool.name == "reconcile_bank_statement":
         count = (result.get("statement_meta") or {}).get("total_rows") or count
     elif tool.name == "get_bank_reconciliation_summary" and result.get("statement_found") is False:

@@ -1223,6 +1223,46 @@ _TOOL_LINK_EXTRACTORS: Dict[str, Callable[[Dict[str, Any], Optional[int]], List[
 }
 
 
+def _extract_meta_entity_links(
+    unwrapped: Mapping[str, Any],
+    effective_cid: Optional[int],
+    raw_payload: Any = None,
+) -> Optional[List[Dict[str, Any]]]:
+    """
+    Validate ERP-emitted `_meta.entity_links` when present.
+    Returns None when `_meta.entity_links` is absent so callers fall back to legacy extractors.
+    """
+    meta = unwrapped.get("_meta")
+    if (not isinstance(meta, Mapping) or "entity_links" not in meta) and isinstance(raw_payload, Mapping):
+        meta = raw_payload.get("_meta")
+    if not isinstance(meta, Mapping) or "entity_links" not in meta:
+        return None
+    raw_links = meta.get("entity_links")
+    if not isinstance(raw_links, list):
+        return None
+    if unwrapped.get("status") == "ACCOUNT_OUTSIDE_SCOPE" or unwrapped.get("cross_company_restricted"):
+        return []
+    validated: List[Dict[str, Any]] = []
+    for item in raw_links:
+        if not isinstance(item, Mapping):
+            continue
+        etype = str(item.get("type") or "").strip()
+        if not etype:
+            continue
+        cid = _positive_int(item.get("company_id")) or effective_cid
+        field = str(item.get("field") or "").strip()
+        link = _make_link(
+            item.get("label"),
+            etype,
+            item.get("id"),
+            item.get("url") or "",
+            field=field,
+            company_id=cid,
+        )
+        _append_valid(validated, link)
+    return validated
+
+
 def build_entity_links_for_tool(
     tool_name: Optional[str],
     raw_payload: Any,
@@ -1231,13 +1271,16 @@ def build_entity_links_for_tool(
     """Build validated entity links for a single tool invocation payload."""
     if not tool_name:
         return []
-    extractor = _TOOL_LINK_EXTRACTORS.get(str(tool_name).strip())
-    if extractor is None:
-        return []
     unwrapped = _unwrap_tool_data(raw_payload)
     if unwrapped is None:
         return []
     effective_cid = _positive_int(company_id) or _positive_int(unwrapped.get("company_id"))
+    meta_links = _extract_meta_entity_links(unwrapped, effective_cid, raw_payload=raw_payload)
+    if meta_links is not None:
+        return meta_links
+    extractor = _TOOL_LINK_EXTRACTORS.get(str(tool_name).strip())
+    if extractor is None:
+        return []
     return extractor(unwrapped, effective_cid)
 
 
@@ -1267,7 +1310,7 @@ def _resolve_tool_name_from_key(raw_key: Any, fallback_tool: Optional[str]) -> O
         if candidate in _TOOL_LINK_EXTRACTORS:
             return candidate
         stripped = re.sub(r"_\d+$", "", candidate)
-        if stripped in _TOOL_LINK_EXTRACTORS:
+        if stripped in _TOOL_LINK_EXTRACTORS or re.fullmatch(r"[a-z][a-z0-9_]{1,63}", stripped):
             return stripped
     return fallback_tool
 
@@ -1404,7 +1447,7 @@ def build_entity_links(state: Mapping[str, Any]) -> List[Dict[str, Any]]:
         return []
 
     raw_auth = state.get("authorized_company_ids")
-    if raw_auth:
+    if raw_auth is not None:
         auth_cids_set = {_positive_int(c) for c in raw_auth if _positive_int(c) is not None}
         filtered: List[Dict[str, Any]] = []
         for lnk in deduped:
