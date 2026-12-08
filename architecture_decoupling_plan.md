@@ -3,7 +3,7 @@
 **Goal:** Enable AI Tool Developers to build, test, and ship routine FastPrint ERP AI tools strictly within the `ERP` repository—without editing, understanding, or redeploying `erp-langgraph`—while keeping orchestration, security, observability, and multi-system framework governance in `erp-langgraph`.
 
 > [!IMPORTANT]
-> **Execution Status — Phase 1 Complete (`feat/decoupling-phase-0`):** Phase 0 (ERP RBAC enforcement + `fetch_vendor_invoices` ghost cleanup + 46==46 parity) and Phase 1 (Manifest Contract v1 `GET /ai/tools/manifest/`, domain auto-discovery, `validate_ai_tools` contract linter, and 4 pilot tools metadata backfill) are implemented and verified. Next: **Phase 2 — Proof of Concept (Hybrid Dynamic Discovery in `erp-langgraph`)**.
+> **Execution Status — Phase 2 Complete (`feat/decoupling-phase-0`):** Phase 0 (ERP RBAC enforcement + `fetch_vendor_invoices` ghost cleanup + 46==46 parity), Phase 1 (Manifest Contract v1 `GET /ai/tools/manifest/`, domain auto-discovery, `validate_ai_tools` contract linter, and 4 pilot tools metadata backfill), and Phase 2 (Draft 2020-12 JSON Schema validator, `ToolDefinition` JSON Schema + `AgentSpec.tool_provider`, `DynamicToolCatalogProvider` Hybrid Overlay with ETag polling, refresh webhook, quarantine, LKG fallback, and PGVector pruning) are implemented and verified. Next: **Phase 3 — Data-Driven Connector, Hooks & Entity Links**.
 
 ---
 
@@ -511,27 +511,24 @@ An incremental 5-phase plan designed to **preserve 100% of existing working func
 
 ---
 
-### Phase 2 — Proof of Concept (Hybrid Dynamic Discovery in `erp-langgraph`) (4–5 days)
+### Phase 2 — Proof of Concept (Hybrid Dynamic Discovery in `erp-langgraph`) (4–5 days) — **COMPLETED**
 
-**Goal:** Validate dynamic discovery end-to-end on 2 pilot tools **without breaking any of the 46 existing tools**, behind a feature flag (`TOOL_CATALOG_DISCOVERY_ENABLED=false` default, enabled in dev/staging).
+**Goal:** Validate dynamic discovery end-to-end on the 4 pilot tools (`purchase` + `fastpos`) **without breaking any of the 46 existing tools**, behind a feature flag (`TOOL_CATALOG_DISCOVERY_ENABLED=false` default, enabled in dev/staging).
 
 - **LangGraph Changes (Surgical):**
-  - **[MODIFY] `requirements.in` & `requirements.txt`**: Add `jsonschema>=4.23.0` (compiled via `uv pip compile --universal --python-version 3.11`).
-  - **[NEW] `app/framework/json_schema_validator.py`**: Draft 2020-12 JSON Schema validator (`check_schema` at sync time + runtime arg validation + `YYYY-MM-DD` date format check + `None` stripping) producing the exact same `validation_error` + field list format expected by [engine.py](file:///D:/erp-fastprint/erp-langgraph/app/framework/graph/engine.py#L521-L535).
-  - **[MODIFY] [spec.py](file:///D:/erp-fastprint/erp-langgraph/app/framework/spec.py)**: Allow `ToolDefinition` to hold either `schema: type[BaseModel] | None` or `json_schema: dict[str, Any] | None` (with `to_json_schema()` and `validate_args()` methods), plus `negative_hints`, `usage_guidance`, `capabilities`, `version`. Add optional `tool_provider` on `AgentSpec` (`resolve_tools()`).
-  - **[MODIFY] [tool_registry.py](file:///D:/erp-fastprint/erp-langgraph/app/framework/tool_registry.py), [engine.py](file:///D:/erp-fastprint/erp-langgraph/app/framework/graph/engine.py), [registry.py](file:///D:/erp-fastprint/erp-langgraph/app/framework/registry.py)**: Capture per-request immutable snapshot in `_GraphRequestRunner`, inject `usage_guidance` (≤400 chars) only for Top-K `selected_tools`, validate args via `tool.validate_args()`, and allow dynamic-tool connectors in `AgentRegistry.register()`.
-  - **[NEW] `app/agents/fastprint_erp/catalog_provider.py`**: `DynamicToolCatalogProvider` implementing:
+  - [x] **[MODIFY] `requirements.in` & `requirements.txt`**: Added `jsonschema>=4.23.0` (`4.26.0` + `attrs`, `jsonschema-specifications`, `referencing`, `rpds-py`).
+  - [x] **[NEW] `app/framework/json_schema_validator.py`**: Draft 2020-12 JSON Schema validator (`validate_schema_definition` at sync time + `validate_json_schema_args` runtime arg validation + `YYYY-MM-DD` date format check + recursive `None` stripping + defaults) producing the exact same `validation_error` + field list format expected by [engine.py](file:///D:/erp-fastprint/erp-langgraph/app/framework/graph/engine.py#L521-L535).
+  - [x] **[MODIFY] [spec.py](file:///D:/erp-fastprint/erp-langgraph/app/framework/spec.py)**: Extended `ToolDefinition` to hold either `schema: type[BaseModel] | None` or `json_schema: dict[str, Any] | None` (with `to_json_schema()` and `validate_args()` methods), plus `negative_hints`, `usage_guidance`, `capabilities`, `version`. Added `ToolProvider` protocol and optional `tool_provider` on `AgentSpec` (`resolve_tools()`, `resolve_tools_snapshot()`).
+  - [x] **[MODIFY] [tool_registry.py](file:///D:/erp-fastprint/erp-langgraph/app/framework/tool_registry.py), [engine.py](file:///D:/erp-fastprint/erp-langgraph/app/framework/graph/engine.py), [registry.py](file:///D:/erp-fastprint/erp-langgraph/app/framework/registry.py), `app/framework/connectors/registry.py`**: Captured per-request immutable snapshot in `_GraphRequestRunner`, injected scoped `usage_guidance` (≤400 chars) only for Top-K `selected_tools`, validated args via `tool.validate_args()`, forwarded `_tool_domain`/`_tool_capabilities` in connector context, and allowed dynamic-tool providers in `AgentRegistry.register()`.
+  - [x] **[NEW] `app/agents/fastprint_erp/catalog_provider.py`**: `DynamicToolCatalogProvider` implementing:
     - Startup pull + `120s` `ETag` background polling + `POST /api/v1/internal/catalog/refresh` (in [main.py](file:///D:/erp-fastprint/erp-langgraph/app/main.py), protected by `_verify_service_key`).
-    - **Hybrid Overlay mode** behind `TOOL_CATALOG_DISCOVERY_ENABLED` (default `false` in prod until staging sign-off): loads full ERP manifest; **any brand-new ERP tool works dynamically immediately**; the 4 `purchase`/`fastpos` pilot tools run 100% from ERP manifest; the remaining 42 legacy tools inherit their existing `catalog.py` retrieval cards as fallback until Phase 4 domain backfill. Also syncs active `companies` into branch lookup while preserving Indonesian abbreviation aliases (`sby`, `jkt`, `ho`, `ms`).
-    - Contract validator + per-tool quarantine + Postgres/local LKG fallback + `/health/ready` & `/metrics` observability.
-  - **[MODIFY] [tool_registry_service.py](file:///D:/erp-fastprint/erp-langgraph/app/services/tool_registry_service.py)**: Add `sync_definitions(new_defs)` supporting incremental upsert **and pruning of removed tools**.
+    - **Hybrid Overlay mode** behind `TOOL_CATALOG_DISCOVERY_ENABLED` (default `false` in prod until staging sign-off): loads full ERP manifest; **any brand-new ERP tool works dynamically immediately**; the 4 `purchase`/`fastpos` pilot tools run 100% from ERP manifest; the remaining 42 legacy tools inherit their existing `catalog.py` retrieval cards as fallback until Phase 4 domain backfill. Also syncs active `companies` into branch lookup (`sync_companies_from_manifest`) while preserving Indonesian abbreviation aliases (`sby`, `jkt`, `ho`, `ms`).
+    - Contract validator + per-tool quarantine (`erp_orchestrator_catalog_quarantined_tools_total`) + Postgres/local LKG fallback + `/health/ready` (`catalog_sync_state`, `catalog_hash`, `catalog_tools_count`, `catalog_quarantined_count`) & `/metrics` observability.
+  - [x] **[MODIFY] [tool_registry_service.py](file:///D:/erp-fastprint/erp-langgraph/app/services/tool_registry_service.py)**: Added `sync_definitions(new_defs)` supporting incremental upsert **and pruning of removed tools**, plus `load_persisted_catalog()` for Postgres LKG fallback.
 - **Verification & Acceptance Criteria (PoC Gate):**
-  - Pilot test: Verify the 4 `purchase`/`fastpos` tools run 100% from ERP manifest (discovered dynamically, ranked in Top-10 via PGVector+FTS, arguments validated via `jsonschema`, RBAC enforced, executed against Django, returning `table_query_meta`).
-  - Add a brand-new dummy tool in `ERP` ONLY → hit refresh webhook → verify chat query executes it with **zero `erp-langgraph` edits or restarts**.
-  - Simulate malformed tool in manifest → verify quarantine without affecting other tools.
-  - Simulate ERP outage during startup → verify LKG fallback boots cleanly.
-  - Verify `eval_tool_ranking.py` shows zero regression on all 46 tools.
-  - Run `.venv\Scripts\python.exe -m unittest discover tests` and `.venv\Scripts\ruff.exe check app cli.py scripts tests`.
+  - [x] Pilot & E2E PoC tests (`tests/v2/test_catalog_provider_and_poc.py`, `tests/v2/test_framework_dynamic_tools.py`, `tests/v2/test_json_schema_validator.py`): verified the 4 `purchase`/`fastpos` pilot tools and a brand-new dummy tool (`get_supplier_lead_time`) run 100% from ERP manifest (discovered dynamically, RBAC/is_write filtered, validated via `jsonschema`, executed via `FastPrintConnectorV2`, returning `table_query_meta`), plus `304 Not Modified`, removal pruning, malformed tool quarantine, and local/Postgres LKG fallback.
+  - [x] `eval_tool_ranking.py --mode lexical --compact`: `46` tools, `Recall@10=1.0`, `MRR=1.0`, `misses=[]`.
+  - [x] Full test suite (`345` tests) and `ruff check app cli.py scripts tests` pass cleanly. *(Note: live HTTP call against a running Django ERP + PostgreSQL instance was mocked in unit tests and remains to be smoke-tested in local dev/staging).*
 
 ---
 
@@ -609,7 +606,7 @@ An incremental 5-phase plan designed to **preserve 100% of existing working func
 | 10 | **Legacy Cleanup & Phase 2 Rollout** | Remove dead `fetch_vendor_invoices` ghost tool in Phase 0 (46 == 46 parity; update `eval_tool_ranking.py:30`); roll out Phase 2 via **Hybrid Overlay + 4-tool pilot (`purchase` + `fastpos`)** behind `TOOL_CATALOG_DISCOVERY_ENABLED`, plus auto-discovery of ERP domain registries. |
 
 > [!TIP]
-> **Phase 1 Complete — Next Move:** Review/commit Phase 1 changes in `ERP` (and updated `architecture_decoupling_plan.md` in `erp-langgraph`), then proceed to **Phase 2 — Proof of Concept (Hybrid Dynamic Discovery in `erp-langgraph`)** (`jsonschema` validator, `ToolDefinition` JSON Schema support, `DynamicToolCatalogProvider`, incremental PGVector sync + pruning, and 4-tool pilot E2E verification).
+> **Phase 2 Complete — Next Move:** Review/commit Phase 2 changes in `erp-langgraph` (and optionally run a live staging/local smoke test with `TOOL_CATALOG_DISCOVERY_ENABLED=true` against running `ERP` + PostgreSQL), then proceed to **Phase 3 — Data-Driven Connector, Hooks & Entity Links** (capability-driven routing in `connector.py`/`helpers.py`/`branches.py`/`text_utils.py`, `_meta.entity_links` validation in `entity_links.py`/`hooks.py`, `BaseTool.build_meta()`, and dynamic `tableDataView.py` in `ERP`).
 
 ### Final Architectural Assessment
 

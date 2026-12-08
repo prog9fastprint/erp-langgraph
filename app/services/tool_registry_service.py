@@ -10,7 +10,7 @@ import os
 import re
 import sys
 from threading import Lock
-from typing import Callable, Any, Dict, List, Optional, Set, Tuple
+from typing import Callable, Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from app.core.config import settings
 from app.services.vector_service import VectorService, vector_service as global_vector_service
@@ -195,7 +195,8 @@ class ToolRegistryService:
         self._build_in_memory_catalog()
 
     def _build_in_memory_catalog(self) -> None:
-        """Construct local in-memory catalog from core tool definitions."""
+        """Construct local in-memory catalog atomically from tool definitions."""
+        new_catalog: Dict[str, Dict[str, Any]] = {}
         for tool in self.definitions:
             schema_cls = tool.get("schema_cls")
             params_schema = (
@@ -203,7 +204,7 @@ class ToolRegistryService:
                 if schema_cls and hasattr(schema_cls, "model_json_schema")
                 else tool.get("params_schema", {})
             )
-            self._in_memory_catalog[tool["tool_name"]] = {
+            new_catalog[tool["tool_name"]] = {
                 "tool_name": tool["tool_name"],
                 "domain": tool["domain"],
                 "description": tool["description"],
@@ -215,6 +216,7 @@ class ToolRegistryService:
                 "negative_hints": str(tool.get("negative_hints") or "").strip(),
                 "search_text": build_tool_search_text(tool),
             }
+        self._in_memory_catalog = new_catalog
 
     async def initialize_catalog(
         self,
@@ -231,10 +233,73 @@ class ToolRegistryService:
         Returns:
             Dict containing counts of 'created', 'updated', 'skipped'.
         """
+        result = await self._sync_pgvector(
+            force_update=force_update,
+            domain_filter=domain_filter,
+            prune_removed=False,
+        )
+        result.pop("deleted", None)
+        return result
+
+    async def sync_definitions(
+        self,
+        new_defs: Sequence[Dict[str, Any]],
+        *,
+        prune_removed: bool = True,
+        force_update: bool = False,
+    ) -> Dict[str, int]:
+        """Atomically replace active definitions and sync PGVector+FTS with optional pruning."""
+        self.definitions = list(new_defs)
+        self._build_in_memory_catalog()
+        return await self._sync_pgvector(
+            force_update=force_update,
+            domain_filter=None,
+            prune_removed=prune_removed,
+        )
+
+    async def load_persisted_catalog(self) -> List[Dict[str, Any]]:
+        """Load last-known-good tool definitions persisted in PostgreSQL ai_tool_catalog."""
+        pool = await self.vector_service.get_pool()
+        if pool is None:
+            return []
+        try:
+            async with pool.acquire() as conn:
+                rows = await conn.fetch(
+                    f"SELECT tool_name, domain, description, params_schema, required_permission, is_write "
+                    f"FROM {self.table_name} ORDER BY domain ASC, tool_name ASC;"
+                )
+        except Exception as exc:
+            logger.warning("Unable to load LKG catalog from PostgreSQL: %s", exc)
+            return []
+        loaded: List[Dict[str, Any]] = []
+        for row in rows:
+            ps = row["params_schema"]
+            if isinstance(ps, str):
+                try:
+                    ps = json.loads(ps)
+                except ValueError:
+                    ps = {}
+            loaded.append({
+                "tool_name": row["tool_name"],
+                "domain": row["domain"],
+                "description": row["description"],
+                "params_schema": ps if isinstance(ps, dict) else {},
+                "required_permission": row["required_permission"],
+                "is_write": bool(row["is_write"]),
+            })
+        return loaded
+
+    async def _sync_pgvector(
+        self,
+        *,
+        force_update: bool = False,
+        domain_filter: Optional[str] = None,
+        prune_removed: bool = False,
+    ) -> Dict[str, int]:
         pool = await self.vector_service.get_pool()
         if pool is None:
             logger.warning("PGVector connection pool unavailable. Tool catalog table cannot be initialized.")
-            return {"created": 0, "updated": 0, "skipped": 0, "error": 1}
+            return {"created": 0, "updated": 0, "skipped": 0, "deleted": 0, "error": 1}
 
         # 1. Create table, idempotent search_text/search_tsv columns, HNSW & GIN indexes
         ddl_sql = f"""
@@ -288,6 +353,7 @@ class ToolRegistryService:
         created = 0
         updated = 0
         skipped = 0
+        deleted = 0
 
         for tool in self.definitions:
             t_name = tool["tool_name"]
@@ -368,10 +434,22 @@ class ToolRegistryService:
                     )
                 created += 1
 
+        if prune_removed and not domain_filter:
+            active_names = {tool["tool_name"] for tool in self.definitions}
+            removed_names = sorted(name for name in existing_tools if name not in active_names)
+            if removed_names:
+                async with pool.acquire() as conn:
+                    await conn.execute(
+                        f"DELETE FROM {self.table_name} WHERE tool_name = ANY($1::text[]);",
+                        removed_names,
+                    )
+                deleted = len(removed_names)
+
         logger.info(
-            f"Tool catalog sync completed: {created} created, {updated} updated, {skipped} skipped."
+            "Tool catalog sync completed: %d created, %d updated, %d skipped, %d deleted.",
+            created, updated, skipped, deleted,
         )
-        return {"created": created, "updated": updated, "skipped": skipped}
+        return {"created": created, "updated": updated, "skipped": skipped, "deleted": deleted}
 
     def _hydrate_db_record(self, r: Any) -> Dict[str, Any]:
         """Convert a PGVector record into a normalized candidate tool dictionary enriched with local metadata."""

@@ -18,7 +18,7 @@ def to_tool_schema(tool: ToolDefinition) -> dict:
         "function": {
             "name": tool.name,
             "description": tool.description,
-            "parameters": sanitize_json_schema_for_tool_calling(tool.schema.model_json_schema()),
+            "parameters": sanitize_json_schema_for_tool_calling(tool.to_json_schema()),
         },
     }
 
@@ -62,9 +62,10 @@ def _lexical_rank(query: str, tools: dict[str, ToolDefinition]) -> list[str]:
 
 
 class ScopedToolRetriever:
-    def __init__(self, spec: AgentSpec):
+    def __init__(self, spec: AgentSpec, *, tools: tuple[ToolDefinition, ...] | None = None):
         self._spec = spec
-        self.tools = {tool.name: tool for tool in spec.tools}
+        resolved = tools if tools is not None else spec.resolve_tools()
+        self.tools = {tool.name: tool for tool in resolved}
         if spec.enable_rag:
             if KNOWLEDGE_TOOL.name in self.tools:
                 raise ValueError(f"Reserved framework tool: {KNOWLEDGE_TOOL.name}")

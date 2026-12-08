@@ -573,6 +573,7 @@ async def fastprint_post_tool_hook(
         "extracted_params": filters, "company_id": cid, "company_ids": scope,
         "is_multi_company": bool(result.get("is_multi_company")), "verification_status": "VALID",
         "multi_company_results": result.get("multi_company_results"),
+        "tool_capabilities": dict(getattr(tool, "capabilities", None) or {}),
     }
     payloads = (result.get("multi_company_results") or {}).values()
     count = resolve_tool_record_count(result) or sum(resolve_tool_record_count(row) for row in payloads)

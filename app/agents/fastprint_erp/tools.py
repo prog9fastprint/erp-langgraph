@@ -21,6 +21,6 @@ FASTPRINT_TOOLS = tuple(
 
 async def rank_fastprint_tools(query: str, eligible: tuple[str, ...]) -> list[str]:
     registry = get_tool_registry_service(tool_definitions=CORE_TOOL_DEFINITIONS)
-    results = await registry.search_tools_hybrid(query, top_k=len(FASTPRINT_TOOLS))
+    results = await registry.search_tools_hybrid(query, top_k=max(len(eligible), len(FASTPRINT_TOOLS), 1))
     allowed = set(eligible)
     return [row["tool_name"] for row in results if row.get("tool_name") in allowed]

@@ -126,7 +126,7 @@ def _denied() -> dict:
 
 
 class FastPrintConnectorV2(FastPrintConnector):
-    def __init__(self, client: DjangoCoreClient | None = None):
+    def __init__(self, client: DjangoCoreClient | None = None, tool_provider=None):
         super().__init__(
             name="fastprint_erp",
             client=client if client is not None else DjangoCoreClient(
@@ -134,14 +134,29 @@ class FastPrintConnectorV2(FastPrintConnector):
             ),
         )
         self._owned_client = client is None
+        self._tool_provider = tool_provider
 
     def get_supported_tools(self) -> list[str]:
+        if self._tool_provider is not None:
+            provider_names = [tool.name for tool in self._tool_provider.get_tools()]
+            if getattr(self._tool_provider, "has_synced", False):
+                return list(dict.fromkeys([*provider_names, KNOWLEDGE_TOOL_NAME]))
+            return list(dict.fromkeys([*FASTPRINT_TOOL_NAMES, *provider_names, KNOWLEDGE_TOOL_NAME]))
         return [*FASTPRINT_TOOL_NAMES, KNOWLEDGE_TOOL_NAME]
 
     async def aclose(self) -> None:
         if self._owned_client:
             await self.client.aclose()
             await aclose_shared_django_client()
+        if self._tool_provider is not None and hasattr(self._tool_provider, "aclose"):
+            await self._tool_provider.aclose()
+
+    def _resolve_tool_domain(self, tool_name: str, fallback: str | None = None) -> str | None:
+        return (
+            TOOL_DOMAIN_MAP.get(tool_name)
+            or (self._tool_provider.get_tool_domain(tool_name) if self._tool_provider is not None else None)
+            or fallback
+        )
 
     async def execute_tool(self, tool_name: str, params: dict, context: dict | None = None) -> dict:
         ctx = context or {}
@@ -159,7 +174,10 @@ class FastPrintConnectorV2(FastPrintConnector):
             *(ctx.get("scope_denied") or []), *(cid for cid in requested if cid not in targets),
         ])
 
-        if tool_name not in FASTPRINT_TOOL_NAMES and tool_name != KNOWLEDGE_TOOL_NAME:
+        tool_meta = self._tool_provider.get_tool(tool_name) if self._tool_provider is not None else None
+        tool_caps = (getattr(tool_meta, "capabilities", None) if tool_meta is not None else None) or ctx.get("_tool_capabilities") or {}
+        tool_domain = self._resolve_tool_domain(tool_name, ctx.get("_tool_domain"))
+        if tool_name not in self.get_supported_tools() and not tool_domain:
             return {"error": "Tool FastPrint tidak tersedia."}
         args = {key: value for key, value in params.items() if value is not None and key not in {
             "company_id", "company_ids", "authorized_company_ids", "confirm", "user_token", "auth_token",
@@ -193,9 +211,12 @@ class FastPrintConnectorV2(FastPrintConnector):
         period_query = ctx.get("prior_branch_query") or query
         if _RELATIVE_PERIOD.search(period_query) or ctx.get("prior_branch_query"):
             start, end = resolve_relative_dates(period_query)
-            if start and tool_name in {"get_journal_entries", "get_vendor_bills", "get_profit_and_loss",
-                             "get_bank_reconciliation_summary", "get_sales_summary", "get_fee_and_escrow_anomalies",
-                             "get_customer_analytics", "get_frequently_bought_out_of_stock"}:
+            rel_tools = {
+                "get_journal_entries", "get_vendor_bills", "get_profit_and_loss",
+                "get_bank_reconciliation_summary", "get_sales_summary", "get_fee_and_escrow_anomalies",
+                "get_customer_analytics", "get_frequently_bought_out_of_stock",
+            }
+            if start and (tool_name in rel_tools or tool_caps.get("supports_relative_dates")):
                 period_compare_auto = (
                     tool_name == "get_customer_analytics"
                     and args.get("mode") == "period_comparison"
@@ -204,9 +225,15 @@ class FastPrintConnectorV2(FastPrintConnector):
                     and not args.get("compare_date_to")
                 )
                 if not period_compare_auto:
-                    args["date_from"] = start
-                    if end:
-                        args["date_to"] = end
+                    date_fields = tool_caps.get("date_fields") or []
+                    if date_fields == ["as_of_date"]:
+                        args["as_of_date"] = end or start
+                    else:
+                        start_key = date_fields[0] if len(date_fields) >= 1 else "date_from"
+                        end_key = date_fields[1] if len(date_fields) >= 2 else "date_to"
+                        args[start_key] = start
+                        if end:
+                            args[end_key] = end
             elif start and tool_name == "get_balance_sheet":
                 args["as_of_date"] = end or start
         if tool_name == "get_journal_entries" and args.get("status") == "posted":
@@ -294,7 +321,7 @@ class FastPrintConnectorV2(FastPrintConnector):
             ctx.get("branch_pinned") or named_branches or all_branches
         )
         can_probe = auto_probe and any(cid not in HQ_COMPANIES for cid in allowed)
-        marketplace = TOOL_DOMAIN_MAP.get(tool_name) == "marketplace"
+        marketplace = tool_domain == "marketplace"
 
         exact = DOCUMENT_NUMBER.search(query) if tool_name == "get_journal_entries" else None
         if exact:
@@ -312,7 +339,9 @@ class FastPrintConnectorV2(FastPrintConnector):
             elif tool_name in {"get_bank_reconciliation_summary", "reconcile_bank_statement"}:
                 scoped["consolidate_branches"] = False
             try:
-                result = await self._execute_one(tool_name, scoped, token, cid, query)
+                result = await self._execute_one(
+                    tool_name, scoped, token, cid, query, fallback_domain=tool_domain,
+                )
             except DjangoPermissionError:
                 result = _denied()
             except DjangoCoreClientError as exc:
@@ -361,10 +390,17 @@ class FastPrintConnectorV2(FastPrintConnector):
             empty = not first.get("error") and resolve_tool_record_count(first) == 0
             document_probe = bool(
                 exact
-                or (tool_name in {"get_journal_entries", "get_vendor_bills",
-                                 "get_sales_orders", "get_sales_order_detail", "get_purchase_orders",
-                                 "get_purchase_order_detail", "get_transfers"}
-                    and (args.get("entry_number") or args.get("number") or args.get("search") or exact))
+                or (
+                    (
+                        tool_caps.get("document_probe")
+                        or tool_name in {
+                            "get_journal_entries", "get_vendor_bills",
+                            "get_sales_orders", "get_sales_order_detail", "get_purchase_orders",
+                            "get_purchase_order_detail", "get_transfers",
+                        }
+                    )
+                    and (args.get("entry_number") or args.get("number") or args.get("order_ref") or args.get("search") or exact)
+                )
             )
             account_probe = (
                 tool_name == "get_account_balance" and not (named_branches or all_branches or ctx.get("branch_pinned"))
@@ -410,7 +446,7 @@ class FastPrintConnectorV2(FastPrintConnector):
                             "found_company_id": best_cid,
                             "found_company_name": COMPANY_NAME_MAP.get(best_cid, f"Cabang {best_cid}"),
                             "document_identifier": doc_ident,
-                            "erp_menu": get_tool_erp_menu(tool_name),
+                            "erp_menu": tool_caps.get("erp_menu") or get_tool_erp_menu(tool_name),
                             "unauthorized_companies": [best_cid],
                         }
             if can_probe and tool_name in SALES_PROBE_TOOLS and empty:
@@ -422,8 +458,11 @@ class FastPrintConnectorV2(FastPrintConnector):
                     return with_scope({**first, "is_multi_company": True}, targets)
                 return first
 
-        native = marketplace or tool_name in NATIVE_MULTI_TOOLS or (
-            tool_name == "get_bank_reconciliation_summary" and args.get("consolidate_branches")
+        native = (
+            marketplace
+            or tool_caps.get("multi_company_mode") == "native"
+            or tool_name in NATIVE_MULTI_TOOLS
+            or (tool_name == "get_bank_reconciliation_summary" and args.get("consolidate_branches"))
         )
         if native and len(targets) > 1 and not per_branch:
             result = await run_one(targets[0], targets)
@@ -484,10 +523,13 @@ class FastPrintConnectorV2(FastPrintConnector):
                    str(row.get("number") or row.get("entry_number") or "").casefold() == number.casefold()]
         return {"entries": entries, "count": len(entries), "entry_number": number}
 
-    async def _execute_one(self, name, args, token, cid, query):
+    async def _execute_one(self, name, args, token, cid, query, *, fallback_domain: str | None = None):
         async def fetch(tool, parameters, company=cid):
+            resolved_domain = self._resolve_tool_domain(tool, fallback_domain if tool == name else None)
+            if not resolved_domain:
+                raise DjangoCoreClientError(f"Unknown domain for tool {tool!r}")
             return await self.client.execute_tool(
-                domain=TOOL_DOMAIN_MAP[tool], tool_name=tool, params=parameters,
+                domain=resolved_domain, tool_name=tool, params=parameters,
                 company_id=company, user_token=token,
             )
 
@@ -544,7 +586,7 @@ class FastPrintConnectorV2(FastPrintConnector):
         auto_price = name == "get_price_comparison" and not args.get("pricelist_id")
         named_store = re.search(r"\b(?:toko|akun)\s+[\w-]+", query, re.IGNORECASE)
         if not args.get("account_id") and (auto_price or (
-            TOOL_DOMAIN_MAP[name] == "marketplace" and name != "get_account_health" and named_store
+            self._resolve_tool_domain(name, fallback_domain) == "marketplace" and name != "get_account_health" and named_store
         )):
             filters = {key: args[key] for key in ("company_ids", "marketplace") if args.get(key)}
             health = await fetch("get_account_health", filters)

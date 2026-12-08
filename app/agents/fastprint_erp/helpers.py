@@ -447,15 +447,20 @@ def build_table_query_meta(state: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if not isinstance(tool_result, dict):
         return None
 
+    tool_caps = state.get("tool_capabilities") or {}
     is_native_mc_single_call = bool(
         state.get("is_multi_company")
         and not (state.get("multi_company_results") or {})
-        and (tool in _NATIVE_MC_TABLE_TOOLS or isinstance(tool_result.get("company_ids"), list))
+        and (
+            tool in _NATIVE_MC_TABLE_TOOLS
+            or tool_caps.get("multi_company_mode") == "native"
+            or isinstance(tool_result.get("company_ids"), list)
+        )
     )
     if state.get("is_multi_company") and not is_native_mc_single_call:
         return None
 
-    list_key = _PAGINATED_TABLE_TOOLS_META.get(tool)
+    list_key = tool_caps.get("paginated_list_key") or _PAGINATED_TABLE_TOOLS_META.get(tool)
     if tool == "get_stock_level" and tool_result.get("mode") in ("location_scan", "company_scan"):
         list_key = "items"
     if not list_key:

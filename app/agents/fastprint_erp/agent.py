@@ -1,5 +1,6 @@
 """Composition root for the FastPrint ERP agent."""
 
+from app.agents.fastprint_erp.catalog_provider import DynamicToolCatalogProvider
 from app.agents.fastprint_erp.connector import FastPrintConnectorV2
 from app.agents.fastprint_erp.hooks import (
     attachment_hook_for,
@@ -15,12 +16,20 @@ from app.core.config import settings
 from app.framework.spec import AgentSpec
 
 
-def build_fastprint_agent(*, enable_rag: bool | None = None) -> AgentSpec:
-    connector = FastPrintConnectorV2()
+def build_fastprint_agent(
+    *,
+    enable_rag: bool | None = None,
+    tool_provider: DynamicToolCatalogProvider | None = None,
+) -> AgentSpec:
+    resolved_provider = tool_provider
+    if resolved_provider is None and settings.TOOL_CATALOG_DISCOVERY_ENABLED:
+        resolved_provider = DynamicToolCatalogProvider()
+    connector = FastPrintConnectorV2(tool_provider=resolved_provider)
     return AgentSpec(
         agent_id="fastprint_erp",
         system_prompt=FASTPRINT_SYSTEM_PROMPT,
         tools=FASTPRINT_TOOLS,
+        tool_provider=resolved_provider,
         connectors={"fastprint_erp": connector},
         preflight_hooks=(fastprint_erp_preflight_hook,),
         pre_run_hooks=(fastprint_branch_scope_pre_hook, fastprint_production_pre_hook, attachment_hook_for(connector)),

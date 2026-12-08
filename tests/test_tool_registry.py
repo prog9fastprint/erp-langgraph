@@ -518,6 +518,54 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(merged[0]["rrf_score"], 0.035)
         self.assertAlmostEqual(merged[0]["distance"], 0.25)
 
+    async def test_sync_definitions_upserts_and_prunes_removed_tools(self):
+        """sync_definitions updates in-memory catalog, upserts PGVector rows, and deletes removed tools."""
+        mock_vec_service = MagicMock()
+        mock_vec_service.get_embedding = AsyncMock(return_value=[0.5] * 768)
+
+        mock_pool = MagicMock()
+        mock_conn = MagicMock()
+
+        tool_keep = {
+            "tool_name": "tool_keep",
+            "domain": "purchase",
+            "description": "Keep tool",
+            "params_schema": {"type": "object", "properties": {}},
+            "keywords": ["keep"],
+        }
+        tool_new = {
+            "tool_name": "tool_new",
+            "domain": "purchase",
+            "description": "New dynamic tool",
+            "params_schema": {"type": "object", "properties": {}},
+            "keywords": ["dynamic"],
+        }
+        existing_rows = [
+            {"tool_name": "tool_keep", "description": "Keep tool", "search_text": build_tool_search_text(tool_keep)},
+            {"tool_name": "tool_removed", "description": "Old tool", "search_text": "old"},
+        ]
+        mock_conn.fetch = AsyncMock(return_value=existing_rows)
+        mock_conn.execute = AsyncMock(return_value="OK")
+
+        mock_acquire = MagicMock()
+        mock_acquire.__aenter__ = AsyncMock(return_value=mock_conn)
+        mock_acquire.__aexit__ = AsyncMock(return_value=None)
+        mock_pool.acquire.return_value = mock_acquire
+        mock_vec_service.get_pool = AsyncMock(return_value=mock_pool)
+
+        service = ToolRegistryService(vector_service=mock_vec_service, tool_definitions=[tool_keep])
+        result = await service.sync_definitions([tool_keep, tool_new], prune_removed=True)
+
+        self.assertEqual(result, {"created": 1, "updated": 0, "skipped": 1, "deleted": 1})
+        self.assertIsNotNone(service.get_tool_by_name("tool_new"))
+        self.assertIsNone(service.get_tool_by_name("tool_removed"))
+        delete_calls = [
+            call for call in mock_conn.execute.call_args_list
+            if isinstance(call.args[0], str) and "DELETE FROM" in call.args[0]
+        ]
+        self.assertEqual(len(delete_calls), 1)
+        self.assertEqual(delete_calls[0].args[1], ["tool_removed"])
+
 
 if __name__ == "__main__":
     unittest.main()

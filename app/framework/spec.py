@@ -1,5 +1,6 @@
 """Contracts for tools, hooks and agent plugins."""
 
+from copy import deepcopy
 from dataclasses import dataclass, field
 from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING, Any, Protocol
@@ -7,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from pydantic import BaseModel
 
 from app.framework.context_types import SessionContext, UIMetadata, UserContext
+from app.framework.json_schema_validator import validate_json_schema_args
 
 if TYPE_CHECKING:
     from app.connectors.base import BaseSystemConnector
@@ -19,7 +21,7 @@ KNOWLEDGE_TOOL_NAME = "search_knowledge_base"
 class ToolDefinition:
     name: str
     description: str
-    schema: type[BaseModel]
+    schema: type[BaseModel] | None = None
     connector: str | None = None
     required_permission: str | None = None
     is_write: bool = False
@@ -27,6 +29,27 @@ class ToolDefinition:
     sample_queries: tuple[str, ...] = ()
     domain: str = ""
     keywords: tuple[str, ...] = ()
+    json_schema: dict[str, Any] | None = None
+    negative_hints: str = ""
+    usage_guidance: str = ""
+    capabilities: dict[str, Any] = field(default_factory=dict)
+    version: str = "1.0.0"
+
+    def __post_init__(self):
+        if self.schema is None and self.json_schema is None:
+            raise ValueError(f"ToolDefinition {self.name!r} requires either schema or json_schema")
+
+    def to_json_schema(self) -> dict[str, Any]:
+        if self.json_schema is not None:
+            return deepcopy(self.json_schema)
+        assert self.schema is not None
+        return self.schema.model_json_schema()
+
+    def validate_args(self, raw_args: dict[str, Any]) -> dict[str, Any]:
+        if self.schema is not None:
+            return self.schema.model_validate(raw_args).model_dump(mode="json", exclude_none=True)
+        assert self.json_schema is not None
+        return validate_json_schema_args(self.json_schema, raw_args)
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +125,16 @@ class ApprovalHook(Protocol):
         ...
 
 
+class ToolProvider(Protocol):
+    def get_tools(self) -> tuple[ToolDefinition, ...]:
+        """Return the current active tools for the agent."""
+        ...
+
+    def get_tools_snapshot(self) -> tuple[str, tuple[ToolDefinition, ...]]:
+        """Return an immutable (version, tools) snapshot for a single request turn."""
+        ...
+
+
 @dataclass(frozen=True, slots=True)
 class AgentSpec:
     agent_id: str
@@ -125,6 +158,15 @@ class AgentSpec:
     preflight_hooks: tuple[PreflightHook, ...] = ()
     required_roles: tuple[str, ...] = ()
     allow_unscoped_access: bool = False
+    tool_provider: ToolProvider | None = None
+
+    def resolve_tools(self) -> tuple[ToolDefinition, ...]:
+        return self.tool_provider.get_tools() if self.tool_provider is not None else self.tools
+
+    def resolve_tools_snapshot(self) -> tuple[str, tuple[ToolDefinition, ...]]:
+        if self.tool_provider is not None:
+            return self.tool_provider.get_tools_snapshot()
+        return ("static", self.tools)
 
     def __post_init__(self):
         if not self.agent_id.strip() or len(self.agent_id) > 64:
@@ -135,12 +177,13 @@ class AgentSpec:
             raise ValueError("Required roles must be a tuple of non-empty strings")
         if type(self.allow_unscoped_access) is not bool:
             raise ValueError("Unscoped access must be explicitly enabled with a boolean")
-        tool_names = {tool.name for tool in self.tools}
-        if len(tool_names) != len(self.tools):
+        tools = self.resolve_tools()
+        tool_names = {tool.name for tool in tools}
+        if len(tool_names) != len(tools):
             raise ValueError(f"Duplicate tool names for agent {self.agent_id}")
         if min(self.dynamic_tool_retrieval_threshold, self.max_tool_iterations) < 0 or self.tool_retrieval_top_k < 1:
             raise ValueError("Invalid agent tool limits")
-        for tool in self.tools:
+        for tool in tools:
             if tool.connector is not None and tool.connector not in self.connectors:
                 raise ValueError(f"Tool {tool.name} references unknown connector {tool.connector}")
         if self.enable_rag:

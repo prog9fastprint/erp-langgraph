@@ -517,6 +517,22 @@ def get_tool_erp_menu(tool_name: Optional[str]) -> str:
     return TOOL_MENU_MAP.get(str(tool_name).strip(), "Menu Transaksi Terkait")
 
 
+def sync_companies_from_manifest(companies: Iterable[Dict[str, Any]]) -> Dict[int, str]:
+    """Merge active ERP companies into branch maps while keeping existing abbreviation aliases."""
+    updated: Dict[int, str] = {}
+    for item in companies or ():
+        if not isinstance(item, dict):
+            continue
+        cid = item.get("id")
+        name = str(item.get("name") or "").strip()
+        if type(cid) is not int or cid <= 0 or not name:
+            continue
+        COMPANY_NAME_MAP[cid] = name
+        BRANCH_COMPANY_MAP[name.casefold()] = cid
+        updated[cid] = name
+    return updated
+
+
 __all__ = [
     "BRANCH_COMPANY_MAP",
     "BRANCH_ACCOUNT_SUFFIX_MAP",

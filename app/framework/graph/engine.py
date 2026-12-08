@@ -27,6 +27,7 @@ from app.framework.connectors.registry import AgentConnectorRegistry
 from app.framework.graph.checkpointer import CheckpointerFactory
 from app.framework.graph.streaming import _CLARIFICATION, _FOLLOWUPS, _SafeTokenStreamBuffer
 from app.framework.graph.state import CoreAgentState, create_core_initial_state
+from app.framework.json_schema_validator import JsonSchemaValidationError
 from app.framework.graph.telemetry import (
     ERROR_CATEGORIES as ERROR_CATEGORIES,
     InvalidConnectorResponseError,
@@ -154,7 +155,8 @@ class _GraphRequestRunner:
         self.query = query
         self.context = context
         self.stream_tokens = stream_tokens
-        self.retriever = ScopedToolRetriever(spec)
+        self.catalog_version, resolved_tools = spec.resolve_tools_snapshot()
+        self.retriever = ScopedToolRetriever(spec, tools=resolved_tools)
         self.connectors = AgentConnectorRegistry(spec)
         self.knowledge = KnowledgeSearch(self.connectors, spec.rag_fallback_connector)
         raw_roles = context.get("user_roles")
@@ -326,8 +328,22 @@ class _GraphRequestRunner:
                 schemas, provider=spec.provider, model_name=spec.model_name,
                 reasoning_effort=spec.reasoning_effort,
             )
+        guidance_lines = []
+        if can_call:
+            for name in state["selected_tools"]:
+                tool_def = self.retriever.tools.get(name)
+                guidance = (getattr(tool_def, "usage_guidance", "") or "").strip()
+                if guidance:
+                    guidance_lines.append(f"- {name}: {guidance[:400]}")
+        guidance_block = (
+            "Panduan Penggunaan Tool Terpilih:\n" + "\n".join(guidance_lines)
+            if guidance_lines else ""
+        )
         prompt = "\n\n".join(part for part in (
-            spec.system_prompt, state["conversation_summary"], state["session_context"].get("prompt_context"),
+            spec.system_prompt,
+            guidance_block,
+            state["conversation_summary"],
+            state["session_context"].get("prompt_context"),
         ) if part)
         llm_started = time.perf_counter()
         response, ttft_ms = await self._invoke_model(
@@ -519,9 +535,12 @@ class _GraphRequestRunner:
                 prepared.append((call, None, {}, None, (err, "permission_denied", payload)))
                 continue
             try:
-                args = tool.schema.model_validate(call["args"]).model_dump(mode="json", exclude_none=True)
-            except ValidationError as exc:
-                fields = sorted({".".join(map(str, error["loc"])) for error in exc.errors()})
+                args = tool.validate_args(call["args"])
+            except (ValidationError, JsonSchemaValidationError) as exc:
+                if isinstance(exc, ValidationError):
+                    fields = sorted({".".join(map(str, error["loc"])) for error in exc.errors()})
+                else:
+                    fields = sorted(exc.fields)
                 err = {"error": "Invalid tool arguments.", "fields": fields}
                 payload = serialize_tool_payload(err)
                 emit_tool_log(

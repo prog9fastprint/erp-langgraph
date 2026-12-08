@@ -21,6 +21,8 @@ _COUNTERS = {
     "tool_executions_total": ("Tool dispatch outcomes", (*_TOOL, "status", "error_category")),
     "tool_payload_compactions_total": ("Tool payloads compacted for the model", _TOOL),
     "tool_payload_bytes_saved_total": ("Bytes removed from model tool payloads", _TOOL),
+    "catalog_sync_total": ("Manifest catalog sync outcomes", (*_AGENT, "outcome")),
+    "catalog_quarantined_tools_total": ("Manifest tools quarantined for contract errors", _AGENT),
 }
 _HISTOGRAMS = {
     "request_duration_seconds": ("Chat request duration in seconds", _AGENT + ("transport",), _REQUEST_BUCKETS),
@@ -89,6 +91,16 @@ class MetricsRegistry:
             if compacted:
                 self._counters["tool_payload_compactions_total"][tool] += 1
                 self._counters["tool_payload_bytes_saved_total"][tool] += max(0, payload_bytes - compacted_bytes)
+
+    def record_catalog_sync(self, agent_id: str, outcome: str) -> None:
+        with self._lock:
+            self._counters["catalog_sync_total"][(_identifier(agent_id), _identifier(outcome))] += 1
+
+    def record_quarantined_tool(self, agent_id: str, count: int = 1) -> None:
+        if count <= 0:
+            return
+        with self._lock:
+            self._counters["catalog_quarantined_tools_total"][(_identifier(agent_id),)] += count
 
     def render(self) -> str:
         lines = []
