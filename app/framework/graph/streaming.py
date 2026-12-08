@@ -5,6 +5,8 @@ import re
 _CLARIFICATION = "[[CLARIFICATION]]"
 _FOLLOWUP_FENCE = "```json:followups"
 _FOLLOWUPS = re.compile(re.escape(_FOLLOWUP_FENCE) + r"\b\s*(.*?)(?:```|\Z)", re.IGNORECASE | re.DOTALL | re.ASCII)
+_SOURCE_FENCE = "```json:sources"
+_SOURCES = re.compile(re.escape(_SOURCE_FENCE) + r"\b\s*(.*?)(?:```|\Z)", re.IGNORECASE | re.DOTALL | re.ASCII)
 
 
 class _SafeTokenStreamBuffer:
@@ -12,7 +14,7 @@ class _SafeTokenStreamBuffer:
 
     def __init__(self):
         self._fence_buffer = ""
-        self._inside_followups = False
+        self._inside_metadata = False
         self._prefix = ""
         self._checking_prefix = True
         self._trailing = ""
@@ -28,13 +30,13 @@ class _SafeTokenStreamBuffer:
         self._fence_buffer += text_delta
         visible = []
         while self._fence_buffer:
-            if self._inside_followups:
+            if self._inside_metadata:
                 closing = self._fence_buffer.find("```")
                 if closing < 0:
                     tail = self._fence_buffer[-2:]
                     self._fence_buffer = tail[len(tail.rstrip('`')):] if not final else ""
                     break
-                self._inside_followups = False
+                self._inside_metadata = False
                 self._fence_buffer = self._fence_buffer[closing + 3:]
                 continue
             opening = self._fence_buffer.find('`')
@@ -44,13 +46,14 @@ class _SafeTokenStreamBuffer:
                 break
             visible.append(self._fence_buffer[:opening])
             self._fence_buffer = self._fence_buffer[opening:]
-            prefix = self._fence_buffer[:len(_FOLLOWUP_FENCE)].lower()
-            if not final and len(self._fence_buffer) <= len(_FOLLOWUP_FENCE) and _FOLLOWUP_FENCE.startswith(prefix):
+            fences = (_FOLLOWUP_FENCE, _SOURCE_FENCE)
+            if not final and any(fence.startswith(self._fence_buffer.lower()) for fence in fences):
                 break
-            if prefix == _FOLLOWUP_FENCE:
-                suffix = self._fence_buffer[len(_FOLLOWUP_FENCE):]
+            fence = next((item for item in fences if self._fence_buffer.lower().startswith(item)), None)
+            if fence:
+                suffix = self._fence_buffer[len(fence):]
                 if not suffix or not re.match(r"\w", suffix, flags=re.ASCII):
-                    self._inside_followups = True
+                    self._inside_metadata = True
                     self._fence_buffer = suffix
                     continue
             visible.append(self._fence_buffer[0])

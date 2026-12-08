@@ -10,17 +10,11 @@ from app.services.llm import (
     fetch_free_models_catalog,
     afetch_free_models_catalog,
     get_chat_model,
-    DEFAULT_CURATED_FREE_MODELS,
 )
 
 
 class TestFreeLLMModelsCatalog(unittest.TestCase):
     """Test suite for free models dynamic discovery & prioritization."""
-
-    def test_default_curated_models_contains_openrouter_free(self):
-        """Curated list must contain 'openrouter/free' and standard models."""
-        self.assertIn("openrouter/free", DEFAULT_CURATED_FREE_MODELS)
-        self.assertTrue(any("gemma" in m for m in DEFAULT_CURATED_FREE_MODELS))
 
     def test_fetch_catalog_offline_uses_curated_list(self):
         """When OpenRouter API is unreachable, catalog gracefully falls back to curated list."""

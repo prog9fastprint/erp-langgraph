@@ -24,6 +24,7 @@ from app.agents.fastprint_erp.formatters import (
     INCOMPLETE_TOTAL_NOTE, MULTI_BRANCH_INVENTORY_TOOLS, format_report, format_stock_by_company,
 )
 from app.agents.fastprint_erp.helpers import build_table_query_meta
+from app.agents.fastprint_erp.sources import attachment_source
 from app.agents.fastprint_erp.text_utils import (
     ATTACHMENT_MARKER,
     is_analytical_thinking_query,
@@ -486,6 +487,7 @@ async def fastprint_attachment_pre_hook(query, user_context, session_context, *,
         ui_metadata={
             **_CLARIFICATION,
             "detected_domain": "accounting",
+            "sources": [attachment_source(attachment.get("filename"), company_id)],
             "suggested_followups": _pdf_choices(
                 result, company_id, user_context.get("authorized_company_ids"), user_context,
             ),

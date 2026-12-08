@@ -11,6 +11,7 @@ from app.agents.fastprint_erp.hooks import (
     sanitize_fastprint_followups,
 )
 from app.agents.fastprint_erp.prompts import FASTPRINT_SYSTEM_PROMPT
+from app.agents.fastprint_erp.sources import collect_fastprint_sources
 from app.agents.fastprint_erp.tools import FASTPRINT_TOOLS, rank_fastprint_tools
 from app.core.config import settings
 from app.framework.spec import AgentSpec
@@ -41,4 +42,5 @@ def build_fastprint_agent(
         max_tool_iterations=3,
         rank_tools=rank_fastprint_tools,
         sanitize_followups=sanitize_fastprint_followups,
+        collect_sources=collect_fastprint_sources,
     )

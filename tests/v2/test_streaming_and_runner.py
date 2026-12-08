@@ -77,3 +77,27 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
             events = [event async for event in astream_agent_events(spec, "Lookup")]
         self.assertEqual("".join(data["content"] for name, data in events if name == "token"), "Laporan resmi")
         self.assertEqual(events[-1][1]["final_answer"], "Laporan resmi")
+
+    async def test_stream_hides_split_source_marker_and_appends_selected_sources(self):
+        class Model:
+            async def astream(self, messages):
+                if isinstance(messages[-1], ToolMessage):
+                    for part in ("Jawaban berdasarkan ERP", "\n``", "`json:sour", "ces\n[1]\n```"):
+                        yield AIMessageChunk(content=part)
+                else:
+                    yield AIMessageChunk(
+                        content="", tool_call_chunks=[{"name": "lookup", "id": "c1", "args": "{}", "index": 0}],
+                    )
+
+        connector = AsyncMock()
+        connector.execute_tool.return_value = {"rows": [{"id": 3}]}
+        source = {"kind": "erp", "label": "Laporan ERP", "company_ids": [3], "tool_name": "lookup"}
+        spec = AgentSpec(
+            "stream", "Help", (ToolDefinition("lookup", "Lookup", LookupParams, "test"),),
+            {"test": connector}, max_tool_iterations=1, collect_sources=lambda *_: [source],
+        )
+        with patch("app.framework.graph.engine.get_bound_chat_model", return_value=Model()):
+            events = [event async for event in astream_agent_events(spec, "Lookup")]
+        answer = "".join(data["content"] for name, data in events if name == "token")
+        self.assertEqual(answer, "Jawaban berdasarkan ERP\n\n**Sumber**\n\n- Laporan ERP")
+        self.assertEqual(events[-1][1]["final_answer"], answer)

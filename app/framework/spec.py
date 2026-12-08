@@ -159,6 +159,7 @@ class AgentSpec:
     required_roles: tuple[str, ...] = ()
     allow_unscoped_access: bool = False
     tool_provider: ToolProvider | None = None
+    collect_sources: Callable[[ToolDefinition, dict, dict, dict], list[dict]] | None = None
 
     def resolve_tools(self) -> tuple[ToolDefinition, ...]:
         return self.tool_provider.get_tools() if self.tool_provider is not None else self.tools

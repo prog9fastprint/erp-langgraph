@@ -25,7 +25,8 @@ from pydantic import ValidationError
 from app.core.config import settings
 from app.framework.connectors.registry import AgentConnectorRegistry
 from app.framework.graph.checkpointer import CheckpointerFactory
-from app.framework.graph.streaming import _CLARIFICATION, _FOLLOWUPS, _SafeTokenStreamBuffer
+from app.framework.graph.sources import render_sources, select_sources, source_prompt
+from app.framework.graph.streaming import _CLARIFICATION, _FOLLOWUPS, _SOURCES, _SafeTokenStreamBuffer
 from app.framework.graph.state import CoreAgentState, create_core_initial_state
 from app.framework.json_schema_validator import JsonSchemaValidationError
 from app.framework.graph.telemetry import (
@@ -89,6 +90,7 @@ def _finalize(
     metadata: dict,
     spec: AgentSpec,
     followup_context: FollowupContext | None = None,
+    source_candidates: list[tuple[dict, str]] | None = None,
 ) -> dict:
     text = message.text
     match = _FOLLOWUPS.search(text)
@@ -103,13 +105,22 @@ def _finalize(
                 if isinstance(item, dict) and all(isinstance(item.get(key), str) and item[key].strip()
                                                   for key in ("label", "query")):
                     followups.append({"label": item["label"][:100], "query": item["query"][:500]})
-    answer = _FOLLOWUPS.sub("", text).strip() or _EMPTY_ANSWER
+    answer = _SOURCES.sub("", _FOLLOWUPS.sub("", text)).strip() or _EMPTY_ANSWER
     ui = dict(metadata)
     if answer.startswith(_CLARIFICATION):
         answer = answer.removeprefix(_CLARIFICATION).strip() or _EMPTY_ANSWER
         ui.update(needs_clarification=True, query_mode="clarification", verification_status="CLARIFICATION")
+    sources = ui.get("sources", []) if source_candidates is None else select_sources(text, source_candidates)
+    unique_sources = {}
+    for source in sources if answer != _EMPTY_ANSWER else []:
+        identity = json.dumps({key: value for key, value in source.items() if key != "from_previous_answer"}, sort_keys=True)
+        if identity not in unique_sources or not source.get("from_previous_answer"):
+            unique_sources[identity] = source
+    sources = list(unique_sources.values())
+    if spec.collect_sources:
+        ui["sources"] = sources
     ui.update(
-        final_answer=answer,
+        final_answer=answer + render_sources(sources),
         llm_calls=ui.get("llm_calls", 0),
         input_tokens=ui.get("input_tokens", 0),
         output_tokens=ui.get("output_tokens", 0),
@@ -125,7 +136,9 @@ def _finalize(
         ui["suggested_followups"] = _invoke_followup_sanitizer(
             spec.sanitize_followups, ui["suggested_followups"], followup_context, spec.agent_id,
         )
-    return {"messages": [AIMessage(content=answer)], "ui_metadata": ui}
+    return {"messages": [AIMessage(
+        content=answer, additional_kwargs={"answer_sources": sources} if sources else {},
+    )], "ui_metadata": ui}
 
 
 def _history_messages(history) -> list:
@@ -163,6 +176,8 @@ class _GraphRequestRunner:
         self.roles = tuple(raw_roles) if raw_roles is not None else None
         self.seen: dict[tuple[str, str], tuple[dict, str | None, tuple[str, int, int, bool]]] = {}
         self.model = None
+        self.previous_sources: list[tuple[dict, str]] = []
+        self.tool_sources: dict[str, list[dict]] = {}
         self.usage_steps: list[dict[str, Any]] = []
         self.usage_totals: dict[str, Any] = {
             "primary_provider": "",
@@ -256,6 +271,17 @@ class _GraphRequestRunner:
             call for message in reversed(previous_turn) if isinstance(message, AIMessage)
             for call in message.tool_calls
         ]
+        if spec.collect_sources:
+            previous_answer = next((message for message in previous_turn
+                                    if isinstance(message, AIMessage) and not message.tool_calls), None)
+            grants = context.get("authorized_company_ids") or ()
+            if previous_answer is not None:
+                for source in previous_answer.additional_kwargs.get("answer_sources", []):
+                    tool = self.retriever.tools.get(source["tool_name"])
+                    if tool and self.retriever.eligible(tool, self.roles) and set(source["company_ids"]).issubset(grants):
+                        self.previous_sources.append(
+                            ({**source, "from_previous_answer": True}, "Jawaban asisten sebelumnya")
+                        )
         pinned.extend(call["name"] for call in previous_calls)
         hook_context = {
             **context, "prior_tool_calls": previous_calls,
@@ -339,15 +365,22 @@ class _GraphRequestRunner:
             "Panduan Penggunaan Tool Terpilih:\n" + "\n".join(guidance_lines)
             if guidance_lines else ""
         )
+        messages = _window(state["messages"])
+        candidates = [*self.previous_sources]
+        for message in messages:
+            if isinstance(message, ToolMessage):
+                candidates.extend((source, f"Tool {message.name} (call {message.tool_call_id})")
+                                  for source in self.tool_sources.get(message.tool_call_id, ()))
         prompt = "\n\n".join(part for part in (
             spec.system_prompt,
             guidance_block,
             state["conversation_summary"],
             state["session_context"].get("prompt_context"),
+            source_prompt(candidates),
         ) if part)
         llm_started = time.perf_counter()
         response, ttft_ms = await self._invoke_model(
-            [SystemMessage(content=prompt), *_window(state["messages"])], config, tools_bound=bool(schemas),
+            [SystemMessage(content=prompt), *messages], config, tools_bound=bool(schemas),
         )
         llm_elapsed_ms = round((time.perf_counter() - llm_started) * 1000, 2)
         metadata = {
@@ -417,7 +450,9 @@ class _GraphRequestRunner:
                 for call in response.tool_calls
             ]
             return {"messages": [AIMessage(content="", tool_calls=calls)], "ui_metadata": metadata}
-        finalized = _finalize(response, metadata, spec, self._followup_context(metadata, state["session_context"]))
+        finalized = _finalize(
+            response, metadata, spec, self._followup_context(metadata, state["session_context"]), candidates,
+        )
         finalized["ui_metadata"]["usage_details"] = self.build_usage_details(finalized["ui_metadata"])
         return finalized
 
@@ -567,6 +602,7 @@ class _GraphRequestRunner:
         metadata = dict(state["ui_metadata"])
         presented = set()
         answers = []
+        answer_sources = []
         unresolved = False
         for call, tool, args, key, error in prepared:
             result, error_category, payload = error if error is not None else self.seen[key]
@@ -587,6 +623,12 @@ class _GraphRequestRunner:
             if tool is None:
                 unresolved = True
                 continue
+            sources = (
+                spec.collect_sources(tool, args, result, effective)
+                if spec.collect_sources and error_category is None else []
+            )
+            if sources:
+                self.tool_sources[call["id"]] = sources
             if key in presented:
                 continue
             presented.add(key)
@@ -599,12 +641,13 @@ class _GraphRequestRunner:
                 answer = post.deterministic_answer or answer
             if answer:
                 answers.append(answer)
+                answer_sources.extend(sources)
             else:
                 unresolved = True
         if answers and (not unresolved or metadata.get("needs_clarification")):
             finished = _finalize(
                 AIMessage(content="\n\n".join(answers)),
-                metadata,
+                {**metadata, "sources": answer_sources} if spec.collect_sources else metadata,
                 spec,
                 self._followup_context(metadata, session),
             )
@@ -711,9 +754,9 @@ async def astream_agent_events(spec: AgentSpec, query: str, **kwargs) -> AsyncIt
                     elif kind == "on_chain_end" and not event["parent_ids"]:
                         final = _complete(data["output"])
                         answer = final["final_answer"]
-                        if not emitted_live_tokens:
-                            for offset in range(0, len(answer), 64):
-                                yield "token", {"content": answer[offset:offset + 64]}
+                        tail = render_sources(final.get("sources", [])) if emitted_live_tokens else answer
+                        for offset in range(0, len(tail), 64):
+                            yield "token", {"content": tail[offset:offset + 64]}
                         yield "complete", final
         except Exception as exc:
             try:

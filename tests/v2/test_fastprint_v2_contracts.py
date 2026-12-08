@@ -6,8 +6,10 @@ from unittest.mock import AsyncMock, Mock, patch
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 
+from app.agents.fastprint_erp.agent import build_fastprint_agent
 from app.core.config import settings
 from app.core.rate_limit import chat_rate_limiter
+from app.framework.graph.engine import arun_agent
 from app.main import app
 from app.schemas.chat import ChatResponse
 
@@ -156,7 +158,8 @@ class FastPrintV2Contracts(unittest.TestCase):
         self.model.ainvoke.side_effect = [
             _call("get_journal_entries", user_token="do-not-leak", limit=1),
             AIMessage(content='Jurnal `BSH/2026/02010`.\n```json:followups\n'
-                              '[{"label":"Jurnal","query":"get_journal_entries"}]\n```'),
+                              '[{"label":"Jurnal","query":"get_journal_entries"}]\n```\n'
+                              '```json:sources\n[1]\n```'),
         ] * 2
         with patch.object(settings, "SSE_HEARTBEAT_SECONDS", 0.02):
             stream = self.chat("Tampilkan jurnal", stream=True)
@@ -170,10 +173,12 @@ class FastPrintV2Contracts(unittest.TestCase):
         self.assertEqual(grouped["tool_start"][0]["tool"], "get_journal_entries")
         self.assertEqual(grouped["tool_end"][0]["records_found"], 5)
         self.assertIn("elapsed_ms", grouped["tool_end"][0])
-        self.assertEqual("".join(item["content"] for item in grouped["token"]), "Jurnal `BSH/2026/02010`.")
         complete = grouped["complete"][0]
+        self.assertEqual("".join(item["content"] for item in grouped["token"]), complete["final_answer"])
         self.assertEqual(set(complete), set(ChatResponse.model_fields))
         self.assertEqual(complete["entity_links"][0]["company_id"], 3)
+        self.assertEqual(complete["sources"][0]["url"], complete["entity_links"][0]["url"])
+        self.assertEqual(complete["sources"][0]["section"], "BSH/2026/02010")
         self.assertEqual(complete["table_query_meta"]["total_count"], 5)
         self.assertNotIn("get_journal_entries", complete["suggested_followups"][0]["query"])
         plain = self.chat("Tampilkan jurnal")
@@ -238,9 +243,60 @@ class FastPrintV2Contracts(unittest.TestCase):
         self.assertIn("| Head Office | 2610128 | 273 | HEAD / Stock |", answer)
         self.assertIn("| Main Store | 2610128 | 88 | MAIN / MS |", answer)
         self.assertEqual(plain.json()["resolved_company_ids"], [3, 4])
-        complete = next(payload for event, payload in _parse_sse(self.chat(query, stream=True).text)
-                        if event == "complete")
+        sources = plain.json()["sources"]
+        self.assertEqual([source["company_ids"] for source in sources], [[3], [4]])
+        self.assertTrue(all(source["filters"]["Kode"] == "2610128" for source in sources))
+        self.assertTrue(all("ID gudang" not in source["filters"] for source in sources))
+        events = _parse_sse(self.chat(query, stream=True).text)
+        complete = next(payload for event, payload in events if event == "complete")
         self.assertEqual(complete["final_answer"], answer)
+        self.assertEqual(complete["sources"], sources)
+        self.assertEqual("".join(data["content"] for event, data in events if event == "token"), answer)
+        self.assertEqual(answer.count("**Sumber**"), 1)
+
+    def test_model_sources_are_validated_and_reused_only_from_scoped_server_history(self):
+        self.erp.return_value = {"summary": {"net_profit": 1100}}
+        self.model.ainvoke.side_effect = [
+            _call("get_profit_and_loss", date_from="2026-01-01", date_to="2026-01-31"),
+            AIMessage(content="Laba bersih Rp 1.100,00.\n\n```json:sources\n[1, 1, 99, true]\n```"),
+            AIMessage(content="Ringkasan laba bersih.\n\n```json:sources\n[1]\n```"),
+            AIMessage(content="Ringkasan.\n\n```json:sources\n[1]\n```"),
+        ]
+        first = self.chat("Kenapa laba bersih turun?", thread_id="source-history").json()
+        self.assertEqual(len(first["sources"]), 1)
+        self.assertEqual(first["sources"][0]["filters"]["Mulai"], "2026-01-01")
+        self.assertNotIn("json:sources", first["final_answer"])
+        second = self.chat("Ringkas jawaban tadi", thread_id="source-history").json()
+        self.assertTrue(second["sources"][0]["from_previous_answer"])
+        self.assertIn("Menggunakan hasil pengecekan sebelumnya", second["final_answer"])
+        restricted = self.chat(
+            "Ringkas jawaban tadi", thread_id="source-history", authorized_company_ids=[4], company_id=4,
+        ).json()
+        self.assertEqual(restricted["sources"], [])
+        self.assertNotIn("**Sumber**", restricted["final_answer"])
+
+    def test_model_can_cite_sop_without_link_and_empty_erp_search(self):
+        self.erp.return_value = {"entries": []}
+        calls = _call("get_journal_entries", date_from="2026-01-01").tool_calls
+        calls += _call("search_knowledge_base", query="SOP retur").tool_calls
+        self.model.ainvoke.side_effect = [
+            AIMessage(content="", tool_calls=calls),
+            AIMessage(content="Jurnal kosong. Ikuti SOP retur.\n\n```json:sources\n[1, 2]\n```"),
+        ]
+        knowledge = {"results": [{
+            "title": "SOP Retur", "content": "Ajukan retur melalui bagian penjualan.",
+            "metadata": {"chunk_index": 2, "source_url": "//invalid.example/sop"},
+        }]}
+        with patch("app.framework.rag.KnowledgeSearch.execute", return_value=knowledge):
+            state = asyncio.run(arun_agent(
+                build_fastprint_agent(enable_rag=True), "Cek jurnal dan SOP retur di Head Office",
+                user_context={"user_token": "jwt-user", "user_roles": ["admin"], "company_id": 3,
+                              "authorized_company_ids": [3], "service_key_verified": True},
+            ))
+        erp, sop = state["sources"]
+        self.assertEqual(erp["filters"]["Mulai"], "2026-01-01")
+        self.assertEqual((sop["label"], sop["section"], sop["url"]), ("SOP Retur", "Bagian 2", None))
+        self.assertIn("SOP Retur (Bagian 2)", state["final_answer"])
 
     def test_antarcabang_query_uses_all_authorized_companies(self):
         self.erp.side_effect = [{"transfers": []}, {"transfers": []}]

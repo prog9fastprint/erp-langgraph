@@ -55,4 +55,5 @@ class UIMetadata(TypedDict, total=False):
     usage_details: dict[str, Any]
     suggested_followups: list[dict[str, str]]
     entity_links: list[dict[str, Any]]
+    sources: list[dict[str, Any]]
     table_query_meta: dict[str, Any] | None

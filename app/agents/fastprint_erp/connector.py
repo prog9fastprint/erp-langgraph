@@ -616,9 +616,12 @@ class FastPrintConnectorV2(FastPrintConnector):
                 broadened = {k: v for k, v in args.items() if k != "search"}
                 broadened["account_type"] = "Bank and Cash"
                 broadened.setdefault("non_zero_only", True)
+                args.clear()
+                args.update(broadened)
                 return await fetch(name, broadened)
             if _CASH_ALIAS_RE.search(raw_search):
-                return await fetch(name, {**args, "search": "kas"})
+                args["search"] = "kas"
+                return await fetch(name, args)
         elif (
             len(accounts) >= 100 and not raw_search
             and not (args.get("account_code") or args.get("account_id"))
@@ -626,6 +629,7 @@ class FastPrintConnectorV2(FastPrintConnector):
         ):
             narrowed = await fetch(name, {**args, "non_zero_only": True})
             if isinstance(narrowed, dict) and narrowed.get("accounts"):
+                args["non_zero_only"] = True
                 return narrowed
         return result
 

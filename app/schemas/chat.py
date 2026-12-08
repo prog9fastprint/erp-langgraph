@@ -2,7 +2,7 @@
 Chat schemas for FastPrint ERP LangGraph AI Orchestrator API.
 Provides request and response validation models for the /api/v1/chat endpoint.
 """
-from typing import Annotated, Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
@@ -162,6 +162,17 @@ class ChatUsageDetail(BaseModel):
     steps: List[UsageStepItem] = Field(default_factory=list)
 
 
+class AnswerSource(BaseModel):
+    kind: Literal["erp", "knowledge", "attachment"]
+    label: str
+    company_ids: list[int]
+    branches: list[str] = Field(default_factory=list)
+    filters: dict[str, str | int | float | bool | list[str | int | float | bool]] = Field(default_factory=dict)
+    section: str | None = None
+    url: str | None = None
+    from_previous_answer: bool = False
+
+
 class ChatResponse(BaseModel):
     """
     Outgoing response model for ERP AI Chat Endpoint.
@@ -200,6 +211,7 @@ class ChatResponse(BaseModel):
         default_factory=list,
         description="Validated internal ERP redirect metadata matching presented entity labels"
     )
+    sources: list[AnswerSource] = Field(default_factory=list)
     needs_clarification: bool = Field(
         default=False,
         description="True when the orchestrator asks a conservative disambiguation question with clickable chips"
