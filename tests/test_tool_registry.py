@@ -32,10 +32,12 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(balance_meta["is_write"])
         self.assertIn("properties", balance_meta["params_schema"])
 
-        invoice_meta = self.registry.get_tool_by_name("fetch_vendor_invoices")
-        self.assertIsNotNone(invoice_meta)
-        self.assertEqual(invoice_meta["domain"], "accounting")
-        self.assertEqual(invoice_meta["required_permission"], "accounting.view_invoices")
+        self.assertIsNone(self.registry.get_tool_by_name("fetch_vendor_invoices"))
+
+        bills_meta = self.registry.get_tool_by_name("get_vendor_bills")
+        self.assertIsNotNone(bills_meta)
+        self.assertEqual(bills_meta["domain"], "accounting")
+        self.assertEqual(bills_meta["required_permission"], "accounting.view_bills")
 
     def test_all_core_tool_cards_and_search_text(self):
         """All registered core ERP tools match TOOL_DOMAIN_MAP and include search metadata."""
@@ -67,11 +69,12 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(cached["negative_hints"], neg)
                 self.assertEqual(cached["search_text"], search_text)
 
-        # Verify vendor billing boundary separation between get_vendor_bills and fetch_vendor_invoices
+        # Verify vendor billing boundary separation between get_vendor_bills and get_journal_entries
         vendor_bills_meta = self.registry.get_tool_by_name("get_vendor_bills")
-        vendor_inv_meta = self.registry.get_tool_by_name("fetch_vendor_invoices")
+        journal_meta = self.registry.get_tool_by_name("get_journal_entries")
         self.assertIn("customer", vendor_bills_meta["negative_hints"].lower())
-        self.assertIn("get_vendor_bills", vendor_inv_meta["negative_hints"])
+        self.assertIn("get_journal_entries", vendor_bills_meta["negative_hints"])
+        self.assertTrue(journal_meta["negative_hints"])
 
     def test_fallback_domain_filtering(self):
         """Fallback tool retrieval respects domain filter strictly."""
@@ -104,32 +107,32 @@ class TestToolRegistryService(unittest.IsolatedAsyncioTestCase):
 
     def test_fallback_rbac_filtering_restricted_tools(self):
         """Restricted tools require matching role/permission or admin."""
-        # 1. User without accounting.view_invoices cannot retrieve fetch_vendor_invoices
+        # 1. User without accounting.view_bills cannot retrieve get_vendor_bills
         tools_denied = self.registry.search_tools_fallback(
-            query="daftar tagihan faktur invoice vendor",
+            query="daftar tagihan vendor bills hutang pemasok",
             domain="accounting",
             user_roles=["inventory.viewer"],
         )
         names_denied = [t["tool_name"] for t in tools_denied]
-        self.assertNotIn("fetch_vendor_invoices", names_denied)
+        self.assertNotIn("get_vendor_bills", names_denied)
 
-        # 2. User with accounting.view_invoices can retrieve it
+        # 2. User with accounting.view_bills can retrieve it
         tools_allowed = self.registry.search_tools_fallback(
-            query="daftar tagihan faktur invoice vendor",
+            query="daftar tagihan vendor bills hutang pemasok",
             domain="accounting",
-            user_roles=["accounting.view_invoices"],
+            user_roles=["accounting.view_bills"],
         )
         names_allowed = [t["tool_name"] for t in tools_allowed]
-        self.assertIn("fetch_vendor_invoices", names_allowed)
+        self.assertIn("get_vendor_bills", names_allowed)
 
         # 3. Admin user bypasses role restrictions
         tools_admin = self.registry.search_tools_fallback(
-            query="daftar tagihan faktur invoice vendor",
+            query="daftar tagihan vendor bills hutang pemasok",
             domain="accounting",
             user_roles=["admin"],
         )
         names_admin = [t["tool_name"] for t in tools_admin]
-        self.assertIn("fetch_vendor_invoices", names_admin)
+        self.assertIn("get_vendor_bills", names_admin)
 
     async def test_search_tools_with_pgvector_similarity_and_threshold(self):
         """PGVector similarity search filters out tools with distance > distance_threshold."""

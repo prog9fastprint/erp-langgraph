@@ -463,7 +463,6 @@ def resolve_sticky_branch_from_history(
 TOOL_MENU_MAP: Dict[str, str] = {
     # Accounting
     "get_journal_entries": "Accounting > Jurnal Transaksi",
-    "fetch_vendor_invoices": "Accounting > Vendor Bills",
     "get_vendor_bills": "Accounting > Vendor Bills",
     "get_account_balance": "Accounting > Chart of Accounts (Bagan Akun)",
     "get_general_ledger": "Accounting > Buku Besar (General Ledger)",

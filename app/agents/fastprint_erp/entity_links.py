@@ -1177,7 +1177,6 @@ def _links_get_competitor_insights(data: Dict[str, Any], company_id: Optional[in
 _TOOL_LINK_EXTRACTORS: Dict[str, Callable[[Dict[str, Any], Optional[int]], List[Dict[str, Any]]]] = {
     # Accounting
     "get_journal_entries": _links_get_journal_entries,
-    "fetch_vendor_invoices": _links_get_journal_entries,
     "get_vendor_bills": _links_get_vendor_bills,
     "get_account_balance": _links_get_account_balance,
     "get_general_ledger": _links_get_general_ledger,

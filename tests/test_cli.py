@@ -38,7 +38,7 @@ class TestCLIRunner(unittest.TestCase):
     def test_cli_workflow_invocation(self, mock_stdout, mock_input, mock_run):
         mock_run.return_value = {
             "detected_domain": "accounting",
-            "detected_tool": "fetch_vendor_invoices",
+            "detected_tool": "get_vendor_bills",
             "verification_status": "VALID",
             "llm_calls": 2,
             "final_answer": "Ditemukan 1 tagihan sebesar Rp 5.000.000.",
@@ -46,7 +46,7 @@ class TestCLIRunner(unittest.TestCase):
 
         cli.main()
         output = mock_stdout.getvalue()
-        self.assertIn("[Route: accounting -> fetch_vendor_invoices | Status: VALID]", output)
+        self.assertIn("[Route: accounting -> get_vendor_bills | Status: VALID]", output)
         self.assertIn("Ditemukan 1 tagihan sebesar Rp 5.000.000.", output)
         mock_run.assert_called_once()
 

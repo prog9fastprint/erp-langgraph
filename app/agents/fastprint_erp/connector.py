@@ -361,7 +361,7 @@ class FastPrintConnectorV2(FastPrintConnector):
             empty = not first.get("error") and resolve_tool_record_count(first) == 0
             document_probe = bool(
                 exact
-                or (tool_name in {"get_journal_entries", "fetch_vendor_invoices", "get_vendor_bills",
+                or (tool_name in {"get_journal_entries", "get_vendor_bills",
                                  "get_sales_orders", "get_sales_order_detail", "get_purchase_orders",
                                  "get_purchase_order_detail", "get_transfers"}
                     and (args.get("entry_number") or args.get("number") or args.get("search") or exact))

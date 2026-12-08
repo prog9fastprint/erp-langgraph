@@ -27,7 +27,7 @@ class RankingCase:
 # Representative evaluation corpus covering all 4 FastPrint ERP domains across the 37-tool catalog.
 EVAL_CASES: tuple[RankingCase, ...] = (
     # Accounting (9 tools)
-    RankingCase("Tampilkan daftar tagihan supplier atau vendor invoice bulan ini", ("fetch_vendor_invoices",), "accounting"),
+    RankingCase("Tampilkan daftar tagihan supplier atau vendor invoice bulan ini", ("get_vendor_bills",), "accounting"),
     RankingCase("Cek detail jurnal BSH/2026/02010 dan invoice yang belum dibayar Oktober 2026", ("get_journal_entries",), "accounting"),
     RankingCase("Berapa saldo rekening Bank BCA dan kas kecil di Main Store", ("get_account_balance",), "accounting"),
     RankingCase("Tampilkan mutasi buku besar general ledger untuk kas Main Store", ("get_general_ledger",), "accounting"),
