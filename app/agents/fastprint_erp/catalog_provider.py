@@ -30,6 +30,9 @@ PILOT_MANIFEST_TOOLS = frozenset({
 })
 
 _VALID_TOOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
+_DEFAULT_FALLBACK_MANIFEST_PATH = (
+    Path(__file__).resolve().parents[3] / "data" / "fallback_tool_manifest.json"
+)
 _VALID_MULTI_COMPANY_MODES = frozenset({"fan_out", "native", "single"})
 _MAX_USAGE_GUIDANCE_CHARS = 400
 _BOOL_CAPABILITY_KEYS = (
@@ -425,6 +428,21 @@ class DynamicToolCatalogProvider:
                 pseudo_manifest, sync_db=False, persist_lkg=False, state_label="stale",
             )
             return True
+
+        if _DEFAULT_FALLBACK_MANIFEST_PATH.exists():
+            try:
+                bundled = json.loads(_DEFAULT_FALLBACK_MANIFEST_PATH.read_text(encoding="utf-8"))
+                if isinstance(bundled, dict) and isinstance(bundled.get("tools"), list):
+                    await self._apply_manifest_data(
+                        bundled, sync_db=False, persist_lkg=False, state_label="stale",
+                    )
+                    return True
+            except Exception as exc:
+                logger.warning(
+                    "Failed to read bundled fallback manifest %s: %s",
+                    _DEFAULT_FALLBACK_MANIFEST_PATH,
+                    exc,
+                )
         return False
 
     async def sync_once(self) -> dict[str, Any]:

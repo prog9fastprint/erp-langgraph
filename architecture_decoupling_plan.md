@@ -3,7 +3,7 @@
 **Goal:** Enable AI Tool Developers to build, test, and ship routine FastPrint ERP AI tools strictly within the `ERP` repository—without editing, understanding, or redeploying `erp-langgraph`—while keeping orchestration, security, observability, and multi-system framework governance in `erp-langgraph`.
 
 > [!IMPORTANT]
-> **Execution Status — Phase 2 Complete (`feat/decoupling-phase-0`):** Phase 0 (ERP RBAC enforcement + `fetch_vendor_invoices` ghost cleanup + 46==46 parity), Phase 1 (Manifest Contract v1 `GET /ai/tools/manifest/`, domain auto-discovery, `validate_ai_tools` contract linter, and 4 pilot tools metadata backfill), and Phase 2 (Draft 2020-12 JSON Schema validator, `ToolDefinition` JSON Schema + `AgentSpec.tool_provider`, `DynamicToolCatalogProvider` Hybrid Overlay with ETag polling, refresh webhook, quarantine, LKG fallback, and PGVector pruning) are implemented and verified. Next: **Phase 3 — Data-Driven Connector, Hooks & Entity Links**.
+> **Execution Status — Phase 4 Backfill & Parity Complete; Staging Validation Pending (`feat/ai-tool-decoupling`):** Phase 0 (ERP RBAC enforcement + `fetch_vendor_invoices` ghost cleanup + 46==46 parity), Phase 1 (Manifest Contract v1 `GET /ai/tools/manifest/`, domain auto-discovery, `validate_ai_tools` contract linter, and 4 pilot tools metadata backfill), Phase 2 (Draft 2020-12 JSON Schema validator, `ToolDefinition` JSON Schema + `AgentSpec.tool_provider`, `DynamicToolCatalogProvider` Hybrid Overlay with ETag polling, refresh webhook, quarantine, LKG fallback, and PGVector pruning), Phase 3 (capability-driven `FastPrintConnectorV2`, bespoke handler isolation, `_meta.record_count`/`paginated_list_key` counting, `capabilities.erp_menu`, `_meta.entity_links` validation + `authorized_company_ids` filtering, `BaseTool.build_meta()`, and dynamic `TableDataView`), and Phase 4 domain backfill (all 46 ERP tools backfilled with retrieval metadata, capabilities, and param descriptions; `validate_ai_tools --strict` = 0 errors / 0 warnings; `eval_tool_ranking.py --manifest` parity verified; `data/fallback_tool_manifest.json` + `ERP/docs/ai/CREATING_AI_TOOLS.md` added) are complete. Remaining: live staging smoke test (`TOOL_CATALOG_DISCOVERY_ENABLED=true`) before retiring legacy `schemas.py`/`catalog.py`/maps.
 
 ---
 
@@ -532,34 +532,40 @@ An incremental 5-phase plan designed to **preserve 100% of existing working func
 
 ---
 
-### Phase 3 — Data-Driven Connector, Hooks & Entity Links (4–5 days)
+### Phase 3 — Data-Driven Connector, Hooks & Entity Links (4–5 days) — **COMPLETED**
 
 **Goal:** Eliminate all remaining per-tool hardcoded maps for routine tools in `erp-langgraph`.
 
 - **LangGraph Changes:**
-  - [connector.py](file:///D:/erp-fastprint/erp-langgraph/app/agents/fastprint_erp/connector.py): Drive domain routing, `multi_company_mode` (`fan_out`/`native`/`single`), `supports_relative_dates`, `document_probe`, `sales_hq_probe`, and `product_identifier_fields` from `ToolDefinition.capabilities` (with fallback to legacy sets for unmigrated tools). Isolate genuinely bespoke handlers (`reconcile_bank_statement`, 2-step `get_stock_level` location lookup, 2-step GL lookup, `get_price_comparison` auto-account, `get_account_balance` fallback) into a clean override map.
-  - [helpers.py](file:///D:/erp-fastprint/erp-langgraph/app/agents/fastprint_erp/helpers.py): Drive `build_table_query_meta()` from `capabilities.paginated_list_key` / `capabilities.multi_company_mode`.
-  - [branches.py](file:///D:/erp-fastprint/erp-langgraph/app/agents/fastprint_erp/branches.py): Read `erp_menu` from `capabilities.erp_menu` first, falling back to `TOOL_MENU_MAP`.
-  - [entity_links.py](file:///D:/erp-fastprint/erp-langgraph/app/agents/fastprint_erp/entity_links.py) + [hooks.py](file:///D:/erp-fastprint/erp-langgraph/app/agents/fastprint_erp/hooks.py): Accept ERP-emitted `result["_meta"]["entity_links"]` (validated via `is_safe_erp_path()` + `authorized_company_ids`) before falling back to `_TOOL_LINK_EXTRACTORS`.
-  - [text_utils.py](file:///D:/erp-fastprint/erp-langgraph/app/agents/fastprint_erp/text_utils.py): Check `result["_meta"]["record_count"]` and `capabilities.paginated_list_key` before scanning `_COLLECTION_LIST_KEYS`.
+  - [x] [connector.py](file:///D:/erp-fastprint/erp-langgraph/app/agents/fastprint_erp/connector.py): Driven domain routing (`_resolve_tool_domain` via `tool_provider` first), `multi_company_mode` (`fan_out`/`native`/`single`), `supports_relative_dates`, `document_probe`, `sales_hq_probe`, and `product_identifier_fields` from `ToolDefinition.capabilities` (with fallback to legacy sets for unmigrated tools). Isolated genuinely bespoke handlers (`get_balance_sheet`, `get_stock_level` 2-step location lookup, `get_general_ledger` 2-step GL lookup, `get_price_comparison`/marketplace auto-account, and `get_account_balance` fallback) into `_BESPOKE_PRE_HANDLERS` / `_BESPOKE_POST_HANDLERS` override maps (alongside `reconcile_bank_statement` attachment/scope handling).
+  - [x] [helpers.py](file:///D:/erp-fastprint/erp-langgraph/app/agents/fastprint_erp/helpers.py): Drives `build_table_query_meta()` from `capabilities.paginated_list_key` / `capabilities.multi_company_mode` with legacy fallbacks.
+  - [x] [branches.py](file:///D:/erp-fastprint/erp-langgraph/app/agents/fastprint_erp/branches.py): `get_tool_erp_menu()` reads `capabilities.erp_menu` first, falling back to `TOOL_MENU_MAP`.
+  - [x] [entity_links.py](file:///D:/erp-fastprint/erp-langgraph/app/agents/fastprint_erp/entity_links.py) + [hooks.py](file:///D:/erp-fastprint/erp-langgraph/app/agents/fastprint_erp/hooks.py): Accepts ERP-emitted `result["_meta"]["entity_links"]` validated via `is_safe_erp_path()` + `authorized_company_ids` (fail-closed on `[]`, forwarded by `fastprint_post_tool_hook`) before falling back to `_TOOL_LINK_EXTRACTORS`; supports dynamic `multi_tool_results` keys.
+  - [x] [text_utils.py](file:///D:/erp-fastprint/erp-langgraph/app/agents/fastprint_erp/text_utils.py): `resolve_tool_record_count()` checks `result["_meta"]["record_count"]` and `capabilities.paginated_list_key` before scanning `_COLLECTION_LIST_KEYS`.
 - **ERP Changes:**
-  - Add helper `BaseTool.build_meta(record_count=..., entity_links=...)` so ERP tool developers emit standard `_meta` blocks in 3 lines.
-  - Make `modules/aiassistant/views/tableDataView.py` read `tool.paginated_list_key` dynamically from `DOMAIN_REGISTRY` with a generic column auto-renderer fallback (eliminating hardcoded `TOOL_LIST_KEY_MAP` edits for new tools).
-- **Acceptance Criteria:**
-  - A new ERP tool with `paginated_list_key`, `erp_menu`, `multi_company_mode="fan_out"`, and `_meta.entity_links` automatically gets multi-branch fan-out, remote table export, clickable entity links, and cross-company restricted menu messaging without touching `erp-langgraph`.
+  - [x] Added `BaseTool.build_meta(record_count=..., entity_links=...)` in `ai_tools/core/base_tool.py` so ERP tool developers emit standard `_meta` blocks cleanly.
+  - [x] Updated `modules/aiassistant/views/tableDataView.py` and `modules/aiassistant/views/entityLinkHelpers.py` to read `tool.paginated_list_key` dynamically from `DOMAIN_REGISTRY`, fall back to `_meta.record_count` / generic column auto-renderer, and attach `_meta.entity_links` on paginated rows without polluting exports.
+- **Verification & Acceptance Criteria:**
+  - [x] `tests/v2/test_phase3_data_driven.py` proves a brand-new manifest tool (`get_supplier_lead_time` with `paginated_list_key`, `erp_menu`, `multi_company_mode`, `supports_relative_dates`, `product_identifier_fields`, `document_probe`, `sales_hq_probe`, `_meta.record_count`, and `_meta.entity_links`) works end-to-end across `DynamicToolCatalogProvider`, `FastPrintConnectorV2`, `fastprint_post_tool_hook`, `build_entity_links`, and `build_table_query_meta` without touching `erp-langgraph`.
+  - [x] `erp-langgraph` full suite (`353` tests), `ruff check app cli.py scripts tests`, `eval_tool_ranking.py --mode lexical --compact` (`46` tools, `Recall@10=1.0`, `MRR=1.0`), `ERP` unit suites (`247` tests across `ai_tools` + `modules.aiassistant.test_proxy_unit`), and `manage.py validate_ai_tools` (`0` errors; `--strict` pass on `purchase` + `fastpos`) all pass.
 
 ---
 
-### Phase 4 — Incremental Backfill & Legacy Cleanup (Ongoing / Domain-by-Domain)
+### Phase 4 — Incremental Backfill & Legacy Cleanup (Backfill & Parity **COMPLETED**; Staging & Cleanup **PENDING**)
 
 **Goal:** Migrate existing 46 tools domain-by-domain (`purchase`/`fastpos` → `sales` → `marketplace` → `inventory` → `accounting`) so ERP becomes the sole catalog owner and duplicated LangGraph code is retired safely.
 
-- Backfill rich `keywords`, `sample_prompts`, `negative_hints`, `usage_guidance`, and `capabilities` onto each domain's `BaseTool` classes in `ERP`.
-- Run parity evaluation (`scripts/eval_tool_ranking.py --mode compare`) verifying `Recall@10` and `MRR` match or exceed baseline (`>= 0.90` MRR, `1.0` Recall@10) before switching each domain to manifest-sourced mode.
-- Once all domains are migrated and validated in staging:
-  - Retire duplicated entries in `schemas.py`, `catalog.py`, `TOOL_MENU_MAP`, `_PAGINATED_TABLE_TOOLS_META`, and migrated extractors in `entity_links.py`.
-  - Keep a slim offline snapshot JSON (`data/fallback_tool_manifest.json`) strictly for cold-start LKG resilience and unit tests.
-  - Add ERP developer onboarding guide (`ERP/docs/ai/CREATING_AI_TOOLS.md`)—1 page covering the complete single-repo checklist.
+- [x] **All 6 ERP domains backfilled (`46/46` tools):**
+  - `purchase` (3) & `fastpos` (1) completed in Phase 1; `sales` (7), `marketplace` (11), `inventory` (16), and `accounting` (8) backfilled with `keywords`, `sample_prompts`, `negative_hints`, `usage_guidance` (≤400 chars), declarative `capabilities` (`multi_company_mode`, `supports_relative_dates`, `date_fields`, `document_probe`, `sales_hq_probe`, `product_identifier_fields`, `paginated_list_key`, `erp_menu`), and complete `params_schema.properties` descriptions (including `get_top_selling_products.group_by` and `get_stock_level.all_companies_phrase` / `location_name` consumed by `FastPrintConnectorV2`).
+  - `python manage.py validate_ai_tools --strict` passes across all `46` tools with **`0` errors and `0` warnings** (enforced in `ai_tools/tests_manifest.py`).
+- [x] **Parity evaluation & cold-start resilience verified:**
+  - Generated slim offline snapshot `data/fallback_tool_manifest.json` (`46` tools) and wired `DynamicToolCatalogProvider.load_lkg_fallback()` final cold-start fallback when neither `TOOL_CATALOG_LKG_PATH` nor Postgres LKG is present.
+  - Added `--manifest` flag to `scripts/eval_tool_ranking.py` and `tests/v2/test_phase4_manifest_parity.py`: `eval_tool_ranking.py --manifest data/fallback_tool_manifest.json --mode compare --compact` passes with `quarantined_count=0`, `lexical` `Recall@10=1.0`, `MRR=1.0`, and `hybrid` (in-memory fallback) `Recall@10=1.0`, `MRR=0.975`, `misses=[]`.
+  - `erp-langgraph` full suite (`356` tests), `ruff check app cli.py scripts tests`, and `ERP` AI unit suites (`247` tests) all pass.
+- [x] **ERP developer onboarding guide added:** Created [CREATING_AI_TOOLS.md](file:///Users/programmer/fastprint-project/ERP/docs/ai/CREATING_AI_TOOLS.md) covering the single-repo checklist.
+- [ ] **Once validated in staging (`TOOL_CATALOG_DISCOVERY_ENABLED=true` against live Django `ERP` + PostgreSQL):**
+  - Flip `TOOL_CATALOG_DISCOVERY_ENABLED=true` and `overlay_legacy=False` for full manifest-sourced runtime.
+  - Retire duplicated entries in `schemas.py`, `catalog.py`, `TOOL_MENU_MAP`, `_PAGINATED_TABLE_TOOLS_META`, and migrated extractors in `entity_links.py` (as legacy tools adopt `BaseTool.build_meta()`).
 
 ---
 
@@ -606,7 +612,7 @@ An incremental 5-phase plan designed to **preserve 100% of existing working func
 | 10 | **Legacy Cleanup & Phase 2 Rollout** | Remove dead `fetch_vendor_invoices` ghost tool in Phase 0 (46 == 46 parity; update `eval_tool_ranking.py:30`); roll out Phase 2 via **Hybrid Overlay + 4-tool pilot (`purchase` + `fastpos`)** behind `TOOL_CATALOG_DISCOVERY_ENABLED`, plus auto-discovery of ERP domain registries. |
 
 > [!TIP]
-> **Phase 2 Complete — Next Move:** Review/commit Phase 2 changes in `erp-langgraph` (and optionally run a live staging/local smoke test with `TOOL_CATALOG_DISCOVERY_ENABLED=true` against running `ERP` + PostgreSQL), then proceed to **Phase 3 — Data-Driven Connector, Hooks & Entity Links** (capability-driven routing in `connector.py`/`helpers.py`/`branches.py`/`text_utils.py`, `_meta.entity_links` validation in `entity_links.py`/`hooks.py`, `BaseTool.build_meta()`, and dynamic `tableDataView.py` in `ERP`).
+> **Phase 4 Backfill & Parity Complete — Next Move:** Review/commit `feat/ai-tool-decoupling` in both `ERP` and `erp-langgraph`, then run the live local/staging smoke test with `TOOL_CATALOG_DISCOVERY_ENABLED=true` against running Django `ERP` + PostgreSQL (`GET /ai/tools/manifest/`, `POST /api/v1/internal/catalog/refresh`, `/health/ready`, and end-to-end chat + SSE). After staging sign-off and production flag enablement, perform the final cleanup pass to retire duplicated `schemas.py`/`catalog.py`/`TOOL_MENU_MAP`/`_PAGINATED_TABLE_TOOLS_META`.
 
 ### Final Architectural Assessment
 

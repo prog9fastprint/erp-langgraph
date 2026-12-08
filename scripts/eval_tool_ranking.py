@@ -224,26 +224,62 @@ def _strip_cases(report: dict) -> dict:
     return {key: value for key, value in report.items() if key != "cases"}
 
 
+async def _load_manifest_eval_inputs(manifest_path: str):
+    _ensure_repo_root_on_path()
+    from app.agents.fastprint_erp.catalog_provider import DynamicToolCatalogProvider
+    from app.services.tool_registry_service import ToolRegistryService
+
+    payload = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    data = payload.get("data") if isinstance(payload, dict) and isinstance(payload.get("data"), dict) else payload
+    registry = ToolRegistryService(tool_definitions=[])
+    provider = DynamicToolCatalogProvider(overlay_legacy=False, tool_registry_service=registry)
+    await provider._apply_manifest_data(data, sync_db=False, persist_lkg=False, state_label="synced")
+    tools = provider.get_tools()
+
+    async def rank_manifest(query: str, eligible: tuple[str, ...]) -> list[str]:
+        rows = await registry.search_tools_hybrid(query, top_k=max(len(eligible), len(tools), 1))
+        allowed = set(eligible)
+        return [row["tool_name"] for row in rows if row.get("tool_name") in allowed]
+
+    return tools, rank_manifest
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("lexical", "hybrid", "compare"), default="compare")
     parser.add_argument("--top-k", type=int, default=10)
     parser.add_argument("--compact", action="store_true", help="Omit full per-case rows from JSON output")
+    parser.add_argument(
+        "--manifest",
+        default=None,
+        help="Optional Manifest Contract v1 JSON path to evaluate instead of static catalog.py",
+    )
     args = parser.parse_args(argv)
 
-    if args.mode in ("lexical", "hybrid"):
-        result = asyncio.run(evaluate_ranker(args.mode, top_k=args.top_k))
-        if args.compact:
-            result = _strip_cases(result)
-    else:
-        lexical = asyncio.run(evaluate_ranker("lexical", top_k=args.top_k))
-        hybrid = asyncio.run(evaluate_ranker("hybrid", top_k=args.top_k))
+    async def _run():
+        eval_tools = None
+        eval_ranker = None
+        if args.manifest:
+            eval_tools, eval_ranker = await _load_manifest_eval_inputs(args.manifest)
+
+        if args.mode in ("lexical", "hybrid"):
+            report = await evaluate_ranker(
+                args.mode, top_k=args.top_k, tools=eval_tools, rank_tools=eval_ranker,
+            )
+            return _strip_cases(report) if args.compact else report
+
+        lexical = await evaluate_ranker("lexical", top_k=args.top_k, tools=eval_tools)
+        hybrid = await evaluate_ranker(
+            "hybrid", top_k=args.top_k, tools=eval_tools, rank_tools=eval_ranker,
+        )
         comparison = compare_modes(lexical, hybrid)
-        result = {
+        return {
             "lexical": _strip_cases(lexical) if args.compact else lexical,
             "hybrid": _strip_cases(hybrid) if args.compact else hybrid,
             "comparison": comparison,
         }
+
+    result = asyncio.run(_run())
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 
