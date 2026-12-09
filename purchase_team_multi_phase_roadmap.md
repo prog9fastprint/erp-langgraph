@@ -1,7 +1,9 @@
 # Purchase Team AI Agent — Full Multi-Phase Roadmap & Priority Tracker
 
 > **Source Audit:** `purchase_team_case_audit_plan.md` (`Syita - Purchase`, `gid=791054004`, 30 Cases)  
-> **Repos Covered:** `erp-langgraph` (Agent / Retrieval / Hooks / Formatters) and Django `ERP/ai_tools` (Backend ERP Read-Only Endpoints & Models)  
+> **Architecture Model:** Decoupled Contract-First Manifest (per [`architecture_decoupling_plan.md`](architecture_decoupling_plan.md)):
+> - **`ERP/ai_tools` (Tool SSOT & Authoritative RBAC):** Owns all routine read-only business tools (`BaseTool`), JSON `params_schema`, `required_permission`, retrieval metadata (`keywords`, `sample_prompts`, `negative_hints`, `usage_guidance`), declarative `capabilities`, `_meta.record_count`, `_meta.entity_links` (`BaseTool.build_meta()`), and `GET /ai/tools/manifest/`.
+> - **`erp-langgraph` (Agent Orchestrator & Dynamic Consumer):** Consumes ERP's manifest dynamically via `DynamicToolCatalogProvider` (`TOOL_CATALOG_DISCOVERY_ENABLED=true` default; legacy `catalog.py`, `schemas.py`, `TOOL_MENU_MAP`, and static capability sets retired). **Zero `erp-langgraph` edits or redeploys are needed for routine read-only tools**; `erp-langgraph` changes apply only to agent-level orchestration (deterministic `formatters.py`, custom `hooks.py`, `prompts.py`, `sources.py`, `followups.py`, or `is_write=True` `ApprovalHook`s).
 > **Baseline (as of Audit):** `0 / 30` Fully Handleable | `9 / 30` Partially Handleable | `21 / 30` Cannot Handle  
 > **Target:** `30 / 30` Fully Handleable with CI Proof Suite + Staging Verification
 
@@ -9,13 +11,13 @@
 
 Update the checkboxes and counts below as tasks move from `Not Started` → `In Progress` → `In Review` → `Done`.
 
-| Phase / Wave | Priority Focus | Tasks Done | Total Tasks | Progress | Cases Directly Upgraded / Unlocked | Repo Scope | Status |
+| Phase / Wave | Priority Focus | Local Done | Total Tasks | Progress | Cases Directly Upgraded / Unlocked | Repo Scope | Status |
 | :--- | :--- | ---: | ---: | ---: | :--- | :--- | :--- |
-| **Phase 1: Foundation, Bug Fixes & CI Proof** | P0–P1 (Stabilize & Prove) | 6 | 6 | 100% | Stabilizes all 9 partial (`#5, #6, #17, #18, #20, #25, #27, #28, #29`) + CI baseline for `#1–#30` | `erp-langgraph` only | Done |
-| **Phase 2A: Branch Inventory Control Upgrades** | P0–P3 (Highest Immediate ROI) | 7 | 7 | 100% | Unlocks / completes 14 cases (`#3, #5, #6, #17–#30`) | `ERP/ai_tools` + `erp-langgraph` | Done (Unit) |
-| **Phase 2B: Purchase, FastPOS MTH & China RMB** | P0–P3 (Core Purchase Gaps) | 0 | 7 | 0% | Unlocks 11 cases (`#1–#4, #6–#13`) | `ERP/ai_tools` + `erp-langgraph` + 1 ERP schema change | Not Started |
-| **Phase 2C: PPIC & Manufacturing** | P1–P3 (Production Visibility) | 0 | 3 | 0% | Unlocks 3 PPIC cases (`#14–#16`) + completes `#6` manufacturing demand | `ERP/ai_tools` + `erp-langgraph` | In Review (`P2C-01` staging pending) |
-| **Total Roadmap** | **All Tiers** | **13** | **23** | **57%** | **30 / 30 Cases Targeted** | **Both Repos** | **In Progress** |
+| **Phase 1: Foundation, Bug Fixes & CI Proof** | P0–P1 (Stabilize & Prove) | 6 | 6 | 100% | Stabilizes all 9 partial (`#5, #6, #17, #18, #20, #25, #27, #28, #29`) + CI baseline for `#1–#30` | `erp-langgraph` only | Done (Staging Smoke Passed) |
+| **Phase 2A: Branch Inventory Control Upgrades** | P0–P3 (Highest Immediate ROI) | 7 | 7 | 100% | Unlocks / completes 14 cases (`#3, #5, #6, #17–#30`) | `ERP/ai_tools` + `erp-langgraph` *(pre-decoupling)* | Done (Unit; Staging E2E Pending) |
+| **Phase 2B: Purchase, FastPOS MTH & China RMB** | P0–P3 (Core Purchase Gaps) | 4 | 7 | 57% | Unlocks 11 cases (`#1–#4, #6–#13`) | `ERP/ai_tools` only for remaining tools *(+ 1 ERP schema change for `P2B-07`)* | In Progress (`P2B-01/02/03/05` Local Done; Staging Pending) |
+| **Phase 2C: PPIC & Manufacturing** | P1–P3 (Production Visibility) | 2 | 3 | 67% | Unlocks 3 PPIC cases (`#14–#16`) + completes `#6` manufacturing demand | `ERP/ai_tools` only | In Progress (`P2C-01/02` Local Done; Staging Pending) |
+| **Total Roadmap** | **All Tiers** | **19** | **23** | **83%** | **30 / 30 Cases Targeted** | **Decoupled (`ERP` Tools / `LangGraph` Agent)** | **In Progress (`19` Local Done, `4` Unstarted)** |
 
 ### Case Readiness Rollup
 
@@ -39,10 +41,10 @@ Every task in this roadmap is assigned a priority tier (`P0`–`P3`) based on **
 
 ### Why This Phase Sequence Maximizes Effect
 
-1. **Phase 1 First (Zero-Risk Accuracy & Regression Guardrails):** Fixes confirmed bugs (`D1–D4`) already degrading live inventory queries in `erp-langgraph` and installs a permanent 30-case CI proof suite before touching Django.
+1. **Phase 1 First (Zero-Risk Accuracy & Regression Guardrails):** Fixes confirmed bugs (`D1–D4`) already degrading live inventory queries in `erp-langgraph` and installs a permanent 30-case CI proof suite before touching Django. *(Note: `P1-04` and `P1-05` originally edited `catalog.py` / `formatters.py`; post-decoupling, retrieval metadata from `catalog.py` was migrated into `ERP` `BaseTool` manifest attributes while deterministic `formatters.py` remains in `erp-langgraph`.)*
 2. **Phase 2A Before 2B/2C (Highest Cases-Per-Week ROI):** Upgrading existing `inventory`/`sales` tools (`get_inventory_velocity_forecast`, `get_stock_level`, `get_low_stock_alerts`, `get_transfers`, `get_stock_adjustments`) upgrades **7 partial cases to Full** and unlocks **#22, #23, #26** without introducing brand-new ERP domains.
-3. **Phase 2B Next (Unlocks the Largest Blank Domain — 11 Purchase Cases):** `get_purchase_orders` (`connector.py` placeholder already exists) and `fastpos.get_mth_history` (`#1–#4`) deliver immediate daily Purchase visibility, while `#11` (supplier return root cause) is intentionally pushed to `P3` because `ReturnTransfer` needs a schema change first.
-4. **Phase 2C Last (Smallest Case Cluster, Focused Scope):** Covers the 3 PPIC cases (`#14–#16`) and feeds manufacturing demand into `#6` once core stock and PO data are already reliable.
+3. **Phase 2B Next (Unlocks the Largest Blank Domain — 11 Purchase Cases):** `get_purchase_orders` and `fastpos.get_mth_history` (`#1–#4`) deliver immediate daily Purchase visibility, while `#11` (supplier return root cause) is intentionally pushed to `P3` because `ReturnTransfer` needs a schema change first. Under the decoupled manifest architecture, all remaining `P2B` read-only tools ship **strictly inside `ERP/ai_tools`** with zero `erp-langgraph` edits.
+4. **Phase 2C Last (Smallest Case Cluster, Focused Scope):** Covers the 3 PPIC cases (`#14–#16`) and feeds manufacturing demand into `#6` once core stock and PO data are already reliable. All `P2C` tools ship **strictly inside `ERP/ai_tools`** via auto-discovered `ai_tools/tools/ppic/` + manifest sync.
 
 ## 3. Master Trackable Roadmap by Phase
 
@@ -92,45 +94,47 @@ Every task in this roadmap is assigned a priority tier (`P0`–`P3`) based on **
 - [x] `P2A-06` — Build `get_stockout_recurrence` (`#24`) *(Django unit passed; Staging E2E pending)*
 - [x] `P2A-07` — Build `simulate_promo_stock` (`#21, #30`) *(Django unit passed; Staging E2E pending)*
 
-### Phase 2B — New Purchase, FastPOS MTH & China RMB Domain (`ERP/ai_tools` + `erp-langgraph`)
+### Phase 2B — New Purchase, FastPOS MTH & China RMB Domain (`ERP/ai_tools` SSOT + Dynamic Manifest Discovery)
 
-**Goal:** Expose the missing Django `purchase`, `fastpos`, and `fastposchina` modules as read-only AI tools and register them in `catalog.py` & `connector.py`.  
-**Backend / Schema Impact:** New read-only endpoints in `ERP/ai_tools/tools/purchase/` and `fastpos/`; **1 ERP schema gap** for `P2B-07` (`ReturnTransfer` structured `reason_code` / `qc_result`).
+**Goal:** Expose the missing Django `purchase`, `fastpos`, and `fastposchina` modules as read-only AI tools in `ERP/ai_tools` with full manifest metadata (`keywords`, `sample_prompts`, `negative_hints`, `usage_guidance`, `required_permission`, `capabilities`, `BaseTool.build_meta()`).  
+**Decoupling Boundary:** Routine read-only tools ship **100% in `ERP/ai_tools`** and are discovered dynamically by `erp-langgraph` via `GET /ai/tools/manifest/` (`ETag` poll or `POST /api/v1/internal/catalog/refresh`). Changes in `erp-langgraph` are only needed if an optional agent-side enhancement is desired (e.g., deterministic `formatters.py` renderer or custom `followups.py` chips).  
+**Backend / Schema Impact:** Read-only endpoints in `ERP/ai_tools/tools/purchase/` and `fastpos/`; **1 ERP schema gap** for `P2B-07` (`ReturnTransfer` structured `reason_code` / `qc_result`).
 
 | Task ID | Status | Priority | Task & Target Scope | Effort | Cases Affected | Effect & Priority Rationale | Dependencies | Verification Gate |
 | :--- | :---: | :--- | :--- | :---: | :--- | :--- | :--- | :--- |
-| **P2B-01** | `[x]` Local implementation done | **P0 — Critical** | Implement `purchase.get_purchase_orders` & `purchase.get_purchase_order_detail` (`PurchaseOrder` / `PurchaseOrderLine`), wiring the existing placeholder in `connector.py:364-365` | M | `#2, #6, #8, #13` (4) | **Domain foundation effect:** Unlocks open-PO tracking (`#8`), feeds incoming PO deductions into `#6` and `P2A-02`, and unblocks `P2B-03`, `P2B-05`, `P2B-06`. | `P1-06` | Django unit + mocked `TestClient` passed; Staging (`#8`) pending |
-| **P2B-02** | `[x]` Local implementation done | **P0 — Critical** | Implement `fastpos.get_mth_history` joining `ListOrder`, `ChinaPurchasing` (`is_arrived`, `arrival_date`, status `process`), and `ChinaExpedition` (`Process Order` & `Process Expedition` durations, delay flag) | M | `#1, #2, #3, #4` (4) | **Highest daily Purchase team effect:** Unlocks all 4 core arrival, ETA, overdue, and end-to-end lead-time questions (`#1–#4`) currently 100% unsupported. | `P1-06` | Django unit + `TestClient` + Staging (`#1–#4`) |
-| **P2B-03** | `[ ]` | **P1 — High** | Implement `purchase.get_po_three_way_match` reconciling `ListOrder` ↔ `PurchaseOrderLine` ↔ `TransferLine` ↔ `ReceiptChecklist` (`qty_checklist`) ↔ `VendorBillInvoiceLine` + `LandedCost` | L | `#13` (1) | **High financial-control effect:** Automates 4-way qty & invoice verification, directly catching over-billing and short-shipment discrepancies. | `P2B-01` | Django unit + Staging E2E (`#13`) |
-| **P2B-04** | `[ ]` | **P1 — High** | Implement `fastpos.get_china_rmb_purchases` querying `fastposchina.ChinaCash` (`rate`, `expense`, `balance` in RMB) & multi-currency `PurchaseOrder` (`AccountingCurrency`) | M | `#12` (1) | **High accounting/FX effect:** Automates RMB purchasing and FX rate recaps that currently have zero tool coverage. | `P2B-01` | Django unit + Staging E2E (`#12`) |
-| **P2B-05** | `[ ]` | **P2 — Medium** | Implement `purchase.get_supplier_lead_time` joining `PurchaseOrder.date_approve` to `Transfer.effective_date` / `PurchaseOrderLine.arrived_at` (median, mean, variance) | M | `#9` (1) | **Planning accuracy effect:** Replaces hardcoded `lead_time_days` assumptions with actual measured supplier performance. | `P2B-01` | Django unit + Staging E2E (`#9`) |
-| **P2B-06** | `[ ]` | **P2 — Medium** | Implement `purchase.get_purchase_budget_priority` ranking purchases under a budget cap using item cost, `ListOrder.urgen`, open SO/PPIC demand, and stockout impact | M | `#6, #7` (2) | **Cash-allocation effect:** Helps Purchase leads decide what to buy first when cash is tight; needs PO + velocity data ready first. | `P2A-02`, `P2B-01` (optional `P2C-01`) | Django unit + Staging E2E (`#6, #7`) |
-| **P2B-07** | `[ ]` | **P3 — Low** | Implement `purchase.get_supplier_returns` (`ReturnTransfer` + `JournalEntry(type='Refund Vendor')`) + **ERP schema update** adding structured `reason_code` / `qc_result` FK to `ReturnTransfer` | L | `#10, #11` (2) | **Supplier quality effect (schema-gated):** `#10` (return rate) can ship earlier on existing models, but `#11` (root cause) is blocked until `ReturnTransfer` replaces free-text `note` with structured reason codes. | `P2B-01` + ERP DB migration for `#11` | Django migration + unit + Staging (`#10, #11`) |
+| **P2B-01** | `[x]` Local implementation done | **P0 — Critical** | Implement `purchase.get_purchase_orders` & `purchase.get_purchase_order_detail` (`PurchaseOrder` / `PurchaseOrderLine`) in `ERP/ai_tools/tools/purchase/` (backfilled into ERP manifest in Phase 4) | M | `#2, #6, #8, #13` (4) | **Domain foundation effect:** Unlocks open-PO tracking (`#8`), feeds incoming PO deductions into `#6` and `P2A-02`, and unblocks `P2B-03`, `P2B-05`, `P2B-06`. | `P1-06` | Django unit + manifest parity + mocked `TestClient` passed; Staging (`#8`) pending |
+| **P2B-02** | `[x]` Local implementation done | **P0 — Critical** | Implement `fastpos.get_mth_history` in `ERP/ai_tools/tools/fastpos/` joining `ListOrder`, `ChinaPurchasing` (`is_arrived`, `arrival_date`, status `process`), and `ChinaExpedition` (`Process Order` & `Process Expedition` durations, delay flag) | M | `#1, #2, #3, #4` (4) | **Highest daily Purchase team effect:** Unlocks all 4 core arrival, ETA, overdue, and end-to-end lead-time questions (`#1–#4`) currently 100% unsupported. | `P1-06` | Django unit + `validate_ai_tools --strict` + `erp-langgraph` suite passed; Staging (`#1–#4`) pending |
+| **P2B-03** | `[x]` Local implementation done | **P1 — High** | Implement `purchase.get_po_three_way_match` in `ERP/ai_tools/tools/purchase/` reconciling `ListOrder` ↔ `PurchaseOrderLine` ↔ `TransferLine` ↔ `ReceiptChecklist` (`qty_checklist`) ↔ `VendorBillInvoiceLine` + `LandedCost` | L | `#13` (1) | **High financial-control effect:** Automates 4-way qty & invoice verification, directly catching over-billing and short-shipment discrepancies. | `P2B-01` | Django unit + `validate_ai_tools --strict` passed; Staging E2E (`#13`) pending |
+| **P2B-04** | `[ ]` | **P1 — High** | Implement `fastpos.get_china_rmb_purchases` in `ERP/ai_tools/tools/fastpos/` querying `fastposchina.ChinaCash` (`rate`, `expense`, `balance` in RMB) & multi-currency `PurchaseOrder` (`AccountingCurrency`), emitting `capabilities` + `_meta.entity_links` (**ERP-only**) | M | `#12` (1) | **High accounting/FX effect:** Automates RMB purchasing and FX rate recaps that currently have zero tool coverage. | `P2B-01` + Decoupling | ERP `validate_ai_tools --strict` + Django unit + Manifest sync & Staging E2E (`#12`) |
+| **P2B-05** | `[x]` Local implementation done | **P2 — Medium** | Implement `purchase.get_supplier_lead_time` in `ERP/ai_tools/tools/purchase/supplier_lead_time.py` joining `PurchaseOrder.date_approve` to `PurchaseOrderLine.arrived_at` (median, mean, variance) — shipped **ERP-only** via manifest decoupling | M | `#9` (1) | **Planning accuracy effect:** Replaces hardcoded `lead_time_days` assumptions with actual measured supplier performance; proves single-repo ERP delivery. | `P2B-01` | Django `tests_purchase` + `tests_manifest` (`validate_ai_tools --strict`) passed; Staging E2E (`#9`) pending |
+| **P2B-06** | `[ ]` | **P2 — Medium** | Implement `purchase.get_purchase_budget_priority` in `ERP/ai_tools/tools/purchase/` ranking purchases under a budget cap using item cost, `ListOrder.urgen`, open SO/PPIC demand, and stockout impact (**ERP-only**; optional `erp-langgraph` `formatters.py` only if deterministic layout is required) | M | `#6, #7` (2) | **Cash-allocation effect:** Helps Purchase leads decide what to buy first when cash is tight; needs PO + velocity data ready first. | `P2A-02`, `P2B-01` (optional `P2C-01`) | ERP `validate_ai_tools --strict` + Django unit + Manifest sync & Staging E2E (`#6, #7`) |
+| **P2B-07** | `[ ]` | **P3 — Low** | Implement `purchase.get_supplier_returns` in `ERP/ai_tools/tools/purchase/` (`ReturnTransfer` + `JournalEntry(type='Refund Vendor')`) (**ERP-only**) + **ERP schema update** adding structured `reason_code` / `qc_result` FK to `ReturnTransfer` | L | `#10, #11` (2) | **Supplier quality effect (schema-gated):** `#10` (return rate) can ship earlier on existing models, but `#11` (root cause) is blocked until `ReturnTransfer` replaces free-text `note` with structured reason codes. | `P2B-01` + ERP DB migration for `#11` | Django migration + unit + `validate_ai_tools --strict` + Staging (`#10, #11`) |
 
 **Phase 2B Progress Checklist:**
-- [x] `P2B-01` — Implement `purchase.get_purchase_orders` & `get_purchase_order_detail` (`#8`) *(implemented in ERP `e6c4eb7a6` and erp-langgraph `730ea17`; Django unit, mocked `TestClient`, registry/connector tests, and lint passed locally; staging verification pending)*
-- [x] `P2B-02` — Implement `fastpos.get_mth_history` (`#1–#4`) *(implemented in ERP `ai_tools/tools/fastpos` and erp-langgraph catalog/registry/schemas; Django unit, erp-langgraph full suite, and lint passed locally; staging verification pending)*
-- [ ] `P2B-03` — Implement `purchase.get_po_three_way_match` (`#13`)
-- [ ] `P2B-04` — Implement `fastpos.get_china_rmb_purchases` (`#12`)
-- [ ] `P2B-05` — Implement `purchase.get_supplier_lead_time` (`#9`)
-- [ ] `P2B-06` — Implement `purchase.get_purchase_budget_priority` (`#6, #7`)
-- [ ] `P2B-07` — Implement `purchase.get_supplier_returns` + `ReturnTransfer` schema decision (`#10, #11`)
+- [x] `P2B-01` — Implement `purchase.get_purchase_orders` & `get_purchase_order_detail` (`#8`) *(implemented in ERP `e6c4eb7a6`, Phase 4 manifest backfilled; staging verification pending)*
+- [x] `P2B-02` — Implement `fastpos.get_mth_history` (`#1–#4`) *(implemented in ERP `29f8605a0`, Phase 4 manifest backfilled; staging verification pending)*
+- [x] `P2B-03` — Implement `purchase.get_po_three_way_match` (`#13`) *(implemented in ERP `b0a7ae40e`, Phase 4 manifest backfilled; staging verification pending)*
+- [ ] `P2B-04` — Implement `fastpos.get_china_rmb_purchases` (`#12`) *(ERP-only via manifest)*
+- [x] `P2B-05` — Implement `purchase.get_supplier_lead_time` (`#9`) *(implemented ERP-only in `595316104`, `tests_purchase` & `tests_manifest` passed; staging verification pending)*
+- [ ] `P2B-06` — Implement `purchase.get_purchase_budget_priority` (`#6, #7`) *(ERP-only via manifest; optional agent formatter only if needed)*
+- [ ] `P2B-07` — Implement `purchase.get_supplier_returns` + `ReturnTransfer` schema decision (`#10, #11`) *(ERP-only via manifest + ERP DB migration)*
 
-### Phase 2C — New PPIC & Manufacturing Domain (`ERP/ai_tools` + `erp-langgraph`)
+### Phase 2C — New PPIC & Manufacturing Domain (`ERP/ai_tools` SSOT + Dynamic Manifest Discovery)
 
-**Goal:** Expose read-only PPIC/manufacturing visibility (`modules/manufacturing/`) and close the remaining 3 PPIC cases plus `#6`'s manufacturing demand input.  
+**Goal:** Expose read-only PPIC/manufacturing visibility (`modules/manufacturing/`) in `ERP/ai_tools/tools/ppic/` (auto-discovered via `ai_tools/core/discovery.py`) and close the remaining 3 PPIC cases plus `#6`'s manufacturing demand input.  
+**Decoupling Boundary:** All `P2C` tools are read-only and ship **100% in `ERP/ai_tools`**; `erp-langgraph` ingests them automatically from `GET /ai/tools/manifest/`.  
 **Backend / Schema Impact:** New read-only endpoints in `ERP/ai_tools/tools/ppic/` on existing manufacturing models.
 
 | Task ID | Status | Priority | Task & Target Scope | Effort | Cases Affected | Effect & Priority Rationale | Dependencies | Verification Gate |
 | :--- | :---: | :--- | :--- | :---: | :--- | :--- | :--- | :--- |
-| **P2C-01** | `[x]` Local implementation done | **P1 — High** | Implement `ppic.get_orders_needing_production` joining open Sales Orders, `manufacturing.Order`, `ManufacturePlanning`, and allocatable vs. reserved stock | M | `#6, #14` (2) | **Cross-team alignment effect:** Connects customer SO demand directly to production scheduling (`#14`) and supplies manufacturing demand to daily buy lists (`#6`). | `P2A-01` | Focused Django tests and local ORM check passed. Staging E2E pending (`#6, #14`) |
-| **P2C-02** | `[ ]` | **P2 — Medium** | Implement `ppic.get_wip_orders` querying `modules/manufacturing/models/orderModel.py` (`Order` status, `deadline`, `done_manufacture`) | S | `#15` (1) | **Operational visibility effect:** Low-effort read-only query giving real-time counts and deadlines of unfinished production WIP. | `P1-06` | Django unit + Staging E2E (`#15`) |
-| **P2C-03** | `[ ]` | **P3 — Low** | Implement `ppic.get_production_time_variance` comparing `ProductVariant.manuf_time` against `Order` (`start_progress..end_progress`), `ProductionTask`, `QcProduce`, and `Mistake` downtime | L | `#16` (1) | **Process calibration effect:** Helps audit whether standard production times remain realistic, but joins 4+ models and has lowest day-to-day urgency. | `P2C-02` | Django unit + Staging E2E (`#16`) |
+| **P2C-01** | `[x]` Local implementation done | **P1 — High** | Implement `ppic.get_orders_needing_production` in `ERP/ai_tools/tools/ppic/orders_needing_production.py` joining open Sales Orders, `manufacturing.Order`, `ManufacturePlanning`, and allocatable vs. reserved stock (**ERP-only** via auto-discovery + manifest) | M | `#6, #14` (2) | **Cross-team alignment effect:** Connects customer SO demand directly to production scheduling (`#14`) and supplies manufacturing demand to daily buy lists (`#6`). | `P2A-01` + Decoupling | ERP `tests_ppic`, `tests_manifest`, and local ORM check passed (`86e3488b1`); Staging E2E pending (`#6, #14`) |
+| **P2C-02** | `[x]` Local implementation done | **P2 — Medium** | Implement `ppic.get_wip_orders` in `ERP/ai_tools/tools/ppic/wip_orders.py` querying `modules/manufacturing/models/orderModel.py` (`Order` status, `deadline`, `done_manufacture`) with full manifest metadata + `_meta.entity_links` (**ERP-only**) | S | `#15` (1) | **Operational visibility effect:** Low-effort read-only query giving real-time counts and deadlines of unfinished production WIP. | `P1-06` + Decoupling | ERP `validate_ai_tools --strict` + `tests_ppic`/`tests_manifest`/`test_proxy_unit` passed; Staging E2E (`#15`) pending |
+| **P2C-03** | `[ ]` | **P3 — Low** | Implement `ppic.get_production_time_variance` in `ERP/ai_tools/tools/ppic/` comparing `ProductVariant.manuf_time` against `Order` (`start_progress..end_progress`), `ProductionTask`, `QcProduce`, and `Mistake` downtime (**ERP-only**) | L | `#16` (1) | **Process calibration effect:** Helps audit whether standard production times remain realistic, but joins 4+ models and has lowest day-to-day urgency. | `P2C-02` + Decoupling | ERP `validate_ai_tools --strict` + Django unit + Manifest sync & Staging E2E (`#16`) |
 
 **Phase 2C Progress Checklist:**
-- [x] `P2C-01` — Implement `ppic.get_orders_needing_production` (`#6, #14`) *(local checks passed, staging E2E pending)*
-- [ ] `P2C-02` — Implement `ppic.get_wip_orders` (`#15`)
-- [ ] `P2C-03` — Implement `ppic.get_production_time_variance` (`#16`)
+- [x] `P2C-01` — Implement `ppic.get_orders_needing_production` (`#6, #14`) *(implemented ERP-only in `86e3488b1`, local checks passed, staging E2E pending)*
+- [x] `P2C-02` — Implement `ppic.get_wip_orders` (`#15`) *(implemented ERP-only, local validation & unit tests passed, staging E2E pending)*
+- [ ] `P2C-03` — Implement `ppic.get_production_time_variance` (`#16`) *(ERP-only via manifest)*
 
 ## 4. Complete 30-Case Traceability & Impact Matrix
 
@@ -145,7 +149,7 @@ Use this table to trace any question from `Syita - Purchase` (`gid=791054004`) d
 | **#5** | PURCHASE | Produk apa yang penjualannya naik drastis dan perlu ditambah stok? | Partial | P0 | Phase 1 + 2A | `P1-02`, `P2A-02` | Period-over-period sales spike `%` + wholesale `min_qty > 1` awareness | `[ ]` |
 | **#6** | PURCHASE | Produk apa yang perlu dibeli hari ini? | Partial | P0 | All Phases | `P1-01`, `P1-02`, `P1-05`, `P2A-02`, `P2B-01`, `P2B-06`, `P2C-01` | Per-branch buy list netting open POs, allocations, `ListOrder.urgen`, and PPIC demand | `[ ]` |
 | **#7** | PURCHASE | Pembelian mana yang harus didahulukan jika anggaran terbatas? | Cannot | P2 | Phase 2B | `P2B-06` | Budget-ranked purchase list by cost, urgency, open orders, and stockout impact | `[ ]` |
-| **#8** | PURCHASE | PO apa saja yang belum selesai diterima? | Cannot | P0 | Phase 2B | `P2B-01` | Open `PurchaseOrder` / `PurchaseOrderLine` tracking via wired `connector.py` tool | `[ ]` |
+| **#8** | PURCHASE | PO apa saja yang belum selesai diterima? | Cannot | P0 | Phase 2B | `P2B-01` | Open `PurchaseOrder` / `PurchaseOrderLine` tracking via ERP manifest tool | `[ ]` |
 | **#9** | PURCHASE | Berapa lead time aktual tiap supplier? | Cannot | P2 | Phase 2B | `P2B-01`, `P2B-05` | Measured supplier lead-time median, mean, and variance | `[ ]` |
 | **#10** | PURCHASE | Berapa tingkat retur masing-masing supplier? supplier mana yang returnya paling banyak | Cannot | P3 | Phase 2B | `P2B-07` | Supplier return ratio linking `ReturnTransfer` + `Refund Vendor` to POs | `[ ]` |
 | **#11** | PURCHASE | Apa penyebab retur terbesar pada supplier tertentu? | Cannot | P3 | Phase 2B | `P2B-07` | Structured supplier return root-cause breakdown *(requires `ReturnTransfer` schema update)* | `[ ]` |
@@ -173,8 +177,22 @@ Use this table to trace any question from `Syita - Purchase` (`gid=791054004`) d
 
 ### Automated & Live Verification Commands (Run at Every Phase Exit)
 
+**1. `ERP` Repo Gates (Run for every new/updated ERP tool — see `ERP/docs/ai/CREATING_AI_TOOLS.md`):**
 ```bash
-# 1. Focused proof & regression tests (Phase 1+)
+# Strict manifest contract, Gemini/OpenAI schema compatibility, and retrieval card lint
+python manage.py validate_ai_tools --strict
+
+# Targeted ERP AI tool & manifest test suites
+python manage.py test ai_tools.tests ai_tools.tests_manifest ai_tools.tests_purchase ai_tools.tests_ppic modules.aiassistant.test_proxy_unit
+
+# Trigger immediate LangGraph catalog sync on local/staging after ERP deploy
+curl -X POST http://127.0.0.1:8002/api/v1/internal/catalog/refresh \
+  -H "X-Internal-Service-Key: $AI_INTERNAL_SERVICE_KEY"
+```
+
+**2. `erp-langgraph` Repo Gates (Run when agent/orchestration/formatter/hook code changes):**
+```bash
+# 1. Focused proof & regression tests
 .venv/bin/python -m unittest \
   tests/v2/test_purchase_team_cases_proof.py \
   tests/v2/test_fastprint_text_utils.py \
@@ -185,11 +203,12 @@ Use this table to trace any question from `Syita - Purchase` (`gid=791054004`) d
 .venv/bin/python -m unittest discover tests/v2 -v
 .venv/bin/python -m unittest discover tests
 
-# 3. Lint check
+# 3. Manifest ranking parity check & lint
+.venv/bin/python scripts/eval_tool_ranking.py --manifest data/fallback_tool_manifest.json --mode compare --compact
 .venv/bin/ruff check app cli.py scripts tests
 ```
 
-- **Staging Smoke Test Gate:** Before marking any phase `Done`, execute the phase's target queries via `cli.py` or `POST /api/v1/chat` against staging (`STAGING_URL` + authorized test token, service key, company IDs, and roles) to validate live PGVector retrieval, real LLM parameter selection, and non-truncated multi-branch payloads.
+- **Staging Smoke Test Gate:** Before marking any phase or case `Done`, confirm LangGraph `/health/ready` shows `catalog_sync_state: "synced"` and `catalog_quarantined_count: 0`, then execute the phase's target queries via `cli.py` or `POST /api/v1/chat` against staging (`STAGING_URL` + authorized test token, service key, company IDs, and roles) to validate live PGVector retrieval, real LLM parameter selection, RBAC enforcement, and non-truncated multi-branch payloads.
 
 ### Key Risks & Pre-Implementation Decisions Needed
 
@@ -198,5 +217,6 @@ Use this table to trace any question from `Syita - Purchase` (`gid=791054004`) d
 | **`ReturnTransfer` has no structured QC reason field** (`note` is free text) | `P2B-07` (`#11`) | Cannot reliably aggregate top return causes per supplier without schema + UI input discipline | Ship `#10` (return rate) first; align with ERP team on adding `reason_code` / `qc_result` FK before building `#11`. |
 | **Route transit SLA/ETA standards may not exist as a table** | `P2A-03` (`#26`) | Cannot flag overdue inter-branch transfers without a reference transit duration per route | Confirm whether route SLA lives in Django DB or a config table before starting `P2A-03`. |
 | **`ProductStockRecap` daily snapshot history depth** | `P2A-06` (`#24`) | Repeat stockout analytics fail if historical daily snapshots are incomplete or missing | Audit `ProductStockRecap` table coverage in staging before scoping `P2A-06`. |
-| **PGVector vs. `_lexical_rank` divergence** | `P1-04`, `P1-06` | Passing mocked `_lexical_rank` tests does not guarantee identical Top-10 ranking under live PGVector | Re-index tool embeddings after `catalog.py` updates and verify via staging smoke test. |
-| **Multi-branch payload size (>32 KB compaction)** | `P1-05`, `P2A-02` | LLM silently drops branch rows if deterministic formatters are missing | Keep `P1-05` (Bug D4) inside Phase 1 rather than deferring it to Phase 2. |
+| **PGVector vs. `_lexical_rank` divergence & manifest sync lag** | `P1-04`, `P1-06`, all `P2B`/`P2C` | Passing ERP unit tests does not guarantee identical Top-10 ranking under live PGVector or immediate availability before ETag poll | Enforce `validate_ai_tools --strict` in ERP CI, trigger `POST /api/v1/internal/catalog/refresh` after ERP deploy, and verify via `eval_tool_ranking.py` + staging smoke test. |
+| **Multi-branch payload size (>32 KB compaction)** | `P1-05`, `P2A-02` | LLM silently drops branch rows if deterministic formatters are missing | Keep deterministic multi-branch formatters in `erp-langgraph/app/agents/fastprint_erp/formatters.py` for high-cardinality inventory/buy-list outputs. |
+| **Missing `_meta` / `capabilities` on new ERP tools** | `P2B-04`, `P2B-06`, `P2B-07`, `P2C-02`, `P2C-03` | Without `BaseTool.build_meta()` and `paginated_list_key`, clickable links, record counts, and table exports fall back or degrade | Always emit `_meta` via `self.build_meta(record_count=..., entity_links=...)` and set `paginated_list_key` + `erp_menu` on every new `ERP` `BaseTool`. |
